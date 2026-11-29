@@ -11,7 +11,7 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous" defer></script>
   <script src="navigation.js" defer></script>
 </head>
-<body id="top">
+<body id="top" class="home-page">
   <a class="skip-link btn btn-accent visually-hidden-focusable" href="#main-content">Skip to content</a>
   <header class="sticky-top">
     <nav id="siteNav" class="navbar navbar-expand-lg site-nav" aria-label="Main navigation" data-page="home"></nav>
@@ -58,12 +58,12 @@
                   <span class="dot dot-yellow"></span>
                   <span class="dot dot-green"></span>
                 </span>
-                <small class="text-secondary">TextLT Docs · Mimo Night</small>
-                <small class="text-secondary">preview.py</small>
-              </figcaption>
-              <img class="screenshot" src="media/images/docs-python.png" width="1308" height="784"
-                   alt="TextLT Docs workspace with syntax-highlighted Python and the project sidebar in Mimo Night."
-                   fetchpriority="high">
+                 <small class="text-secondary">TextLT · Blueprint</small>
+                 <small class="text-secondary">signal_log.cpp</small>
+               </figcaption>
+               <img class="screenshot" src="media/images/textlt-editor-blueprint.png" width="1222" height="752"
+                    alt="TextLT editing a short C++ observatory signal log in the Blueprint theme, with the project sidebar visible."
+                    fetchpriority="high">
             </figure>
           </div>
         </div>
@@ -157,7 +157,7 @@
           <div class="col-lg-8">
             <span id="installReleaseBadge" class="badge rounded-pill badge-soft mb-3">Install</span>
             <h2 id="installHeading" class="display-6 fw-bold">Install TextLT</h2>
-            <p class="text-secondary fs-5">Choose Linux x64, Windows x64, or macOS on Apple Silicon. Copy the commands into your terminal to download and run the installer for your platform.</p>
+            <p class="text-secondary fs-5">Choose Linux x64, Windows x64, or macOS on Apple Silicon. For older Debian-based Linux systems where the release binary is incompatible, see the source-build option below Docker.</p>
           </div>
         </div>
 
@@ -198,6 +198,7 @@
           <div class="col-md-4"><div class="p-3 rounded-4 border border-secondary-subtle bg-black bg-opacity-25 h-100"><div class="fw-bold">Windows</div><small class="text-secondary">Run the commands in PowerShell. The installer adds the TextLT launcher to your user PATH.</small></div></div>
           <div class="col-md-4"><div class="p-3 rounded-4 border border-secondary-subtle bg-black bg-opacity-25 h-100"><div class="fw-bold">macOS</div><small class="text-secondary">The installer uses the Apple Silicon (arm64) release archive.</small></div></div>
         </div>
+
       </div>
     </section>
 
@@ -247,6 +248,21 @@
                 <small class="text-secondary d-block mt-3">The container is removed on exit; your workspace and named state volume are kept.</small>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="source-build" class="section-pad pt-0" aria-labelledby="sourceBuildHeading">
+      <div class="container">
+        <div class="install-card p-3 p-lg-4">
+          <span class="badge rounded-pill badge-soft mb-3">Experimental · third Linux install option</span>
+          <h2 id="sourceBuildHeading" class="h3 mb-2">Build TextLT from source</h2>
+          <p class="text-secondary mb-3">Experimental: intended for Ubuntu 20.04 LTS or newer and Debian 11 or newer, plus Debian-derived distributions whose apt repositories provide a C++17-capable compiler. The script checks and installs missing build tools, downloads the source ZIP, checks its integrity, and builds into a separate directory without replacing another TextLT installation. On systems with OpenSSL older than 3.0, it builds a private static OpenSSL copy. If the configured repositories cannot provide a suitable C++17 compiler, the script stops with guidance.</p>
+          <div class="script-box">
+            <pre tabindex="0" aria-label="Linux source build commands"><code>INSTALLER="/tmp/install-textlt-linux-source.sh"
+curl -fsSL "https://ihor-liutak2.github.io/textlt/install-textlt-linux-source.sh" -o "$INSTALLER"
+bash "$INSTALLER"</code></pre>
           </div>
         </div>
       </div>

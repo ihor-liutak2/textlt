@@ -1,16 +1,25 @@
-# textlt
+<div align="center">
 
-[Website & installation guide](https://ihor-liutak2.github.io/textlt/)
+<h1>TextLT</h1>
 
-`textlt` is a lightweight, blazing-fast, and highly customizable **Terminal User Interface (TUI)** text editor built from scratch in C++. Designed for modern developers who love the efficiency of the command line but prefer intuitive, modeless text editing over complex Vim/Emacs modal constraints.
+<h3>A fast, modeless text editor that lives in your terminal.</h3>
 
-Optimized to run perfectly in native Linux environments (**MX Linux**, **Ubuntu**, **Debian**) as well as **WSL (Windows Subsystem for Linux)**.
+<p>Open a file and start writing—no command modes to learn. TextLT combines
+mouse-first editing, syntax highlighting, reusable Actions, and project tools
+in a native C++17 app for Linux, Windows, and macOS.</p>
 
----
+<p>
+  <a href="https://ihor-liutak2.github.io/textlt/"><img alt="Website and installation options" src="https://img.shields.io/badge/Website-Install%20%26%20Docs-138A83?style=for-the-badge"></a>
+  <a href="https://github.com/ihor-liutak2/textlt/releases/latest"><img alt="Download latest release" src="https://img.shields.io/badge/Download-Latest%20Release-4568A8?style=for-the-badge"></a>
+  <a href="https://github.com/ihor-liutak2/textlt"><img alt="Browse source on GitHub" src="https://img.shields.io/badge/GitHub-Source-343A40?style=for-the-badge&logo=github"></a>
+  <a href="https://ihor-liutak2.github.io/textlt/#docker"><img alt="Docker instructions" src="https://img.shields.io/badge/Docker-Run%20TextLT-167DAB?style=for-the-badge&logo=docker"></a>
+</p>
 
-## Interface Preview
+<img src="assets/main_editor.png" alt="TextLT editing an observatory field log in its terminal interface" width="100%">
 
-![Main Editor Interface](assets/main_editor.png)
+<sub>Terminal-native editing · Interactive mouse support · Linux, Windows, and macOS</sub>
+
+</div>
 
 ---
 
@@ -500,6 +509,25 @@ Or install a specific version:
 ```bash
 curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.1.1
 ```
+
+#### Third Linux option: build from source on Debian-based systems
+
+Use this if the release binary does not match your system. The script checks
+for build tools, installs missing packages with `apt` (using `sudo` only when
+needed), downloads the tagged source ZIP, and builds into a separate directory.
+On systems with OpenSSL older than 3.0, it builds a private static OpenSSL copy.
+It does not replace an existing TextLT installation.
+
+```bash
+INSTALLER="/tmp/install-textlt-linux-source.sh"
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux-source.sh \
+  -o "$INSTALLER"
+bash "$INSTALLER"
+```
+
+Pass a release tag such as `v1.1.1` to build a specific version. The resulting
+app is kept under `~/textlt-source-builds`; run the printed `install/bin/textlt`
+path to start it.
 
 After installing, start the editor from any terminal with:
 
