@@ -168,6 +168,9 @@ public:
     static bool MergeGroupDialogOpen(const ActionsWorkspaceComponent& workspace) {
         return workspace.dialog_ == ActionsWorkspaceComponent::Dialog::MergeGroup;
     }
+    static bool MergeActionDialogOpen(const ActionsWorkspaceComponent& workspace) {
+        return workspace.dialog_ == ActionsWorkspaceComponent::Dialog::MergeAction;
+    }
     static bool DialogIsNone(const ActionsWorkspaceComponent& workspace) {
         return workspace.dialog_ == ActionsWorkspaceComponent::Dialog::None;
     }
@@ -569,7 +572,9 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
             open(action.id, true);
             const auto screen = draw();
             const auto menu = FindActionsMenu(screen);
-            Check(menu.y_max - menu.y_min + 1 == static_cast<int>(action.tabs.size()) + 9);
+            if (action.id == "action-1")
+                Check(screen.ToString().find("Merge Next Action") != std::string::npos);
+            Check(menu.y_max - menu.y_min + 1 == static_cast<int>(action.tabs.size()) + 10);
             Check(menu.x_min >= 0 && menu.y_min >= 0 && menu.x_max < screen.dimx() && menu.y_max < screen.dimy());
             Check(screen.PixelAt(menu.x_min + 1, menu.y_min + 1 + static_cast<int>(action.tabs.size())).character == "─");
             for (size_t row = 0; row < action.tabs.size(); ++row) {
@@ -649,7 +654,7 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
     Check(workspace.HasOpenContextMenu());
     const auto narrow_menu = FindActionsMenu(small);
     Check(narrow_menu.x_min >= 0 && narrow_menu.x_max < small.dimx());
-    for (int i = 0; i < 3; ++i) Check(workspace.OnEvent(Event::ArrowUp));
+    for (int i = 0; i < 4; ++i) Check(workspace.OnEvent(Event::ArrowUp));
     small = draw(45, 10);
     Check(small.ToString().find("Move Down") != std::string::npos);
     Check(workspace.OnEvent(Event::Return) && !workspace.HasOpenContextMenu());
@@ -673,7 +678,7 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
     draw();
     draw();
     menu = open_menu("action-4");
-    click_row(menu, 9);  // Copy for Connect.
+    click_row(menu, 10);  // Copy for Connect.
     Check(status == "Copied action JSON for Connect");
     const auto snapshot = copies.back();
     const auto decoded = DecodeActionSnapshot(snapshot);
@@ -685,7 +690,7 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
         Check(decoded->tabs[i].hide_text == page.items[3].tabs[i].hide_text);
     }
     menu = open_menu("action-8");
-    click_row(menu, 13);  // Copy all eight tabs for Connect.
+    click_row(menu, 14);  // Copy all eight tabs for Connect.
     Check(status == "Copied action JSON for Connect");
     const std::string eight_tab_snapshot = copies.back();
     const auto decoded_eight_tab = DecodeActionSnapshot(eight_tab_snapshot);
@@ -702,14 +707,14 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
             snapshot + '\0' + "ignored"}) {
         clipboard_text = invalid;
         menu = open_menu("action-1");
-        click_row(menu, 7);  // Paste.
+        click_row(menu, 8);  // Paste.
         Check(status == "Clipboard does not contain a valid action item");
             Check(workspace.Groups()[0].pages[0].items.size() == 8);
     }
 
     clipboard_text = snapshot;
     menu = open_menu("action-1");
-    click_row(menu, 7);  // Paste.
+    click_row(menu, 8);  // Paste.
     const auto with_copy = workspace.Groups()[0].pages[0].items;
     Check(with_copy.size() == 9 && with_copy[1].title == decoded->title);
     Check(!with_copy[1].id.empty() && Access::SelectedItemId(workspace) == with_copy[1].id);
@@ -741,10 +746,69 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
     draw();
     open(pasted_into_empty.front().id);
     menu = FindActionsMenu(draw());
-    click_row(menu, 10);  // Paste the eight-tab action after the copied action.
+    click_row(menu, 11);  // Paste the eight-tab action after the copied action.
     pasted_into_empty = workspace.Groups()[0].pages[1].items;
     Check(pasted_into_empty.size() == 2 &&
         EncodeActionSnapshot(pasted_into_empty[1]) == eight_tab_snapshot);
+}
+
+void TestMergeAction(const std::filesystem::path& path) {
+    ActionsDocument document;
+    std::vector<ActionTab> target_tabs;
+    std::vector<ActionTab> source_tabs;
+    for (int i = 0; i < 6; ++i) {
+        target_tabs.push_back({"Target " + std::to_string(i + 1),
+            "target content " + std::to_string(i + 1), false});
+        source_tabs.push_back({"Source " + std::to_string(i + 1),
+            "source content " + std::to_string(i + 1), false});
+    }
+    document.groups.push_back({"merge-group", "Merge group", std::nullopt, false, {
+        {"merge-page", "Merge page", {
+            ActionItem::WithTabs("target", "Target", std::move(target_tabs)),
+            ActionItem::WithTabs("source", "Source", std::move(source_tabs)),
+        }},
+        {"direct-page", "Direct page", {
+            ActionItem::WithTabs("direct-target", "Direct target",
+                {{"One", "one", false}}),
+            ActionItem::WithTabs("direct-source", "Direct source",
+                {{"Two", "two", false}}),
+        }},
+    }});
+    std::string error;
+    Check(ActionSerializer::Save(path, document, error));
+    ActionsWorkspaceComponent workspace(nullptr, [](const std::string&) {},
+        [](const std::string&) { return true; }, [] {}, path);
+    workspace.SelectPage("merge-group", "merge-page");
+    workspace.MergeAction();
+    Check(ActionsWorkspaceModalTestAccess::MergeActionDialogOpen(workspace));
+    const std::string dialog = ActionsWorkspaceModalTestAccess::RenderText(workspace);
+    Check(dialog.find("Choose tabs to merge") != std::string::npos);
+    Check(dialog.find("unchecked tabs stay in the next action") != std::string::npos);
+    using ftxui::Event;
+    Check(workspace.OnEvent(Event::Character(" "))); // Deselect Source 1.
+    Check(workspace.OnEvent(Event::ArrowDown));
+    Check(workspace.OnEvent(Event::ArrowDown));
+    Check(workspace.OnEvent(Event::Character(" "))); // Select Source 3.
+    Check(workspace.OnEvent(Event::Return));
+    Check(!ActionsWorkspaceModalTestAccess::MergeActionDialogOpen(workspace));
+    const auto groups = workspace.Groups();
+    Check(groups[0].pages[0].items.size() == 2);
+    const auto& merged = groups[0].pages[0].items[0];
+    Check(merged.id == "target" && merged.tabs.size() == 8);
+    Check(merged.tabs[6].caption == "Source 2");
+    Check(merged.tabs[7].caption == "Source 3");
+    const auto& remaining = groups[0].pages[0].items[1];
+    Check(remaining.id == "source" && remaining.tabs.size() == 4);
+    Check(remaining.tabs[0].caption == "Source 1" &&
+        remaining.tabs[3].caption == "Source 6");
+
+    workspace.SelectPage("merge-group", "direct-page");
+    workspace.MergeAction();
+    Check(!ActionsWorkspaceModalTestAccess::MergeActionDialogOpen(workspace));
+    const auto direct_groups = workspace.Groups();
+    Check(direct_groups[0].pages[1].items.size() == 1);
+    Check(direct_groups[0].pages[1].items[0].tabs.size() == 2);
+    Check(direct_groups[0].pages[1].items[0].tabs[1].caption == "Two");
 }
 
 } // namespace
@@ -973,6 +1037,7 @@ int main() {
         Check(copied_text == "edited clipboard 8");
     }
     TestActionsContextMenu(root / "context-menu.json");
+    TestMergeAction(root / "merge-action.json");
     const auto path = root / "actions.json";
     std::string unicode_metadata;
     for (int index = 0; index < 55; ++index) unicode_metadata += "Ж";

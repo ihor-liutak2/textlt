@@ -441,6 +441,7 @@ private:
     void CommandActionsMove(int delta);
     void CommandActionsCopy();
     void CommandActionsCopyAll();
+    void CommandActionsMerge();
 
     void CommandTtsPlay();
     void CommandTtsPause();

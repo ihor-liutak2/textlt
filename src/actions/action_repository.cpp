@@ -314,6 +314,83 @@ bool ActionRepository::UpdateItem(const std::string& group_id, const std::string
     *found = item; return Commit(std::move(next), error);
 }
 
+bool ActionRepository::MergeActionTabs(const std::string& group_id,
+    const std::string& page_id, const std::string& target_id,
+    const std::string& source_id, const std::vector<std::size_t>& source_tabs,
+    std::string& error) {
+    error.clear();
+    if (source_tabs.empty()) {
+        error = "Select at least one tab to merge.";
+        return false;
+    }
+    if (target_id == source_id) {
+        error = "Choose two different actions to merge.";
+        return false;
+    }
+    ActionsDocument next = data_;
+    ActionGroup* group = FindGroup(next, group_id);
+    ActionPage* page = group ? FindPage(*group, page_id) : nullptr;
+    if (!page) {
+        error = "Page was not found.";
+        return false;
+    }
+    auto target = std::find_if(page->items.begin(), page->items.end(),
+        [&](const ActionItem& item) { return item.id == target_id; });
+    auto source = std::find_if(page->items.begin(), page->items.end(),
+        [&](const ActionItem& item) { return item.id == source_id; });
+    if (target == page->items.end() || source == page->items.end()) {
+        error = "Action was not found.";
+        return false;
+    }
+
+    auto active = [](const ActionTab& tab) {
+        return !tab.caption.empty() || !tab.content.empty() || tab.hide_text;
+    };
+    std::vector<ActionTab> selected;
+    selected.reserve(source_tabs.size());
+    std::vector<std::size_t> seen;
+    for (const std::size_t index : source_tabs) {
+        if (index >= source->tabs.size() || !active(source->tabs[index]) ||
+            std::find(seen.begin(), seen.end(), index) != seen.end()) {
+            error = "A selected action tab is no longer available.";
+            return false;
+        }
+        seen.push_back(index);
+        selected.push_back(source->tabs[index]);
+    }
+
+    std::size_t active_count = 0;
+    for (const ActionTab& tab : target->tabs)
+        if (active(tab)) ++active_count;
+    if (active_count + selected.size() > kMaxActionTabs) {
+        error = "There are not enough free tabs in the action.";
+        return false;
+    }
+
+    for (const ActionTab& tab : selected) {
+        auto empty = std::find_if(target->tabs.begin(), target->tabs.end(),
+            [&](const ActionTab& existing) { return !active(existing); });
+        if (empty != target->tabs.end()) {
+            *empty = tab;
+        } else {
+            target->tabs.push_back(tab);
+        }
+    }
+    if (target->tabs.empty()) target->tabs.push_back({});
+    std::vector<ActionTab> remaining;
+    for (std::size_t index = 0; index < source->tabs.size(); ++index) {
+        if (!active(source->tabs[index]) ||
+            std::find(seen.begin(), seen.end(), index) != seen.end()) continue;
+        remaining.push_back(source->tabs[index]);
+    }
+    if (remaining.empty()) {
+        page->items.erase(source);
+    } else {
+        source->tabs = std::move(remaining);
+    }
+    return Commit(std::move(next), error);
+}
+
 bool ActionRepository::RenameItem(const std::string& group_id, const std::string& page_id,
     const std::string& id, const std::string& title, std::string& error) {
     error.clear();

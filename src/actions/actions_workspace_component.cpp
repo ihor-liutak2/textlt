@@ -377,6 +377,11 @@ void ActionsWorkspaceComponent::CloseDialog() {
     dialog_ = Dialog::None;
     rename_action_target_.reset();
     rename_action_error_.clear();
+    merge_source_id_.clear();
+    merge_source_tabs_.clear();
+    merge_selected_tabs_.clear();
+    merge_tab_boxes_.clear();
+    merge_tab_cursor_ = 0;
     TakeFocus();
 }
 void ActionsWorkspaceComponent::AfterMutation(const std::string& message) {
@@ -503,6 +508,102 @@ void ActionsWorkspaceComponent::MoveAction(int delta) {
     }
     AfterMutation("Action moved");
 }
+void ActionsWorkspaceComponent::MergeAction() {
+    const ActionPage* page = SelectedPage();
+    if (!page) { Notify("Select an Actions page first."); return; }
+    const int target_index = IndexById(page->items, selected_item_id_);
+    if (target_index < 0 || static_cast<size_t>(target_index + 1) >= page->items.size()) {
+        Notify("There is no action below the selected action.");
+        return;
+    }
+    const ActionItem& target = page->items[static_cast<size_t>(target_index)];
+    const ActionItem& source = page->items[static_cast<size_t>(target_index + 1)];
+    auto active = [](const ActionTab& tab) {
+        return !tab.caption.empty() || !tab.content.empty() || tab.hide_text;
+    };
+    std::vector<size_t> source_tabs;
+    for (size_t i = 0; i < source.tabs.size(); ++i)
+        if (active(source.tabs[i])) source_tabs.push_back(i);
+    if (source_tabs.empty()) {
+        Notify("The action below has no active tabs to merge.");
+        return;
+    }
+    const size_t active_target_tabs = static_cast<size_t>(std::count_if(
+        target.tabs.begin(), target.tabs.end(), active));
+    const size_t free_slots = kMaxActionTabs > active_target_tabs
+        ? kMaxActionTabs - active_target_tabs : 0;
+    if (free_slots == 0) {
+        Notify("The selected action has no free tabs.");
+        return;
+    }
+    merge_source_id_ = source.id;
+    if (source_tabs.size() <= free_slots) {
+        std::string error;
+        if (repository_.MergeActionTabs(selected_group_id_, selected_page_id_,
+                target.id, source.id, source_tabs, error)) {
+            AfterMutation("Action merged");
+        } else {
+            Notify(error);
+        }
+        return;
+    }
+    merge_source_tabs_ = std::move(source_tabs);
+    merge_selected_tabs_.assign(merge_source_tabs_.size(), false);
+    for (size_t i = 0; i < free_slots; ++i) merge_selected_tabs_[i] = true;
+    merge_tab_cursor_ = 0;
+    dialog_ = Dialog::MergeAction;
+}
+
+void ActionsWorkspaceComponent::AcceptMergeAction() {
+    const ActionPage* page = SelectedPage();
+    const int target_index = page
+        ? IndexById(page->items, selected_item_id_) : -1;
+    if (!page || target_index < 0 ||
+        static_cast<size_t>(target_index + 1) >= page->items.size() ||
+        page->items[static_cast<size_t>(target_index + 1)].id != merge_source_id_) {
+        Notify("The action to merge is no longer available.");
+        CloseDialog();
+        return;
+    }
+    std::vector<size_t> selected;
+    for (size_t i = 0; i < merge_selected_tabs_.size(); ++i)
+        if (merge_selected_tabs_[i]) selected.push_back(merge_source_tabs_[i]);
+    if (selected.empty()) {
+        Notify("Select at least one tab to merge.");
+        return;
+    }
+    std::string error;
+    if (repository_.MergeActionTabs(selected_group_id_, selected_page_id_,
+            selected_item_id_, merge_source_id_, selected, error)) {
+        merge_source_id_.clear();
+        merge_source_tabs_.clear();
+        merge_selected_tabs_.clear();
+        merge_tab_boxes_.clear();
+        AfterMutation("Action merged");
+    } else {
+        Notify(error);
+    }
+}
+
+void ActionsWorkspaceComponent::ToggleMergeActionTab(size_t index) {
+    if (index >= merge_selected_tabs_.size()) return;
+    if (merge_selected_tabs_[index]) {
+        merge_selected_tabs_[index] = false;
+        return;
+    }
+    const ActionItem* target = SelectedItem();
+    const size_t active_target_tabs = target ? static_cast<size_t>(
+        std::count_if(target->tabs.begin(), target->tabs.end(),
+            [](const ActionTab& tab) {
+                return !tab.caption.empty() || !tab.content.empty() || tab.hide_text;
+            })) : kMaxActionTabs;
+    const size_t capacity = kMaxActionTabs > active_target_tabs
+        ? kMaxActionTabs - active_target_tabs : 0;
+    const size_t selected = static_cast<size_t>(std::count(
+        merge_selected_tabs_.begin(), merge_selected_tabs_.end(), true));
+    if (selected < capacity) merge_selected_tabs_[index] = true;
+}
+
 void ActionsWorkspaceComponent::CopySelectedAction(int tab_index) {
     const ActionItem* item = SelectedItem(); if (!item) { Notify("No action selected"); return; }
     if (item->tabs.empty()) { Notify("Action has no content"); return; }
@@ -771,6 +872,9 @@ void ActionsWorkspaceComponent::AcceptDialog() {
                 AfterMutation("Groups merged");
             }
             break;
+        case Dialog::MergeAction:
+            AcceptMergeAction();
+            return;
         case Dialog::DeletePage: {
             const bool permanent = SelectedGroup() && SelectedGroup()->trash;
             if (repository_.SoftDeletePage(selected_group_id_, selected_page_id_, error)) {
@@ -1033,6 +1137,39 @@ ftxui::Element ActionsWorkspaceComponent::RenderDialog() {
         body = vbox({text(question) | bold | color(theme.modal_text_color),
             text(" Enter: delete   Esc: cancel ") | color(theme.modal_text_color)});
     }
+    else if (dialog_ == Dialog::MergeAction) {
+        const ActionPage* page = SelectedPage();
+        const int target_index = page
+            ? IndexById(page->items, selected_item_id_) : -1;
+        const ActionItem* source = page && target_index >= 0 &&
+            static_cast<size_t>(target_index + 1) < page->items.size()
+                ? &page->items[static_cast<size_t>(target_index + 1)] : nullptr;
+        Elements rows = {
+            text(" Not enough free tabs. Choose tabs to merge: ") |
+                bold | color(theme.modal_text_color),
+        };
+        merge_tab_boxes_.assign(merge_source_tabs_.size(), {});
+        for (size_t i = 0; i < merge_source_tabs_.size(); ++i) {
+            const size_t tab_index = merge_source_tabs_[i];
+            const ActionTab& tab = source && tab_index < source->tabs.size()
+                ? source->tabs[tab_index] : ActionTab{};
+            std::string label = tab.caption.empty()
+                ? "Tab " + std::to_string(tab_index + 1) : tab.caption;
+            const std::string marker = merge_selected_tabs_[i] ? "[x] " : "[ ] ";
+            Element row = text(" " + marker + label);
+            if (i == merge_tab_cursor_)
+                row = row | bgcolor(theme.modal_selected_item_bg) |
+                    color(theme.modal_selected_item_fg);
+            else
+                row = row | color(theme.modal_text_color);
+            rows.push_back(std::move(row) | reflect(merge_tab_boxes_[i]));
+        }
+        rows.push_back(text(" Checked tabs move; unchecked tabs stay in the next action. ") |
+            color(theme.modal_text_color));
+        rows.push_back(text(" Arrows: move   Space/click: toggle   Enter: merge   Esc: cancel ") |
+            dim | color(theme.modal_text_color));
+        body = vbox(std::move(rows));
+    }
     else if (dialog_ == Dialog::MergeGroup) {
         const ActionGroup* source = SelectedGroup();
         const ActionGroup* target = nullptr;
@@ -1075,7 +1212,8 @@ ftxui::Element ActionsWorkspaceComponent::OnRender() {
 ftxui::Component ActionsWorkspaceComponent::ActiveChild() {
     if (action_editor_modal_ && action_editor_modal_->IsOpen())
         return action_editor_modal_->View();
-    if (dialog_ != Dialog::None) return name_component_;
+    if (dialog_ != Dialog::None) return dialog_ == Dialog::MergeAction
+        ? nullptr : name_component_;
     return nullptr;
 }
 
@@ -1159,6 +1297,9 @@ ActionsContextMenu::Result ActionsWorkspaceComponent::ExecuteContextCommand(
         MoveAction(-1);
     } else if (command == Command::MoveDown && static_cast<size_t>(index) + 1 < items.size()) {
         MoveAction(1);
+    } else if (command == Command::MergeAction &&
+        static_cast<size_t>(index) + 1 < items.size()) {
+        MergeAction();
     }
     return Result::Close;
 }
@@ -1184,7 +1325,7 @@ bool ActionsWorkspaceComponent::HandleContextMenuEvent(ftxui::Event event) {
     if (page->items.empty() && can_paste) {
         TakeFocus();
         context_menu_.Open(mouse.x, mouse.y, {selected_group_id_, page->id, {}},
-            nullptr, false, false, true);
+            nullptr, false, false, false, true);
         return true;
     }
 
@@ -1197,7 +1338,8 @@ bool ActionsWorkspaceComponent::HandleContextMenuEvent(ftxui::Event event) {
         items_scrollbar_dragging_ = false;
         TakeFocus();
         context_menu_.Open(mouse.x, mouse.y, {selected_group_id_, page->id, item.id},
-            &item, index > 0, static_cast<size_t>(index) + 1 < page->items.size(), can_paste);
+            &item, index > 0, static_cast<size_t>(index) + 1 < page->items.size(),
+            static_cast<size_t>(index) + 1 < page->items.size(), can_paste);
         return true;
     }
     return false;
@@ -1208,6 +1350,33 @@ bool ActionsWorkspaceComponent::OnEvent(ftxui::Event event) {
         return action_editor_modal_->OnEvent(std::move(event));
     if (dialog_ != Dialog::None) {
         if (event == ftxui::Event::Escape) { CloseDialog(); return true; }
+        if (dialog_ == Dialog::MergeAction) {
+            if (event == ftxui::Event::ArrowUp || event == ftxui::Event::ArrowDown) {
+                const int delta = event == ftxui::Event::ArrowDown ? 1 : -1;
+                const long long count = static_cast<long long>(merge_source_tabs_.size());
+                merge_tab_cursor_ = static_cast<size_t>(
+                    (static_cast<long long>(merge_tab_cursor_) + delta + count) % count);
+                return true;
+            }
+            if (event == ftxui::Event::Character(" ")) {
+                ToggleMergeActionTab(merge_tab_cursor_);
+                return true;
+            }
+            if (event.is_mouse()) {
+                const ftxui::Mouse mouse = event.mouse();
+                if (mouse.button == ftxui::Mouse::Left &&
+                    mouse.motion == ftxui::Mouse::Pressed) {
+                    for (size_t i = 0; i < merge_tab_boxes_.size(); ++i) {
+                        if (!merge_tab_boxes_[i].Contain(mouse.x, mouse.y)) continue;
+                        merge_tab_cursor_ = i;
+                        ToggleMergeActionTab(i);
+                        return true;
+                    }
+                }
+            }
+            if (event == ftxui::Event::Return) { AcceptMergeAction(); return true; }
+            return true;
+        }
         if (event == ftxui::Event::Return) { AcceptDialog(); return true; }
         return name_component_->OnEvent(event);
     }

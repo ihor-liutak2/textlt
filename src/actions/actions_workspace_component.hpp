@@ -71,6 +71,7 @@ public:
     void EditAction();
     void DeleteAction();
     void MoveAction(int delta);
+    void MergeAction();
     void CopySelectedAction(int tab_index = 0);
     void CopyAllActions();
     bool HasSelectedPage() const;
@@ -105,7 +106,7 @@ public:
 private:
     friend class ActionsWorkspaceModalTestAccess;
     enum class Dialog { None, NewGroup, RenameGroup, NewPage, RenamePage, RenameAction,
-        DeleteGroup, DeletePage, DeleteAction, MergeGroup };
+        DeleteGroup, DeletePage, DeleteAction, MergeGroup, MergeAction };
     const ActionGroup* SelectedGroup() const;
     bool CanDeleteGroup(const ActionGroup& group) const;
     const ActionPage* SelectedPage() const;
@@ -122,6 +123,8 @@ private:
     ftxui::Element RenderItems();
     void UpdateItemsVisibleCountFromLayout();
     void ScrollItems(int delta);
+    void AcceptMergeAction();
+    void ToggleMergeActionTab(size_t index);
     ftxui::Element RenderDialog();
     ftxui::Element RenderItemsScrollbar(size_t visible_rows,
         size_t total_items, size_t visible_items, size_t scroll,
@@ -144,6 +147,11 @@ private:
     std::string previewed_item_id_;
     size_t previewed_tab_index_ = 0;
     std::string merge_target_id_;
+    std::string merge_source_id_;
+    std::vector<size_t> merge_source_tabs_;
+    std::vector<bool> merge_selected_tabs_;
+    std::vector<ftxui::Box> merge_tab_boxes_;
+    size_t merge_tab_cursor_ = 0;
     size_t item_scroll_ = 0;
     Dialog dialog_ = Dialog::None;
     std::optional<ActionsContextMenu::Target> rename_action_target_;

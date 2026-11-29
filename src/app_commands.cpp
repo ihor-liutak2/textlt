@@ -222,6 +222,7 @@ void TextltApp::InitializeCommands() {
     add("actions.move_down", "Move Action Down", "Actions", "", [this] { CommandActionsMove(1); });
     add("actions.copy", "Copy Selected Action", "Actions", "", [this] { CommandActionsCopy(); });
     add("actions.copy_all", "Copy All Actions", "Actions", "", [this] { CommandActionsCopyAll(); });
+    add("actions.merge", "Merge Next Action", "Actions", "", [this] { CommandActionsMerge(); });
     add("editor.toggle_smart_word_wrap", "Toggle Smart Word Wrap", "Options", "", [this] { CommandEditorToggleSmartWordWrap(); });
     add("editor.toggle_syntax_highlighting", "Toggle Syntax Highlighting", "Options", "", [this] { CommandEditorToggleSyntaxHighlighting(); });
     add("editor.toggle_auto_pairing", "Toggle Auto Pairing", "Options", "", [this] { CommandEditorToggleAutoPairing(); });

@@ -68,6 +68,11 @@ public:
         std::vector<ActionItem> items, std::string& error);
     bool UpdateItem(const std::string& group_id, const std::string& page_id,
         const ActionItem& item, std::string& error);
+    // Append selected active tabs from source to target and remove source in
+    // one atomic repository commit.
+    bool MergeActionTabs(const std::string& group_id, const std::string& page_id,
+        const std::string& target_id, const std::string& source_id,
+        const std::vector<std::size_t>& source_tabs, std::string& error);
     bool RenameItem(const std::string& group_id, const std::string& page_id,
         const std::string& id, const std::string& title, std::string& error);
     bool ApplyTextEdits(const std::string& group_id, const std::string& page_id,

@@ -202,6 +202,8 @@ int main() {
         "The Actions menu should expose Merge Group in the group section.");
     Expect(menu_bar.CommandIdAt(actions_index, 12) == "actions.import",
         "The Actions menu should expose file import after Add Action.");
+    Expect(menu_bar.CommandIdAt(actions_index, 17) == "actions.merge",
+        "The Actions menu should expose Merge Next Action.");
     menu_bar.SetActionsMenuVisible(false);
 
     menu_bar.SetNotesMenuVisible(true);

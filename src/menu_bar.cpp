@@ -175,6 +175,7 @@ MenuBarComponent::MenuBarComponent(
               {" Delete Action ", "actions.delete"},
               {" Move Action Up ", "actions.move_up"},
               {" Move Action Down ", "actions.move_down"},
+              {" Merge Next Action ", "actions.merge"},
               {" Copy Selected Action ", "actions.copy"},
               {" Copy All Actions ", "actions.copy_all"},
               {" Send via Connect… ", "actions.share_connect"},

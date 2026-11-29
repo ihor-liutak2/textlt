@@ -123,5 +123,12 @@ void TextltApp::CommandActionsDelete() {
 void TextltApp::CommandActionsMove(int delta) { std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_)->MoveAction(delta); }
 void TextltApp::CommandActionsCopy() { std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_)->CopySelectedAction(); }
 void TextltApp::CommandActionsCopyAll() { std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_)->CopyAllActions(); }
+void TextltApp::CommandActionsMerge() {
+    sidebar_has_focus_ = false;
+    auto workspace = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(
+        actions_workspace_component_);
+    workspace->TakeFocus();
+    workspace->MergeAction();
+}
 
 } // namespace textlt

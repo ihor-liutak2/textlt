@@ -42,7 +42,7 @@ int FitNear(int anchor, int extent, int low, int high) {
 ActionsContextMenu::ActionsContextMenu(const Theme* theme) : theme_(theme) {}
 
 void ActionsContextMenu::Open(int x, int y, Target target, const ActionItem* item,
-    bool can_move_up, bool can_move_down, bool can_paste) {
+    bool can_move_up, bool can_move_down, bool can_merge, bool can_paste) {
     Close();
     anchor_x_ = x;
     anchor_y_ = y;
@@ -56,6 +56,7 @@ void ActionsContextMenu::Open(int x, int y, Target target, const ActionItem* ite
         rows_.push_back({"Rename Action", Command::Rename});
         rows_.push_back({"Move Up", Command::MoveUp, 0, can_move_up});
         rows_.push_back({"Move Down", Command::MoveDown, 0, can_move_down});
+        rows_.push_back({"Merge Next Action", Command::MergeAction, 0, can_merge});
         rows_.push_back({"Copy for Connect", Command::CopyForConnect});
     }
     rows_.push_back({"Paste", Command::Paste, 0, can_paste});
