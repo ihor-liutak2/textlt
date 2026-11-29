@@ -26,6 +26,9 @@ public:
         return component.dropdown_items_[static_cast<size_t>(menu_index)]
             [static_cast<size_t>(item_index)];
     }
+    static size_t ItemCount(const MenuBarComponent& component, int menu_index) {
+        return component.dropdown_items_[static_cast<size_t>(menu_index)].size();
+    }
     static std::string CurrentEntry(
         const MenuBarComponent& component, int item_index) {
         if (item_index < 0 ||
@@ -182,6 +185,26 @@ int main() {
         "The Notes menu should be hidden outside the notes workspace.");
     Expect(MenuBarTestAccess::MenuIndex(menu_bar, "Actions") < 0,
         "The Actions menu should be hidden outside the actions workspace.");
+    menu_bar.SetConnectMenuVisible(true);
+    const int connect_index = MenuBarTestAccess::MenuIndex(menu_bar, "Connect");
+    Expect(connect_index >= 0, "The Connect menu should be present.");
+    Expect(menu_bar.CommandIdAt(connect_index, 3).empty() &&
+            MenuBarTestAccess::ItemAt(menu_bar, connect_index, 3).separator,
+        "The Connect menu should separate connection tools from setup actions.");
+    Expect(menu_bar.CommandIdAt(connect_index, 4) == "remote.files" &&
+            menu_bar.CommandIdAt(connect_index, 5) == "remote.connections",
+        "The Connect menu should expose Remote Files and Remote Connections.");
+    const int tools_index = MenuBarTestAccess::MenuIndex(menu_bar, "Tools");
+    Expect(tools_index >= 0, "The Tools menu should be present.");
+    bool remote_items_in_tools = false;
+    for (size_t i = 0; i < MenuBarTestAccess::ItemCount(menu_bar, tools_index); ++i) {
+        const std::string command = menu_bar.CommandIdAt(
+            tools_index, static_cast<int>(i));
+        remote_items_in_tools = remote_items_in_tools ||
+            command == "remote.files" || command == "remote.connections";
+    }
+    Expect(!remote_items_in_tools,
+        "Remote Files and Remote Connections should no longer be in Tools.");
     const int options_index = MenuBarTestAccess::MenuIndex(menu_bar, "Options");
     Expect(options_index >= 0, "The Options menu should always be present.");
     Expect(menu_bar.CommandIdAt(options_index, 1) == "sidebar.ctrl_b_file_explorer" &&
