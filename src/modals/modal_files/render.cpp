@@ -12,6 +12,7 @@ ftxui::Element FilesModalContent::RenderHeaderRow() {
         buttons.push_back(button->Render());
     }
     favorite_boxes_.assign(favorite_directories_.size(), {});
+    favorite_remove_boxes_.assign(favorite_directories_.size(), {});
     for (size_t index = 0; index < favorite_directories_.size(); ++index) {
         std::string label = FileManager::PathToUtf8(favorite_directories_[index].filename());
         if (label.empty()) {
@@ -33,7 +34,24 @@ ftxui::Element FilesModalContent::RenderHeaderRow() {
         spec.size = ButtonSize::Compact;
         spec.selected = active == built_in.end() &&
             SameDirectory(favorite_directories_[index], current_directory_);
-        buttons.push_back(RenderModalFlatButton(theme, spec) | reflect(favorite_boxes_[index]));
+        const ButtonState favorite_state = ResolveButtonState(spec, false);
+        const ButtonStyle favorite_style = ResolveButtonStyle(theme, spec.role, favorite_state);
+        const Color favorite_color = favorite_state == ButtonState::Normal
+            ? ResolveButtonRoleAccent(theme, spec.role)
+            : favorite_style.text;
+        Element favorite_label = text(
+            "  " + ButtonCaptionText(spec) + " ") | color(favorite_color);
+        if (favorite_state == ButtonState::Selected) {
+            favorite_label = favorite_label |
+                bgcolor(favorite_style.background) |
+                bold;
+        }
+        buttons.push_back(hbox({
+            favorite_label | reflect(favorite_boxes_[index]),
+            text("┊×") |
+                color(favorite_color) |
+                reflect(favorite_remove_boxes_[index]),
+        }));
     }
     return flexbox(std::move(buttons), FlexboxConfig().SetGap(1, 0)) |
         bgcolor(theme.modal_background) | color(theme.modal_text_color);
@@ -42,17 +60,15 @@ ftxui::Element FilesModalContent::RenderHeaderRow() {
 ftxui::Element FilesModalContent::RenderPathInput() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    return hbox({
-        vbox({
-            text(""),
+    return vbox({
+        text(""),
+        hbox({
             text(" Path: ") | bold | color(theme.modal_accent),
-            text(""),
+            path_input_->Render() |
+                color(theme.modal_input_fg) |
+                bgcolor(theme.modal_input_bg) |
+                xflex,
         }),
-        path_input_->Render() |
-            color(theme.modal_input_fg) |
-            bgcolor(theme.modal_input_bg) |
-            borderStyled(LIGHT, theme.modal_border) |
-            xflex,
     });
 }
 
@@ -71,7 +87,6 @@ ftxui::Element FilesModalContent::RenderFileNameInput() {
         file_name_input_->Render() |
             color(theme.modal_input_fg) |
             bgcolor(theme.modal_input_bg) |
-            borderStyled(LIGHT, theme.modal_border) |
             xflex,
     });
 }
@@ -98,10 +113,17 @@ ftxui::Element FilesModalContent::RenderOperationButtons() {
 ftxui::Element FilesModalContent::RenderConfirmOverlay() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    const auto horizontal_padding = [](Element element) {
+        return hbox({text(" "), std::move(element), text(" ")});
+    };
+    Element title = hbox({
+        text(" Confirm " + PendingOperationActionLabel() + " ") | bold,
+        filler(),
+        operation_close_button_->Render(),
+    }) | size(WIDTH, GREATER_THAN, 44);
     Elements rows = {
-        text("Confirm " + PendingOperationActionLabel()) | bold,
-        separator(),
-        paragraph(pending_operation_message_) | color(theme.modal_text_color),
+        horizontal_padding(
+            paragraph(pending_operation_message_) | color(theme.modal_input_fg)),
     };
 
     // Show item list for delete operations: name + type on each line.
@@ -125,31 +147,35 @@ ftxui::Element FilesModalContent::RenderConfirmOverlay() {
                     type_label = "[OTHER]";
                     break;
             }
-            rows.push_back(text("  " + type_label + " " +
-                                FileManager::PathToUtf8(entry.path.filename())) |
-                           color(theme.modal_text_color));
+            rows.push_back(horizontal_padding(
+                text("  " + type_label + " " +
+                     FileManager::PathToUtf8(entry.path.filename())) |
+                color(theme.modal_input_fg)));
         }
     }
 
     if (PendingOperationNeedsInput()) {
-        rows.push_back(text(pending_operation_input_label_ + ":") | color(theme.modal_accent));
-        rows.push_back(operation_input_->Render() |
-            color(theme.modal_input_fg) |
-            bgcolor(theme.modal_input_bg) |
-            borderStyled(LIGHT, theme.modal_border) |
-            size(WIDTH, EQUAL, 42));
+        rows.push_back(text(""));
+        rows.push_back(horizontal_padding(
+            text(pending_operation_input_label_ + ":") | color(theme.modal_accent)));
+        rows.push_back(horizontal_padding(operation_input_->Render() |
+            color(theme.modal_text_color) |
+            bgcolor(theme.modal_background) |
+            size(WIDTH, EQUAL, 42)));
+        rows.push_back(text(""));
     }
 
-    rows.push_back(hbox({
+    rows.push_back(horizontal_padding(hbox({
         confirm_yes_button_->Render(),
         text(" "),
         confirm_cancel_button_->Render(),
-    }));
-    return vbox(std::move(rows)) |
+    })));
+    return window(title, vbox(std::move(rows))) |
+        size(WIDTH, GREATER_THAN, 44) |
         size(WIDTH, LESS_THAN, 100) |
-        border |
-        bgcolor(theme.modal_background) |
-        color(theme.modal_foreground);
+        bgcolor(theme.modal_input_bg) |
+        color(theme.modal_input_fg) |
+        clear_under;
 }
 
 ftxui::Element FilesModalContent::RenderEntryList() {
@@ -158,13 +184,6 @@ ftxui::Element FilesModalContent::RenderEntryList() {
     entry_boxes_.assign(0, {});
 
     Elements rows;
-    rows.push_back(
-        hbox({
-            text("  Type ") | bold | size(WIDTH, EQUAL, 8),
-            text("Name") | bold | size(WIDTH, EQUAL, kEntryNameWidth),
-            text("Size") | bold | size(WIDTH, EQUAL, kEntrySizeWidth),
-        }) | color(theme.modal_accent));
-    rows.push_back(separator() | color(theme.modal_border));
 
     if (entries_.empty()) {
         rows.push_back(text("  No files or directories.") | color(theme.modal_text_color));
@@ -194,6 +213,8 @@ ftxui::Element FilesModalContent::RenderEntryList() {
                 text(FormatEntryName(entry, kEntryNameWidth)) |
                     size(WIDTH, EQUAL, kEntryNameWidth),
                 text(FormatSize(entry)) | size(WIDTH, EQUAL, kEntrySizeWidth),
+                text(TrimForDisplay(FormatModifiedTime(entry), kEntryDateWidth)) |
+                    size(WIDTH, EQUAL, kEntryDateWidth),
             }) | reflect(entry_boxes_[visible_index]);
 
             if (cursor_here) {
@@ -213,12 +234,12 @@ ftxui::Element FilesModalContent::RenderEntryList() {
         }
     }
 
-    while (static_cast<int>(rows.size()) < kVisibleEntryRows + 2) {
+    while (static_cast<int>(rows.size()) < kVisibleEntryRows) {
         rows.push_back(text(""));
     }
 
     return vbox(std::move(rows)) |
-        size(HEIGHT, EQUAL, kVisibleEntryRows + 2) |
+        size(HEIGHT, EQUAL, kVisibleEntryRows) |
         frame;
 }
 
@@ -258,7 +279,7 @@ ftxui::Element FilesModalContent::RenderStatusSummary() const {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     const std::string prefix = status_is_error_ ? "Error: " : "Status: ";
-    Element line = text(" " + TrimForDisplay(prefix + status_, 104));
+    Element line = text(" " + TrimForDisplay(prefix + status_, 118));
     if (status_is_error_) {
         line = line | color(Color::Red) | bold;
     } else {
@@ -273,22 +294,39 @@ ftxui::Element FilesModalContent::Render() {
     Elements rows = {
         RenderHeaderRow(),
         text(""),
+        text(""),
+        separator() | color(theme.modal_border),
         RenderPathInput(),
     };
     if (IsSaveLikeMode()) {
         rows.push_back(RenderFileNameInput());
     }
-    rows.push_back(separator() | color(theme.modal_border));
-    rows.push_back(RenderOperationButtons());
-    rows.push_back(separator() | color(theme.modal_border));
-    rows.push_back(RenderEntryList());
+    rows.push_back(text(""));
+    rows.push_back(file_list_component_->Render());
+    rows.push_back(RenderSelectionSummary());
     rows.push_back(separator() | color(theme.modal_border));
     rows.push_back(RenderStatusSummary());
-    rows.push_back(RenderSelectionSummary());
+    rows.push_back(text(""));
+    rows.push_back(RenderOperationButtons());
+    rows.push_back(text("") | size(HEIGHT, EQUAL, 2));
 
     Element body = vbox(std::move(rows)) |
         bgcolor(theme.modal_background) |
-        color(theme.modal_text_color);
+        color(theme.modal_text_color) |
+        reflect(content_box_);
+    if (context_menu_ && context_menu_->IsOpen()) {
+        const ModalSizePreference preference = GetModalSizePreference();
+        const int viewport_width = preference.width > 0
+            ? preference.width - 2
+            : std::max(1, content_box_.x_max - content_box_.x_min + 1);
+        const int viewport_height = preference.height > 0
+            ? preference.height - 3
+            : std::max(1, content_box_.y_max - content_box_.y_min + 1);
+        return dbox({
+            body,
+            context_menu_->RenderIn({viewport_width, viewport_height}),
+        });
+    }
     if (!HasPendingOperation()) {
         return body;
     }
@@ -378,7 +416,20 @@ std::string FilesModalContent::FormatSize(const FileEntry& entry) const {
     if (entry.type != FileEntryType::File) {
         return "";
     }
-    return FileManager::FormatFileSize(entry.size);
+    static constexpr const char* units[] = {"B", "Kb", "Mb", "Gb", "Tb"};
+    double value = static_cast<double>(entry.size);
+    size_t unit = 0;
+    while (value >= 1024.0 && unit + 1 < std::size(units)) {
+        value /= 1024.0;
+        ++unit;
+    }
+    std::ostringstream output;
+    if (unit == 0) {
+        output << entry.size << " " << units[unit];
+    } else {
+        output << std::fixed << std::setprecision(1) << value << " " << units[unit];
+    }
+    return output.str();
 }
 
 std::string FilesModalContent::TrimForDisplay(const std::string& text, size_t max_size) const {

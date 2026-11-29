@@ -183,7 +183,6 @@ ftxui::Element SidebarPanel::OnRender() {
     using namespace ftxui;
 
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    const ftxui::Color sidebar_text = FileListTextColor(theme);
 
     Element panel = vbox({
         mode_ == SidebarMode::Actions
@@ -194,9 +193,6 @@ ftxui::Element SidebarPanel::OnRender() {
                   RenderModeButton("Proj", SidebarMode::Projects, projects_tab_box_),
               }),
         mode_ == SidebarMode::Actions ? emptyElement() : text(""),
-        mode_ == SidebarMode::Folder
-            ? text(" " + DisplayName(project_root_) + "/") | bold | color(sidebar_text)
-            : emptyElement(),
         RenderActionRow(),
         text(""),
         std::make_shared<EntryList>(*this, theme) | yflex,
@@ -467,7 +463,21 @@ void SidebarPanel::FocusMenu() {
 }
 
 void SidebarPanel::Refresh() {
+    std::filesystem::path selected_favorite;
+    if (mode_ == SidebarMode::Favorites &&
+        selected_entry_ >= 0 &&
+        selected_entry_ < static_cast<int>(entry_paths_.size())) {
+        selected_favorite = entry_paths_[static_cast<size_t>(selected_entry_)];
+    }
     RebuildEntries();
+    if (!selected_favorite.empty() && mode_ == SidebarMode::Favorites) {
+        const auto selected = std::find(
+            entry_paths_.begin(), entry_paths_.end(), selected_favorite);
+        if (selected != entry_paths_.end()) {
+            selected_entry_ = static_cast<int>(selected - entry_paths_.begin());
+            EnsureSelectedEntryVisible();
+        }
+    }
 }
 
 void SidebarPanel::ShowProject() {
@@ -521,6 +531,7 @@ void SidebarPanel::OpenItemContextMenu(int entry_index, int mouse_x, int mouse_y
             ContextCommand::RenameProject, ContextCommand::RemoveProject};
     } else if (mode_ == SidebarMode::Favorites) {
         item_context_commands_ = {
+            ContextCommand::MoveFavoriteUp, ContextCommand::MoveFavoriteDown,
             ContextCommand::RemoveFavorite, ContextCommand::Rename,
             ContextCommand::CopyPath};
     } else {
@@ -555,6 +566,8 @@ void SidebarPanel::DrawItemContextMenu(
             case ContextCommand::Delete: return "Delete";
             case ContextCommand::RemoveProject:
             case ContextCommand::RemoveFavorite: return "Remove";
+            case ContextCommand::MoveFavoriteUp: return "Move Up";
+            case ContextCommand::MoveFavoriteDown: return "Move Down";
             case ContextCommand::SendTo: return "Send To";
             case ContextCommand::AddFavorite: return "Add Favorite";
         }

@@ -23,6 +23,7 @@ FilesModal::FilesModal(
 
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
     modal_->SetBodyFrameScrolling(false);
+    modal_->SetFooterSeparatorVisible(false);
     RebuildFooterButtons();
 }
 
@@ -63,6 +64,17 @@ bool FilesModal::OnEvent(ftxui::Event event) {
         return false;
     }
 
+    if (content_ && content_->HasOpenContextMenu()) {
+        return content_->HandleEvent(std::move(event));
+    }
+
+    if (content_ && event.is_mouse() &&
+        event.mouse().button == ftxui::Mouse::Right &&
+        event.mouse().motion == ftxui::Mouse::Pressed &&
+        content_->HandleEvent(event)) {
+        return true;
+    }
+
     if (content_ && event.is_mouse()) {
         const bool modal_handled = modal_->OnEvent(event);
         if (content_->HandleEvent(std::move(event))) {
@@ -87,8 +99,6 @@ void FilesModal::RebuildFooterButtons() {
     std::vector<ModalWindow::FooterButton> buttons = {
         {"Add Dir", [this] { content_->AddCurrentDirectoryToFavorites(); },
             ButtonRole::Primary, operations_available},
-        {"Remove Dir", [this] { content_->RemoveCurrentDirectoryFromFavorites(); },
-            ButtonRole::Warning, operations_available},
         {"Refresh", [this] { content_->Refresh(); },
             ButtonRole::Navigation, operations_available},
         {"Copy Path", [this] { content_->CopySelectedPathText(); },

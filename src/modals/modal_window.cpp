@@ -384,7 +384,9 @@ ftxui::Element ModalWindow::OnRender() {
     rows.push_back(RenderBody(current_theme));
 
     if (show_footer_) {
-        rows.push_back(separator() | color(current_theme.modal_border));
+        if (show_footer_separator_) {
+            rows.push_back(separator() | color(current_theme.modal_border));
+        }
         rows.push_back(RenderFooter(current_theme));
     }
 

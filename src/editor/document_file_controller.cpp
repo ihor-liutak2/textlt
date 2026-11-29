@@ -328,6 +328,42 @@ bool DocumentFileController::RemoveFavorite(const std::filesystem::path& path) {
     return true;
 }
 
+bool DocumentFileController::MoveFavorite(
+    const std::filesystem::path& path, int direction) {
+    if (direction != -1 && direction != 1) {
+        return false;
+    }
+    const std::filesystem::path normalized_path = NormalizeDocumentPath(path);
+    if (normalized_path.empty()) {
+        return false;
+    }
+
+    const auto favorite = std::find_if(
+        favorite_files_.begin(),
+        favorite_files_.end(),
+        [&normalized_path](const FavoriteFileEntry& entry) {
+            return PathsEqual(entry.path, normalized_path);
+        });
+    if (favorite == favorite_files_.end()) {
+        return false;
+    }
+
+    const auto index = std::distance(favorite_files_.begin(), favorite);
+    const auto target_index = index + direction;
+    if (target_index < 0 ||
+        target_index >= static_cast<std::ptrdiff_t>(favorite_files_.size())) {
+        return false;
+    }
+
+    const auto target = favorite_files_.begin() + target_index;
+    std::iter_swap(favorite, target);
+    if (SaveState()) {
+        return true;
+    }
+    std::iter_swap(favorite, target);
+    return false;
+}
+
 std::string DocumentFileController::ActiveSessionFavoritePath() const {
     const DocumentSession* session = ActiveSession();
     if (!session) {

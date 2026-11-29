@@ -42,6 +42,7 @@ public:
     void SetTheme(const Theme* new_theme) { theme_ = new_theme; }
     void SetHeaderVisible(bool visible) { show_header_ = visible; }
     void SetFooterVisible(bool visible);
+    void SetFooterSeparatorVisible(bool visible) { show_footer_separator_ = visible; }
     void SetHeaderCloseVisible(bool visible);
     void SetFooterText(std::string text);
     void SetFooterButtons(std::vector<FooterButton> buttons, size_t left_aligned_count = 0,
@@ -86,6 +87,7 @@ private:
     std::string footer_text_;
     bool show_header_ = true;
     bool show_footer_ = true;
+    bool show_footer_separator_ = true;
     bool separate_footer_status_ = false;
     bool show_header_close_ = true;
     int max_body_height_ = 18;

@@ -223,15 +223,30 @@ TextltApp::TextltApp()
                    case SidebarPanel::ContextCommand::Delete:
                        RequestDeleteSidebarItem(path);
                        return;
-                   case SidebarPanel::ContextCommand::RemoveFavorite:
-                       if (document_file_controller_.RemoveFavorite(path))
-                           NotifySuccess("Removed from favorites.");
+                    case SidebarPanel::ContextCommand::RemoveFavorite:
+                        if (document_file_controller_.RemoveFavorite(path))
+                            NotifySuccess("Removed from favorites.");
                        else
                            NotifyWarning("Favorite was not found.");
                        UpdateFileMenuLabels();
-                       active_action_ = "Removed favorite " + Utf8FromPath(path);
-                       break;
-                   case SidebarPanel::ContextCommand::AddFavorite:
+                        active_action_ = "Removed favorite " + Utf8FromPath(path);
+                        break;
+                    case SidebarPanel::ContextCommand::MoveFavoriteUp:
+                    case SidebarPanel::ContextCommand::MoveFavoriteDown: {
+                        const bool move_up =
+                            command == SidebarPanel::ContextCommand::MoveFavoriteUp;
+                        if (document_file_controller_.MoveFavorite(path, move_up ? -1 : 1)) {
+                            active_action_ = "Moved favorite " +
+                                std::string(move_up ? "up: " : "down: ") + Utf8FromPath(path);
+                            NotifySuccess("Favorite order updated.");
+                        } else {
+                            active_action_ = "Could not move favorite " +
+                                std::string(move_up ? "up: " : "down: ") + Utf8FromPath(path);
+                            NotifyWarning("Favorite order was not changed.");
+                        }
+                        break;
+                    }
+                    case SidebarPanel::ContextCommand::AddFavorite:
                        if (document_file_controller_.AddFavorite(path)) {
                            active_action_ = "Added favorite " + Utf8FromPath(path);
                            NotifySuccess("Added to favorites.");

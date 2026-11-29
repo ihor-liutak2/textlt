@@ -22,6 +22,8 @@ struct FileEntry {
     FileEntryType type = FileEntryType::Other;
     std::uintmax_t size = 0;
     bool hidden = false;
+    std::filesystem::file_time_type modified{};
+    bool has_modified_time = false;
 };
 
 struct FileFilter {

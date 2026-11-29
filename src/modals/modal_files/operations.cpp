@@ -120,7 +120,8 @@ void FilesModalContent::StartCutOperation() {
         on_operation_notification_(NotificationType::Success, "Items ready to move.");
 }
 
-void FilesModalContent::StartPasteOperation() {
+void FilesModalContent::StartPasteOperation(
+    const std::filesystem::path& target_directory) {
     if (!file_manager_) {
         SetStatus("File manager is not available.", true);
         return;
@@ -132,9 +133,13 @@ void FilesModalContent::StartPasteOperation() {
         return;
     }
     const size_t count = file_manager_->ClipboardSources().size();
+    const std::filesystem::path destination =
+        target_directory.empty() ? current_directory_ : target_directory;
     StartConfirmOperation(
         PendingFileOperation::PasteItems,
-        "Paste " + std::to_string(count) + " item(s) into current directory?");
+        "Paste " + std::to_string(count) + " item(s) into " +
+            FileManager::PathToUtf8(destination) + "?");
+    pending_operation_paths_ = {destination};
 }
 
 void FilesModalContent::StartNameOperation(
@@ -146,6 +151,8 @@ void FilesModalContent::StartNameOperation(
     pending_operation_input_label_ = std::move(label);
     pending_operation_input_value_ = std::move(default_value);
     pending_operation_input_cursor_ = static_cast<int>(pending_operation_input_value_.size());
+    operation_input_selection_->all_selected = false;
+    operation_input_selection_->last_click = {};
     pending_operation_paths_.clear();
     pending_operation_message_ = std::move(message);
     operation_layer_index_ = 1;
@@ -163,6 +170,8 @@ void FilesModalContent::StartConfirmOperation(
     pending_operation_input_label_.clear();
     pending_operation_input_value_.clear();
     pending_operation_input_cursor_ = 0;
+    operation_input_selection_->all_selected = false;
+    operation_input_selection_->last_click = {};
     pending_operation_paths_.clear();
     pending_operation_message_ = std::move(message);
     operation_layer_index_ = 1;
@@ -299,7 +308,10 @@ void FilesModalContent::ConfirmPendingOperation() {
         }
         case PendingFileOperation::PasteItems: {
             std::vector<std::filesystem::path> pasted_paths;
-            if (!file_manager_->PasteItems(current_directory_, pasted_paths, error)) {
+            const std::filesystem::path destination = pending_operation_paths_.empty()
+                ? current_directory_
+                : pending_operation_paths_.front();
+            if (!file_manager_->PasteItems(destination, pasted_paths, error)) {
                 SetStatus(error.empty() ? "Paste failed." : error, true);
                 if (on_operation_notification_)
                     on_operation_notification_(NotificationType::Error, "Could not paste file.");

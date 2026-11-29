@@ -79,6 +79,35 @@ void FilesModalContent::RebuildComponents() {
         StartPasteOperation();
     }, ButtonRole::Navigation, ButtonVariant::AccentEdges);
 
+    const std::array<FileSortColumn, 3> sort_columns = {
+        FileSortColumn::Name, FileSortColumn::Size, FileSortColumn::Modified};
+    const std::array<const char*, 3> sort_labels = {"Name", "Size", "Date"};
+    const std::array<int, 3> sort_widths = {
+        kEntryNameWidth, kEntrySizeWidth, kEntryDateWidth};
+    for (size_t index = 0; index < sort_buttons_.size(); ++index) {
+        const FileSortColumn column = sort_columns[index];
+        const std::string label = sort_labels[index];
+        const int width = sort_widths[index];
+        ftxui::ButtonOption option = ftxui::ButtonOption::Simple();
+        option.label = label;
+        option.on_click = [this, column] { SetSortColumn(column); };
+        option.transform = [this, column, label, width](const ftxui::EntryState& state) {
+            const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+            std::string caption = label;
+            if (sort_column_ == column) {
+                caption = std::string(sort_ascending_ ? "↑ " : "↓ ") + caption;
+            }
+            auto element = ftxui::text(caption) |
+                ftxui::bold |
+                ftxui::color(theme.modal_accent);
+            if (state.focused || state.active) {
+                element |= ftxui::underlined;
+            }
+            return element | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, width);
+        };
+        sort_buttons_[index] = ftxui::Button(option);
+    }
+
     path_input_ = MakeSelectableInput(path_input_value_, path_input_cursor_, path_input_selection_,
         "directory path", [this] { LoadPathFromInput(); });
     file_name_input_ = MakeSelectableInput(file_name_input_value_, file_name_input_cursor_,
@@ -91,19 +120,38 @@ void FilesModalContent::RebuildComponents() {
     operation_option.transform = [this](ftxui::InputState state) {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
         return state.element |
-            ftxui::bgcolor(theme.modal_input_bg) |
-            ftxui::color(theme.modal_input_fg);
+            ftxui::bgcolor(theme.modal_background) |
+            ftxui::color(theme.modal_text_color);
     };
-    operation_input_ = ClipboardController::MakeInput(
-        &pending_operation_input_value_,
+    operation_input_ = textlt::MakeSelectableInput(
+        pending_operation_input_value_,
+        pending_operation_input_cursor_,
         "name",
-        operation_option);
+        operation_option,
+        operation_input_selection_);
     confirm_yes_button_ = MakeTextButton("Confirm", [this] {
         ConfirmPendingOperation();
     }, ButtonRole::Primary, ButtonVariant::AccentEdges);
     confirm_cancel_button_ = MakeTextButton("Cancel", [this] {
         CancelPendingOperation();
     }, ButtonRole::Cancel, ButtonVariant::AccentEdges);
+    ButtonSpec operation_close_spec = ButtonSpecFromLabel("■", ButtonRole::Cancel);
+    operation_close_spec.caption = "■";
+    operation_close_spec.variant = ButtonVariant::ColoredBrackets;
+    operation_close_spec.size = ButtonSize::Normal;
+    ftxui::ButtonOption operation_close_option = ftxui::ButtonOption::Simple();
+    operation_close_option.label = ButtonCaptionText(operation_close_spec);
+    operation_close_option.on_click = [this] {
+        if (on_close_) {
+            on_close_();
+        }
+    };
+    operation_close_option.transform = [this, operation_close_spec](
+        const ftxui::EntryState& state) {
+        const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+        return RenderButton(theme, operation_close_spec, state.focused || state.active);
+    };
+    operation_close_button_ = ftxui::Button(operation_close_option);
 
     entry_list_component_ = ftxui::CatchEvent(
         // The bool-renderer overload is focusable. The plain Renderer overload
@@ -111,6 +159,22 @@ void FilesModalContent::RebuildComponents() {
         // control and ArrowUp/ArrowDown never reached file-list navigation.
         ftxui::Renderer([this](bool) { return RenderEntryList(); }),
         [this](ftxui::Event event) { return HandleEvent(event); });
+
+    sort_header_component_ = ftxui::Container::Horizontal({
+        ftxui::Renderer([] {
+            return ftxui::text("  Type ") |
+                ftxui::bold |
+                ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 8);
+        }),
+        sort_buttons_[0],
+        sort_buttons_[1],
+        sort_buttons_[2],
+    });
+    file_list_component_ = ftxui::Container::Vertical({
+        sort_header_component_,
+        ftxui::Renderer([] { return ftxui::text(""); }),
+        entry_list_component_,
+    });
 
     auto primary_container = ftxui::Container::Vertical({
         ftxui::Container::Horizontal(ftxui::Components(
@@ -126,7 +190,7 @@ void FilesModalContent::RebuildComponents() {
             delete_button_,
             cut_button_,
         }),
-        entry_list_component_,
+        file_list_component_,
     });
     operation_container_ = ftxui::CatchEvent(
         ftxui::Container::Vertical({
@@ -134,6 +198,7 @@ void FilesModalContent::RebuildComponents() {
             ftxui::Container::Horizontal({
                 confirm_yes_button_,
                 confirm_cancel_button_,
+                operation_close_button_,
             }),
         }),
         [this](ftxui::Event event) {
@@ -150,5 +215,5 @@ void FilesModalContent::RebuildComponents() {
             return false;
         });
     container_ = ftxui::Container::Tab(
-        {primary_container, operation_container_}, &operation_layer_index_);
+        {primary_container, operation_container_, context_menu_}, &operation_layer_index_);
 }

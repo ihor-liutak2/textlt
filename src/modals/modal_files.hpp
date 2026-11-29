@@ -15,6 +15,7 @@
 #include "ftxui/screen/box.hpp"
 
 #include "file_manager.hpp"
+#include "context_menu_component.hpp"
 #include "modal_interface.hpp"
 #include "modal_window.hpp"
 #include "notification_manager.hpp"
@@ -69,13 +70,18 @@ public:
     ftxui::Component GetMainComponent() override { return container_; }
     std::string GetTitle() override;
     ftxui::Element RenderTitle() override;
-    ModalSizePreference GetModalSizePreference() const override { return {112, 34}; }
+    ModalSizePreference GetModalSizePreference() const override {
+        return {128, IsSaveLikeMode() ? 37 : 34};
+    }
     ModalFrameStyle GetModalFrameStyle() const override {
         return ModalFrameStyle::TitleInBorder;
     }
     std::string GetFooterText() const override { return {}; }
 
-    void SetTheme(const Theme* theme) { theme_ = theme; }
+    void SetTheme(const Theme* theme) {
+        theme_ = theme;
+        context_menu_theme_ = theme ? *theme : FallbackTheme();
+    }
     void SetOperationNotificationCallback(OperationNotificationCallback callback) {
         on_operation_notification_ = std::move(callback);
     }
@@ -83,6 +89,9 @@ public:
               const std::filesystem::path& start_path,
               std::string suggested_file_name);
     void Close();
+    bool HasOpenContextMenu() const {
+        return context_menu_ && context_menu_->IsOpen();
+    }
 
     void Refresh();
     void ConfirmSelected();
@@ -100,6 +109,11 @@ private:
         RenameItem,
         PasteItems,
     };
+    enum class FileSortColumn {
+        Name,
+        Size,
+        Modified,
+    };
 
     ftxui::Component MakeSelectableInput(
         std::string& value, int& cursor, const std::shared_ptr<InputSelection>& selection,
@@ -116,10 +130,12 @@ private:
     void RebuildComponents();
     std::array<std::filesystem::path, 4> BuiltInDirectories() const;
     void RefreshFavorites();
+    void RemoveFavoriteDirectory(const std::filesystem::path& directory);
     void LoadDirectory(const std::filesystem::path& directory);
     void LoadPathFromInput();
     void LoadShortcutDirectory(const std::filesystem::path& directory);
     void AddCurrentDirectoryToFavorites();
+    void AddDirectoryToFavorites(const std::filesystem::path& directory);
     void RemoveCurrentDirectoryFromFavorites();
     void CopySelectedPathText();
     void StartCreateDirectoryOperation();
@@ -128,7 +144,9 @@ private:
     void StartRenameOperation();
     void StartCopyOperation();
     void StartCutOperation();
-    void StartPasteOperation();
+    void StartPasteOperation(const std::filesystem::path& target_directory = {});
+    void OpenEntryContextMenu(int entry_index, int mouse_x, int mouse_y);
+    void ExecuteContextMenuCommand(const std::string& command);
     void StartNameOperation(
         PendingFileOperation operation,
         std::string label,
@@ -152,6 +170,8 @@ private:
     void MoveSelection(int delta);
     void ClampSelection();
     void EnsureSelectionVisible();
+    void SortEntries();
+    void SetSortColumn(FileSortColumn column);
     void SetStatus(std::string message, bool error = false);
     void ConfirmSelected(FilesModalMode mode);
     bool SelectedPath(std::filesystem::path& path, std::string& error) const;
@@ -203,6 +223,7 @@ private:
     std::vector<std::filesystem::path> favorite_directories_;
     std::vector<ftxui::Box> entry_boxes_;
     std::vector<ftxui::Box> favorite_boxes_;
+    std::vector<ftxui::Box> favorite_remove_boxes_;
     int selected_entry_ = 0;
     int scroll_offset_ = 0;
     std::set<int> selected_indices_;
@@ -220,14 +241,22 @@ private:
     std::string pending_operation_input_label_;
     std::string pending_operation_input_value_;
     int pending_operation_input_cursor_ = 0;
+    std::shared_ptr<InputSelection> operation_input_selection_ =
+        std::make_shared<InputSelection>();
     std::vector<std::filesystem::path> pending_operation_paths_;
     std::vector<FileEntry> pending_delete_entries_;
     int operation_layer_index_ = 0;
+    Theme context_menu_theme_;
+    std::shared_ptr<ContextMenuComponent> context_menu_;
+    std::filesystem::path context_target_path_;
+    bool context_target_is_directory_ = false;
+    ftxui::Box content_box_;
 
     std::chrono::steady_clock::time_point last_entry_click_time_{};
     int last_clicked_entry_ = -1;
 
     std::array<ftxui::Component, 4> built_in_directory_buttons_;
+    std::array<ftxui::Component, 3> sort_buttons_;
     size_t active_builtin_directory_ = built_in_directory_buttons_.size();
     ftxui::Component create_dir_button_;
     ftxui::Component create_file_button_;
@@ -241,9 +270,14 @@ private:
     ftxui::Component operation_input_;
     ftxui::Component confirm_yes_button_;
     ftxui::Component confirm_cancel_button_;
+    ftxui::Component operation_close_button_;
     ftxui::Component operation_container_;
     ftxui::Component entry_list_component_;
+    ftxui::Component sort_header_component_;
+    ftxui::Component file_list_component_;
     ftxui::Component container_;
+    FileSortColumn sort_column_ = FileSortColumn::Name;
+    bool sort_ascending_ = true;
 };
 
 class FilesModal {

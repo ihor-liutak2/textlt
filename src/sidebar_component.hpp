@@ -74,7 +74,7 @@ public:
     using ActionCommandCallback = std::function<void(ActionCommand)>;
     enum class ContextCommand {
         Copy, Cut, Paste, Rename, CopyPath, Delete, SendTo, RemoveFavorite,
-        AddFavorite,
+        MoveFavoriteUp, MoveFavoriteDown, AddFavorite,
         RenameProject, RemoveProject,
     };
     using ContextCommandCallback = std::function<void(

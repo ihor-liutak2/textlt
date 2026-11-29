@@ -21,6 +21,7 @@ bool IsWorkspaceModalCommand(const std::string& command_id) {
         command_id == "file.import" ||
         command_id == "file.recent" ||
         command_id == "project.add" ||
+        command_id == "project.rename" ||
         command_id == "project.remote_files" ||
         command_id == "project.assign_connection" ||
         command_id == "project.edit_connection" ||
@@ -85,6 +86,15 @@ void TextltApp::InitializeCommands() {
     });
     add("project.add_current", "Add Current Folder as Project", "Project", "", [this] {
         AddCurrentFolderAsProject();
+    });
+    add("project.rename", "Rename Current Project", "Project", "", [this] {
+        const ProjectRecord* project = ActiveWorkspaceProject();
+        if (project) {
+            OpenRenameProject(project->id);
+        } else {
+            active_action_ = "Current folder is not a registered project";
+            screen_.PostEvent(ftxui::Event::Custom);
+        }
     });
     add("project.remove", "Remove Current Project", "Project", "", [this] {
         const ProjectRecord* project = ActiveWorkspaceProject();

@@ -3,6 +3,13 @@
 #include "modal_files.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstddef>
+#include <ctime>
+#include <iomanip>
+#include <iterator>
+#include <sstream>
 #include <system_error>
 #include <utility>
 
@@ -18,6 +25,7 @@ namespace {
 constexpr int kVisibleEntryRows = 16;
 constexpr int kEntryNameWidth = 72;
 constexpr int kEntrySizeWidth = 12;
+constexpr int kEntryDateWidth = 18;
 constexpr int kMinDoubleClickMs = 80;
 constexpr int kMaxDoubleClickMs = 500;
 
@@ -61,6 +69,29 @@ std::string WithTrailingSeparator(std::filesystem::path path) {
     return value;
 }
 
+std::string FormatModifiedTime(const FileEntry& entry) {
+    if (!entry.has_modified_time) {
+        return "";
+    }
+    const auto system_time = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        entry.modified - decltype(entry.modified)::clock::now() +
+        std::chrono::system_clock::now());
+    const std::time_t time = std::chrono::system_clock::to_time_t(system_time);
+    std::tm local_time{};
+#ifdef _WIN32
+    if (localtime_s(&local_time, &time) != 0) {
+        return "";
+    }
+#else
+    if (!localtime_r(&time, &local_time)) {
+        return "";
+    }
+#endif
+    std::ostringstream output;
+    output << std::put_time(&local_time, "%Y-%m-%d %H:%M");
+    return output.str();
+}
+
 } // namespace
 
 FilesModalContent::FilesModalContent(
@@ -84,6 +115,11 @@ FilesModalContent::FilesModalContent(
       on_confirm_path_(std::move(on_confirm_path)),
       on_close_(std::move(on_close)),
       on_files_changed_(std::move(on_files_changed)) {
+    context_menu_theme_ = theme_ ? *theme_ : FallbackTheme();
+    context_menu_ = std::make_shared<ContextMenuComponent>(
+        context_menu_theme_,
+        [this](const std::string& command) { ExecuteContextMenuCommand(command); },
+        true);
     RebuildComponents();
 }
 

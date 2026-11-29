@@ -90,6 +90,7 @@ MenuBarComponent::MenuBarComponent(
               {" Projects Sidebar ", "project.show"},
               {" Add Project... ", "project.add"},
               {" Add Current Folder as Project ", "project.add_current"},
+              {" Rename Current Project... ", "project.rename"},
               {" Remove Current Project ", "project.remove"},
               {" ───────────────────────── ", "", true},
               {" Remote Files... ", "remote.files"},

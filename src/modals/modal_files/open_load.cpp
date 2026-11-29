@@ -3,10 +3,18 @@ void FilesModalContent::Open(
     const std::filesystem::path& start_path,
     std::string suggested_file_name) {
     mode_ = mode;
+    sort_column_ = FileSortColumn::Name;
+    sort_ascending_ = true;
     status_is_error_ = false;
     status_ = "Ready.";
     *path_input_selection_ = {};
     *file_name_input_selection_ = {};
+    if (context_menu_) {
+        context_menu_->Close();
+    }
+    operation_layer_index_ = 0;
+    context_target_path_.clear();
+    context_target_is_directory_ = false;
     CancelPendingOperation();
     ClearSelectionMarks();
     file_name_input_value_ = std::move(suggested_file_name);
@@ -45,7 +53,14 @@ void FilesModalContent::Close() {
     mode_ = FilesModalMode::None;
     entries_.clear();
     favorite_boxes_.clear();
+    favorite_remove_boxes_.clear();
     entry_boxes_.clear();
+    if (context_menu_) {
+        context_menu_->Close();
+    }
+    operation_layer_index_ = 0;
+    context_target_path_.clear();
+    context_target_is_directory_ = false;
     ClearSelectionMarks();
     CancelPendingOperation();
     last_clicked_entry_ = -1;
@@ -124,10 +139,18 @@ void FilesModalContent::LoadDirectory(const std::filesystem::path& directory) {
             parent_entry.path = parent;
             parent_entry.name = "..";
             parent_entry.type = FileEntryType::Directory;
+            parent_entry.modified = std::filesystem::last_write_time(parent, status_error);
+            parent_entry.has_modified_time = !status_error;
             entries_.push_back(std::move(parent_entry));
         }
 
+        for (FileEntry& entry : listed_entries) {
+            std::error_code modified_error;
+            entry.modified = std::filesystem::last_write_time(entry.path, modified_error);
+            entry.has_modified_time = !modified_error;
+        }
         entries_.insert(entries_.end(), listed_entries.begin(), listed_entries.end());
+        SortEntries();
         selected_entry_ = entries_.empty() ? 0 : std::min(selected_entry_, static_cast<int>(entries_.size()) - 1);
         scroll_offset_ = 0;
         path_input_value_ = FileManager::PathToUtf8(current_directory_);
@@ -218,19 +241,28 @@ void FilesModalContent::AddCurrentDirectoryToFavorites() {
         SetStatus("No active directory to add.", true);
         return;
     }
-    if (ContainsDirectory(BuiltInDirectories(), current_directory_) ||
-        ContainsDirectory(favorite_directories_, current_directory_)) {
+    AddDirectoryToFavorites(current_directory_);
+}
+
+void FilesModalContent::AddDirectoryToFavorites(
+    const std::filesystem::path& directory) {
+    if (directory.empty()) {
+        SetStatus("No directory to add.", true);
+        return;
+    }
+    if (ContainsDirectory(BuiltInDirectories(), directory) ||
+        ContainsDirectory(favorite_directories_, directory)) {
         SetStatus("Directory already has a shortcut.");
         return;
     }
     std::string error;
     if (on_add_favorite_directory_ &&
-        !on_add_favorite_directory_(current_directory_, error)) {
+        !on_add_favorite_directory_(directory, error)) {
         SetStatus(error.empty() ? "Directory was not added." : error, true);
         return;
     }
     RefreshFavorites();
-    SetStatus("Added directory: " + FileManager::PathToUtf8(current_directory_));
+    SetStatus("Added directory: " + FileManager::PathToUtf8(directory));
 }
 
 void FilesModalContent::RemoveCurrentDirectoryFromFavorites() {
@@ -242,14 +274,19 @@ void FilesModalContent::RemoveCurrentDirectoryFromFavorites() {
         SetStatus("Built-in directory shortcuts cannot be removed.");
         return;
     }
+    RemoveFavoriteDirectory(current_directory_);
+}
+
+void FilesModalContent::RemoveFavoriteDirectory(
+    const std::filesystem::path& directory) {
     std::string error;
     if (!on_remove_favorite_directory_ ||
-        !on_remove_favorite_directory_(current_directory_, error)) {
+        !on_remove_favorite_directory_(directory, error)) {
         SetStatus(error.empty() ? "Directory was not removed." : error, true);
         return;
     }
     RefreshFavorites();
-    SetStatus("Removed added directory: " + FileManager::PathToUtf8(current_directory_));
+    SetStatus("Removed added directory: " + FileManager::PathToUtf8(directory));
 }
 
 void FilesModalContent::CopySelectedPathText() {

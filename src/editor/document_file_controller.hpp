@@ -80,6 +80,7 @@ public:
     bool AddFavorite(const std::filesystem::path& path);
     bool IsFavorite(const std::filesystem::path& path) const;
     bool RemoveFavorite(const std::filesystem::path& path);
+    bool MoveFavorite(const std::filesystem::path& path, int direction);
     std::string ActiveSessionFavoritePath() const;
     bool IsActiveSessionFavorite() const;
     void PersistActiveFavoriteCursor();

@@ -209,6 +209,103 @@ void FilesModalContent::EnsureSelectionVisible() {
     scroll_offset_ = std::clamp(scroll_offset_, 0, max_offset);
 }
 
+void FilesModalContent::SortEntries() {
+    if (entries_.size() < 2) {
+        return;
+    }
+    const size_t first_sortable = IsParentEntry(entries_.front()) ? 1 : 0;
+    std::stable_sort(
+        entries_.begin() + static_cast<std::ptrdiff_t>(first_sortable),
+        entries_.end(),
+        [this](const FileEntry& left, const FileEntry& right) {
+            const bool left_directory = left.type == FileEntryType::Directory;
+            const bool right_directory = right.type == FileEntryType::Directory;
+            if (left_directory != right_directory) {
+                return left_directory;
+            }
+
+            int comparison = 0;
+            switch (sort_column_) {
+                case FileSortColumn::Name: {
+                    std::string left_name = left.name;
+                    std::string right_name = right.name;
+                    std::transform(left_name.begin(), left_name.end(), left_name.begin(),
+                        [](unsigned char character) {
+                            return static_cast<char>(std::tolower(character));
+                        });
+                    std::transform(right_name.begin(), right_name.end(), right_name.begin(),
+                        [](unsigned char character) {
+                            return static_cast<char>(std::tolower(character));
+                        });
+                    comparison = left_name < right_name ? -1 : left_name > right_name ? 1 : 0;
+                    break;
+                }
+                case FileSortColumn::Size:
+                    comparison = left.size < right.size ? -1 : left.size > right.size ? 1 : 0;
+                    break;
+                case FileSortColumn::Modified:
+                    if (left.has_modified_time != right.has_modified_time) {
+                        return left.has_modified_time;
+                    } else if (left.has_modified_time) {
+                        comparison = left.modified < right.modified
+                            ? -1
+                            : left.modified > right.modified ? 1 : 0;
+                    }
+                    break;
+            }
+            if (comparison != 0) {
+                return sort_ascending_ ? comparison < 0 : comparison > 0;
+            }
+
+            std::string left_name = left.name;
+            std::string right_name = right.name;
+            std::transform(left_name.begin(), left_name.end(), left_name.begin(),
+                [](unsigned char character) {
+                    return static_cast<char>(std::tolower(character));
+                });
+            std::transform(right_name.begin(), right_name.end(), right_name.begin(),
+                [](unsigned char character) {
+                    return static_cast<char>(std::tolower(character));
+                });
+            return left_name < right_name;
+        });
+}
+
+void FilesModalContent::SetSortColumn(FileSortColumn column) {
+    if (sort_column_ == column) {
+        sort_ascending_ = !sort_ascending_;
+    } else {
+        sort_column_ = column;
+        sort_ascending_ = true;
+    }
+
+    const std::filesystem::path selected_path =
+        selected_entry_ >= 0 && selected_entry_ < static_cast<int>(entries_.size())
+            ? entries_[static_cast<size_t>(selected_entry_)].path
+            : std::filesystem::path();
+    std::vector<std::filesystem::path> marked_paths;
+    for (int index : selected_indices_) {
+        if (index >= 0 && index < static_cast<int>(entries_.size())) {
+            marked_paths.push_back(entries_[static_cast<size_t>(index)].path);
+        }
+    }
+
+    SortEntries();
+    selected_indices_.clear();
+    selected_entry_ = 0;
+    for (size_t index = 0; index < entries_.size(); ++index) {
+        if (entries_[index].path == selected_path) {
+            selected_entry_ = static_cast<int>(index);
+        }
+        if (std::find(marked_paths.begin(), marked_paths.end(), entries_[index].path) !=
+            marked_paths.end()) {
+            selected_indices_.insert(static_cast<int>(index));
+        }
+    }
+    selection_anchor_ = selected_entry_;
+    EnsureSelectionVisible();
+}
+
 void FilesModalContent::SetStatus(std::string message, bool error) {
     status_ = std::move(message);
     status_is_error_ = error;

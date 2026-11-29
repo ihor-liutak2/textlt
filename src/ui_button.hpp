@@ -523,10 +523,12 @@ inline ftxui::Element RenderModalTabButton(const Theme& theme,
 
 inline ftxui::Element RenderModalFlatButton(const Theme& theme,
                                               const ButtonSpec& spec,
-                                              bool focused = false) {
+                                              bool focused = false,
+                                              int trailing_spaces = 2) {
     const ButtonState state = ResolveButtonState(spec, focused);
     const ButtonStyle style = ResolveButtonStyle(theme, spec.role, state);
-    ftxui::Element element = ftxui::text("  " + ButtonCaptionText(spec) + "  ") |
+    ftxui::Element element = ftxui::text(
+        "  " + ButtonCaptionText(spec) + std::string(std::max(0, trailing_spaces), ' ')) |
         ftxui::color(state == ButtonState::Normal
             ? ResolveButtonRoleAccent(theme, spec.role)
             : style.text);
@@ -599,7 +601,6 @@ inline ftxui::Element RenderButton(const Theme& theme,
         }
     }
 }
-
 
 inline ftxui::Element RenderRoleButton(const Theme& theme,
                                       ButtonRole role,

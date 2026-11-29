@@ -9,8 +9,9 @@
 
 namespace textlt {
 
-ContextMenuComponent::ContextMenuComponent(const Theme& theme, Execute execute)
-    : theme_(theme), execute_(std::move(execute)) {}
+ContextMenuComponent::ContextMenuComponent(
+    const Theme& theme, Execute execute, bool popup_style)
+    : theme_(theme), execute_(std::move(execute)), popup_style_(popup_style) {}
 
 void ContextMenuComponent::Open(int x, int y, std::vector<Item> items) {
     Close();
@@ -92,7 +93,7 @@ ftxui::Element ContextMenuComponent::RenderIn(ftxui::Dimensions viewport) {
             row = row | bgcolor(theme_.modal_selected_item_bg) |
                 color(theme_.modal_selected_item_fg);
         } else if (IsEnabled(index)) {
-            row = row | color(theme_.modal_text_color);
+            row = row | color(popup_style_ ? theme_.modal_input_fg : theme_.modal_text_color);
         } else {
             row = row | color(theme_.button_disabled_fg) | dim;
         }
@@ -100,7 +101,8 @@ ftxui::Element ContextMenuComponent::RenderIn(ftxui::Dimensions viewport) {
     }
 
     Element popup = vbox(std::move(rows)) | borderStyled(LIGHT, theme_.modal_border) |
-        bgcolor(theme_.modal_background) | clear_under | size(WIDTH, EQUAL, width) |
+        bgcolor(popup_style_ ? theme_.modal_input_bg : theme_.modal_background) |
+        clear_under | size(WIDTH, EQUAL, width) |
         size(HEIGHT, EQUAL, height) | reflect(box_);
     return vbox({
         emptyElement() | size(HEIGHT, EQUAL, y),
