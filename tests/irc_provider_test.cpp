@@ -30,15 +30,24 @@ class Fixture {
 public:
     using Script = std::function<void(Fixture&)>;
 
-    explicit Fixture(Script script)
-        : acceptor_(io_, {asio::ip::make_address("127.0.0.1"), 0}),
+    Fixture(std::string name, Script script)
+        : name_(std::move(name)),
+          acceptor_(io_, {asio::ip::make_address("127.0.0.1"), 0}),
           port_(acceptor_.local_endpoint().port()) {
         acceptor_.non_blocking(true);
         worker_ = std::thread([this, script = std::move(script)] {
             try {
                 script(*this);
             } catch (...) {
-                error_ = std::current_exception();
+                try {
+                    throw;
+                } catch (const std::exception& error) {
+                    error_ = std::make_exception_ptr(std::runtime_error(
+                        name_ + ": " + error.what()));
+                } catch (...) {
+                    error_ = std::make_exception_ptr(std::runtime_error(
+                        name_ + ": unknown fixture error"));
+                }
             }
         });
     }
@@ -70,6 +79,7 @@ public:
     }
 
 private:
+    std::string name_;
     asio::io_context io_;
     tcp::acceptor acceptor_;
     std::uint16_t port_;
@@ -172,7 +182,7 @@ void TestPlain() {
     auto join_ready = allow_join.get_future();
     std::promise<void> allow_close_after_kick;
     auto kick_handled = allow_close_after_kick.get_future();
-    Fixture first([&](Fixture& server) {
+    Fixture first("plain primary server", [&](Fixture& server) {
         auto socket = server.Accept();
         asio::streambuf buffer;
         Register(socket, buffer, false);
@@ -198,7 +208,7 @@ void TestPlain() {
         Write(socket, ":Ada!u@h PRIVMSG #room :back\r\n");
         Require(Line(socket, buffer) == "QUIT :TextLT closing\r\n", "Expected graceful QUIT.");
     });
-    Fixture second([](Fixture& server) {
+    Fixture second("plain secondary server", [](Fixture& server) {
         auto socket = server.Accept();
         asio::streambuf buffer;
         Register(socket, buffer);
@@ -290,7 +300,7 @@ void TestTls(const std::filesystem::path& path) {
     ssl::context context(ssl::context::tls_server);
     context.use_certificate_chain_file(path.string());
     context.use_private_key_file(path.string(), ssl::context::pem);
-    Fixture valid([&](Fixture& server) {
+    Fixture valid("valid TLS server", [&](Fixture& server) {
         ssl::stream<tcp::socket> stream(server.Accept(), context);
         stream.handshake(ssl::stream_base::server);
         asio::streambuf buffer;
@@ -311,7 +321,7 @@ void TestTls(const std::filesystem::path& path) {
         Write(stream, ":fixture 001 tester :welcome\r\n");
         Require(Line(stream, buffer) == "QUIT :TextLT closing\r\n", "Connection test quits without auto-joining.");
     });
-    Fixture wrong_host([&](Fixture& server) {
+    Fixture wrong_host("wrong-host TLS server", [&](Fixture& server) {
         ssl::stream<tcp::socket> stream(server.Accept(), context);
         boost::system::error_code error;
         stream.handshake(ssl::stream_base::server, error);
@@ -340,7 +350,7 @@ void TestTls(const std::filesystem::path& path) {
 }
 
 void TestRegistrationFailures() {
-    Fixture policy([](Fixture& server) {
+    Fixture policy("registration policy server", [](Fixture& server) {
         auto socket = server.Accept();
         asio::streambuf buffer;
         Require(Line(socket, buffer) == "CAP LS 302\r\n", "Discover capabilities before rejection.");
@@ -351,7 +361,7 @@ void TestRegistrationFailures() {
         Write(socket, ":fixture NOTICE tester :SASL authentication is required on this network.\r\n"
                       "ERROR :SASL authentication to a verified NickServ account is required.\r\n");
     });
-    Fixture numeric([](Fixture& server) {
+    Fixture numeric("numeric rejection server", [](Fixture& server) {
         auto socket = server.Accept();
         asio::streambuf buffer;
         Require(Line(socket, buffer) == "PASS :fixture-secret\r\n", "Send the fixture password.");
