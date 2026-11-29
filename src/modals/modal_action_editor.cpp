@@ -18,11 +18,13 @@ namespace {
 
 constexpr int kActionContentInputHeight = 16;
 constexpr int kActionContentViewportColumns = 96;
+constexpr int kMinDoubleClickMs = 80;
+constexpr int kMaxDoubleClickMs = 500;
 constexpr int kActionEditorContentRowsWithoutScrollbar =
-    1 + 1 + // Heading and divider.
-    4 + 1 + // Title input and spacer.
-    1 +     // Tab buttons.
-    4 + 1 + // Caption input and spacer.
+    1 +     // Spacer before the title.
+    2 + 1 + // Title input and spacer.
+    1 + 1 + // Tab buttons and spacer before the caption.
+    2 + 1 + // Caption input and spacer.
     17 +    // Content label and input.
     1 + 1;  // Spacer and checkbox.
 
@@ -43,6 +45,12 @@ int WidestLineWidth(const std::string& content) {
 struct CursorLine {
     size_t start = 0;
     int column = 0;
+};
+
+enum class InputBorder {
+    None,
+    Full,
+    Horizontal,
 };
 
 CursorLine FindCursorLine(const std::string& content, size_t cursor) {
@@ -68,15 +76,24 @@ size_t ByteOffsetAtColumn(const std::string& line, int column) {
 
 ftxui::Element InputField(const std::string& label,
     const ftxui::Component& input, const Theme& theme, ftxui::Box& clear_box,
-    int height = 3, ftxui::Box* input_box = nullptr) {
+    int height = 3, ftxui::Box* input_box = nullptr,
+    InputBorder border = InputBorder::Full) {
     using namespace ftxui;
     ButtonSpec clear_spec = ButtonSpecFromLabel(
         "Clear", ButtonRole::Warning, ButtonVariant::Minimal, ButtonSize::Compact);
-    Element input_element = input->Render() |
-        color(theme.modal_input_fg) |
-        bgcolor(theme.modal_input_bg) |
-        borderStyled(LIGHT, theme.modal_border) |
-        size(HEIGHT, EQUAL, height);
+    Element input_element = input->Render();
+    if (border == InputBorder::Horizontal) {
+        input_element = vbox({
+            separatorStyled(LIGHT) | color(theme.modal_border),
+            input_element | size(HEIGHT, EQUAL, height - 2),
+            separatorStyled(LIGHT) | color(theme.modal_border),
+        });
+    } else if (border == InputBorder::Full) {
+        input_element = input_element | borderStyled(LIGHT, theme.modal_border);
+    }
+    if (border != InputBorder::Horizontal) {
+        input_element = input_element | size(HEIGHT, EQUAL, height);
+    }
     if (input_box) input_element = input_element | reflect(*input_box);
     return vbox({
         hbox({
@@ -93,7 +110,8 @@ ActionEditorModalContent::ActionEditorModalContent(
     const Theme* theme, SubmitCallback on_submit)
     : theme_(theme), on_submit_(std::move(on_submit)) {
     auto make_options = [this](std::string* value, int* cursor,
-                               bool multiline, size_t metadata_limit) {
+                               bool multiline, size_t metadata_limit,
+                               bool* selected) {
         ftxui::InputOption option;
         option.cursor_position = cursor;
         option.multiline = multiline;
@@ -107,8 +125,14 @@ ActionEditorModalContent::ActionEditorModalContent(
                 }
             };
         }
-        option.transform = [this](ftxui::InputState state) {
+        option.transform = [this, selected](ftxui::InputState state) {
             const Theme& resolved = theme_ ? *theme_ : FallbackTheme();
+            if (*selected) {
+                state.element |= ftxui::bgcolor(
+                    resolved.modal_selected_item_bg);
+                state.element |= ftxui::color(
+                    resolved.modal_selected_item_fg);
+            }
             return resolved.InputTransform(std::move(state));
         };
         return option;
@@ -116,15 +140,17 @@ ActionEditorModalContent::ActionEditorModalContent(
 
     title_input_ = ClipboardController::MakeInput(&title_, "Short descriptive title",
         make_options(&title_, &title_cursor_, false,
-            actions::kActionMetadataCharacterLimit));
+            actions::kActionMetadataCharacterLimit, &selected_inputs_[0]));
     for (int index = 0; index < static_cast<int>(actions::kMaxActionTabs); ++index) {
         const size_t tab = static_cast<size_t>(index);
         caption_inputs_[tab] = ClipboardController::MakeInput(&captions_[tab], "Optional caption",
             make_options(&captions_[tab], &caption_cursors_[tab], false,
-                actions::kActionCaptionCharacterLimit));
+                actions::kActionCaptionCharacterLimit,
+                &selected_inputs_[1 + tab]));
         content_inputs_[tab] = ClipboardController::MakeInput(&contents_[tab],
             "Exact text copied to the clipboard",
-            make_options(&contents_[tab], &content_cursors_[tab], true, 0));
+            make_options(&contents_[tab], &content_cursors_[tab], true, 0,
+                &selected_inputs_[1 + actions::kMaxActionTabs + tab]));
 
         ftxui::CheckboxOption checkbox_option = ftxui::CheckboxOption::Simple();
         checkbox_option.transform = [this](const ftxui::EntryState& state) {
@@ -177,12 +203,63 @@ void ActionEditorModalContent::SelectTab(int index) {
         static_cast<int>(actions::kMaxActionTabs) - 1);
 }
 
+void ActionEditorModalContent::ClearSelectedInput() {
+    selected_inputs_.fill(false);
+}
+
+bool ActionEditorModalContent::HandleSelectedInputEvent(
+    const ftxui::Event& event) {
+    if (event == ftxui::Event::Custom ||
+        event.is_cursor_position() || event.is_cursor_shape()) return false;
+    const auto selected = std::find(
+        selected_inputs_.begin(), selected_inputs_.end(), true);
+    if (selected == selected_inputs_.end()) return false;
+    const size_t input = static_cast<size_t>(
+        std::distance(selected_inputs_.begin(), selected));
+    const bool erase = event == ftxui::Event::Backspace ||
+        event == ftxui::Event::Delete;
+    if (event.is_character()) {
+        if (input == 0) {
+            title_ = actions::LimitActionMetadata(event.character());
+            title_cursor_ = static_cast<int>(title_.size());
+        } else if (input <= actions::kMaxActionTabs) {
+            const size_t tab = input - 1;
+            captions_[tab] = actions::LimitActionCaption(event.character());
+            caption_cursors_[tab] = static_cast<int>(captions_[tab].size());
+        } else {
+            const size_t tab = input - 1 - actions::kMaxActionTabs;
+            contents_[tab] = event.character();
+            content_cursors_[tab] = static_cast<int>(contents_[tab].size());
+        }
+        ClearSelectedInput();
+        return true;
+    }
+    if (erase) {
+        if (input == 0) {
+            title_.clear();
+            title_cursor_ = 0;
+        } else if (input <= actions::kMaxActionTabs) {
+            const size_t tab = input - 1;
+            captions_[tab].clear();
+            caption_cursors_[tab] = 0;
+        } else {
+            const size_t tab = input - 1 - actions::kMaxActionTabs;
+            contents_[tab].clear();
+            content_cursors_[tab] = 0;
+        }
+    }
+    ClearSelectedInput();
+    return erase;
+}
+
 void ActionEditorModalContent::Begin(const actions::ActionItem* item) {
     id_ = item ? item->id : std::string{};
     title_ = item ? actions::LimitActionMetadata(item->title) : std::string{};
     captions_ = {};
     contents_ = {};
     hide_text_ = {};
+    ClearSelectedInput();
+    last_clicked_input_ = -1;
     content_scroll_offsets_ = {};
     content_input_boxes_ = {};
     content_scrollbar_boxes_ = {};
@@ -236,7 +313,9 @@ ftxui::Element ActionEditorModalContent::Render() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     title_clear_box_ = {1, 0, 1, 0};
+    title_input_box_ = {};
     caption_clear_boxes_ = {};
+    caption_input_boxes_ = {};
     content_clear_boxes_ = {};
     content_input_boxes_ = {};
     content_scrollbar_boxes_ = {};
@@ -249,26 +328,38 @@ ftxui::Element ActionEditorModalContent::Render() {
             active_tab_ == static_cast<int>(index)) | reflect(tab_boxes_[index]));
     }
     tab_buttons.push_back(filler());
-    tab_buttons.push_back(text("Tabs 2–8 are optional") |
-        dim | color(theme.modal_text_color));
-    return vbox({
-        text("Action details") | bold | color(theme.modal_text_color),
-        separator() | color(theme.modal_border),
-        InputField("Title", title_input_, theme, title_clear_box_),
+    Element content = vbox({
+        text(""),
+        InputField("Title", title_input_, theme, title_clear_box_,
+            1, &title_input_box_, InputBorder::None) | xflex,
         text(""),
         hbox(std::move(tab_buttons)),
+        text(""),
         InputField("Caption", caption_inputs_[static_cast<size_t>(active_tab_)],
-            theme, caption_clear_boxes_[static_cast<size_t>(active_tab_)]),
+            theme, caption_clear_boxes_[static_cast<size_t>(active_tab_)],
+            1, &caption_input_boxes_[static_cast<size_t>(active_tab_)],
+            InputBorder::None),
         text(""),
         InputField("Content", content_inputs_[static_cast<size_t>(active_tab_)],
             theme, content_clear_boxes_[static_cast<size_t>(active_tab_)],
             kActionContentInputHeight,
-            &content_input_boxes_[static_cast<size_t>(active_tab_)]),
+            &content_input_boxes_[static_cast<size_t>(active_tab_)],
+            InputBorder::Horizontal),
         RenderContentHorizontalScrollbar(
             static_cast<size_t>(active_tab_), theme),
         text(""),
-        hide_text_checkboxes_[static_cast<size_t>(active_tab_)]->Render(),
-    }) | size(WIDTH, EQUAL, 98) | color(theme.modal_text_color);
+        hbox({
+            hide_text_checkboxes_[static_cast<size_t>(active_tab_)]->Render(),
+            filler(),
+            text("Tabs 2–8 are optional") | dim | color(theme.modal_text_color),
+        }),
+    });
+    return hbox({
+        text(" "),
+        std::move(content) | flex,
+    }) | size(WIDTH, EQUAL, 98) |
+        bgcolor(theme.modal_background) |
+        color(theme.modal_text_color);
 }
 
 ftxui::Element ActionEditorModalContent::RenderContentHorizontalScrollbar(
@@ -342,8 +433,58 @@ void ActionEditorModalContent::ScrollContentToOffset(
 }
 
 bool ActionEditorModalContent::HandleEvent(ftxui::Event event) {
-    if (!event.is_mouse()) return false;
+    if (!event.is_mouse()) return HandleSelectedInputEvent(event);
     const ftxui::Mouse mouse = event.mouse();
+    if (mouse.button == ftxui::Mouse::Left &&
+        mouse.motion == ftxui::Mouse::Pressed) {
+        int clicked_input = -1;
+        if (title_input_box_.Contain(mouse.x, mouse.y)) {
+            clicked_input = 0;
+        } else {
+            for (size_t tab = 0; tab < caption_input_boxes_.size(); ++tab) {
+                if (caption_input_boxes_[tab].Contain(mouse.x, mouse.y)) {
+                    clicked_input = static_cast<int>(1 + tab);
+                    break;
+                }
+                if (content_input_boxes_[tab].Contain(mouse.x, mouse.y)) {
+                    clicked_input = static_cast<int>(
+                        1 + actions::kMaxActionTabs + tab);
+                    break;
+                }
+            }
+        }
+
+        ClearSelectedInput();
+        if (clicked_input >= 0) {
+            const auto now = std::chrono::steady_clock::now();
+            const auto elapsed_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now - last_input_click_time_).count();
+            const bool double_click = clicked_input == last_clicked_input_ &&
+                elapsed_ms >= kMinDoubleClickMs &&
+                elapsed_ms <= kMaxDoubleClickMs;
+            last_clicked_input_ = double_click ? -1 : clicked_input;
+            last_input_click_time_ = now;
+            if (double_click) {
+                selected_inputs_[static_cast<size_t>(clicked_input)] = true;
+                if (clicked_input == 0) {
+                    title_input_->TakeFocus();
+                } else if (clicked_input <=
+                    static_cast<int>(actions::kMaxActionTabs)) {
+                    caption_inputs_[static_cast<size_t>(clicked_input - 1)]
+                        ->TakeFocus();
+                } else {
+                    content_inputs_[static_cast<size_t>(
+                        clicked_input - 1 -
+                        static_cast<int>(actions::kMaxActionTabs))]
+                        ->TakeFocus();
+                }
+                return true;
+            }
+        } else {
+            last_clicked_input_ = -1;
+        }
+    }
     if (content_scrollbar_dragging_ &&
         mouse.motion == ftxui::Mouse::Released) {
         content_scrollbar_dragging_ = false;
@@ -496,7 +637,7 @@ void ActionEditorModal::Close() {
 
 bool ActionEditorModal::OnEvent(ftxui::Event event) {
     if (!open_) return false;
-    if (event.is_mouse() && content_->HandleEvent(event)) return true;
+    if (content_->HandleEvent(event)) return true;
     if (!event.is_mouse() && event != ftxui::Event::Escape) {
         if (ftxui::Component form = content_->GetMainComponent();
             form && form->OnEvent(event)) return true;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -41,6 +42,8 @@ public:
 private:
     friend class ActionEditorModalTestAccess;
     void SelectTab(int index);
+    void ClearSelectedInput();
+    bool HandleSelectedInputEvent(const ftxui::Event& event);
     ftxui::Element RenderContentHorizontalScrollbar(size_t tab,
         const Theme& theme);
     void ScrollContentToOffset(size_t tab, size_t offset);
@@ -53,6 +56,7 @@ private:
     std::array<std::string, actions::kMaxActionTabs> captions_;
     std::array<std::string, actions::kMaxActionTabs> contents_;
     std::array<bool, actions::kMaxActionTabs> hide_text_{};
+    std::array<bool, 1 + 2 * actions::kMaxActionTabs> selected_inputs_{};
     std::string status_;
     int title_cursor_ = 0;
     std::array<int, actions::kMaxActionTabs> caption_cursors_{};
@@ -67,7 +71,9 @@ private:
     ftxui::Component tab_container_;
     ftxui::Component container_;
     ftxui::Box title_clear_box_;
+    ftxui::Box title_input_box_;
     std::array<ftxui::Box, actions::kMaxActionTabs> caption_clear_boxes_;
+    std::array<ftxui::Box, actions::kMaxActionTabs> caption_input_boxes_;
     std::array<ftxui::Box, actions::kMaxActionTabs> content_clear_boxes_;
     std::array<ftxui::Box, actions::kMaxActionTabs> content_input_boxes_;
     std::array<ftxui::Box, actions::kMaxActionTabs> content_scrollbar_boxes_;
@@ -76,6 +82,8 @@ private:
     bool content_scrollbar_dragging_ = false;
     size_t content_scrollbar_drag_tab_ = 0;
     int content_scrollbar_drag_thumb_start_ = 0;
+    int last_clicked_input_ = -1;
+    std::chrono::steady_clock::time_point last_input_click_time_{};
 };
 
 class ActionEditorModal {

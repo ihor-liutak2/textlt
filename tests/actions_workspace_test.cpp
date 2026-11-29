@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "actions/action_serializer.hpp"
@@ -58,7 +60,7 @@ public:
         return screen.ToString();
     }
     static std::string RenderModalText(ActionEditorModal& modal,
-        int modal_height = 37) {
+        int modal_height = 33) {
         modal.modal_->SetModalSize(102, modal_height);
         auto screen = ftxui::Screen::Create(
             ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(48));
@@ -107,6 +109,13 @@ public:
     static ftxui::Box TabBox(const ActionEditorModal& modal, size_t tab) {
         return modal.content_->tab_boxes_[tab];
     }
+    static int TitleClearX(const ActionEditorModal& modal) {
+        return modal.content_->title_clear_box_.x_min;
+    }
+    static int CaptionClearX(const ActionEditorModal& modal) {
+        return modal.content_->caption_clear_boxes_[
+            static_cast<size_t>(modal.content_->active_tab_)].x_min;
+    }
     static ModalSizePreference SizePreference(const ActionEditorModal& modal) {
         return modal.content_->GetModalSizePreference();
     }
@@ -127,6 +136,98 @@ public:
     static bool ContentFocused(const ActionEditorModal& modal) {
         return modal.content_->content_inputs_[static_cast<size_t>(
             modal.content_->active_tab_)]->Focused();
+    }
+    static ftxui::Box InputBox(const ActionEditorModal& modal, int input) {
+        if (input == 0) return modal.content_->title_input_box_;
+        if (input <= static_cast<int>(actions::kMaxActionTabs)) {
+            return modal.content_->caption_input_boxes_[
+                static_cast<size_t>(input - 1)];
+        }
+        return modal.content_->content_input_boxes_[static_cast<size_t>(
+            input - 1 - static_cast<int>(actions::kMaxActionTabs))];
+    }
+    static void RenderCenteredModal(ActionEditorModal& modal,
+        ftxui::Screen& screen) {
+        modal.modal_->SetModalSize(102, 33);
+        ftxui::Render(screen, modal.View()->Render() | ftxui::center);
+    }
+    static bool InputSelected(const ActionEditorModal& modal, int input) {
+        return modal.content_->selected_inputs_[static_cast<size_t>(input)];
+    }
+    static bool ContentUsesFilesModalBackground(
+        ActionEditorModal& modal) {
+        auto screen = ftxui::Screen::Create(
+            ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(48));
+        ftxui::Render(screen, modal.content_->Render());
+        return screen.CellAt(0, 0).background_color ==
+            FallbackTheme().modal_background;
+    }
+    static bool InputHasSelectionHighlight(
+        ActionEditorModal& modal, int input) {
+        auto screen = ftxui::Screen::Create(
+            ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(48));
+        RenderCenteredModal(modal, screen);
+        const ftxui::Box box = InputBox(modal, input);
+        const Theme theme = FallbackTheme();
+        for (int y = box.y_min; y <= box.y_max; ++y) {
+            for (int x = box.x_min; x <= box.x_max; ++x) {
+                if (screen.CellAt(x, y).background_color ==
+                    theme.modal_selected_item_bg) return true;
+            }
+        }
+        return false;
+    }
+    static bool InputTextIsHighlighted(
+        ActionEditorModal& modal, int input) {
+        auto screen = ftxui::Screen::Create(
+            ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(48));
+        RenderCenteredModal(modal, screen);
+        const ftxui::Box box = InputBox(modal, input);
+        const std::string* value = nullptr;
+        if (input == 0) {
+            value = &modal.content_->title_;
+        } else if (input <= static_cast<int>(actions::kMaxActionTabs)) {
+            value = &modal.content_->captions_[static_cast<size_t>(input - 1)];
+        } else {
+            value = &modal.content_->contents_[static_cast<size_t>(
+                input - 1 - static_cast<int>(actions::kMaxActionTabs))];
+        }
+        const Theme theme = FallbackTheme();
+        int x = box.x_min;
+        int y = box.y_min + (input > static_cast<int>(
+            actions::kMaxActionTabs) ? 1 : 0);
+        for (const std::string& glyph : ftxui::Utf8ToGlyphs(*value)) {
+            if (glyph == "\n") {
+                ++y;
+                x = box.x_min;
+                continue;
+            }
+            if (x > box.x_max ||
+                screen.CellAt(x, y).background_color !=
+                    theme.modal_selected_item_bg) return false;
+            x += ftxui::string_width(glyph);
+        }
+        return !value->empty();
+    }
+    static void DoubleClickInput(ActionEditorModal& modal, int input) {
+        auto screen = ftxui::Screen::Create(
+            ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(48));
+        RenderCenteredModal(modal, screen);
+        const ftxui::Box box = InputBox(modal, input);
+        ftxui::Mouse mouse;
+        mouse.button = ftxui::Mouse::Left;
+        mouse.motion = ftxui::Mouse::Pressed;
+        mouse.x = (box.x_min + box.x_max) / 2;
+        mouse.y = (box.y_min + box.y_max) / 2;
+        modal.OnEvent(ftxui::Event::Mouse("", mouse));
+        mouse.motion = ftxui::Mouse::Released;
+        modal.OnEvent(ftxui::Event::Mouse("", mouse));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        mouse.motion = ftxui::Mouse::Pressed;
+        modal.OnEvent(ftxui::Event::Mouse("", mouse));
+        mouse.motion = ftxui::Mouse::Released;
+        modal.OnEvent(ftxui::Event::Mouse("", mouse));
+        modal.OnEvent(ftxui::Event::Custom);
     }
     static bool Submit(ActionEditorModal& modal) {
         return modal.content_->Submit();
@@ -829,6 +930,16 @@ int main() {
     Check(textlt::ActionEditorModalTestAccess::Draft(editor).title.size() ==
         kActionMetadataCharacterLimit);
     textlt::ActionEditorModalTestAccess::Render(editor);
+    textlt::ActionEditorModalTestAccess::DoubleClickInput(editor, 0);
+    Check(textlt::ActionEditorModalTestAccess::InputSelected(editor, 0));
+    Check(textlt::ActionEditorModalTestAccess::InputHasSelectionHighlight(
+        editor, 0));
+    Check(textlt::ActionEditorModalTestAccess::InputTextIsHighlighted(
+        editor, 0));
+    Check(editor.OnEvent(ftxui::Event::Character("Selected title")));
+    Check(textlt::ActionEditorModalTestAccess::Draft(editor).title ==
+        "Selected title");
+    textlt::ActionEditorModalTestAccess::Render(editor);
     Check(textlt::ActionEditorModalTestAccess::ClearTitle(editor));
     Check(textlt::ActionEditorModalTestAccess::Draft(editor).title.empty());
     Check(textlt::ActionEditorModalTestAccess::TitleFocused(editor));
@@ -842,6 +953,16 @@ int main() {
     Check(editor.OnEvent(ftxui::Event::Character("Description")));
     Check(textlt::ActionEditorModalTestAccess::Draft(editor).tabs[0].caption == "Description");
     textlt::ActionEditorModalTestAccess::Render(editor);
+    textlt::ActionEditorModalTestAccess::DoubleClickInput(editor, 1);
+    Check(textlt::ActionEditorModalTestAccess::InputSelected(editor, 1));
+    Check(textlt::ActionEditorModalTestAccess::InputHasSelectionHighlight(
+        editor, 1));
+    Check(textlt::ActionEditorModalTestAccess::InputTextIsHighlighted(
+        editor, 1));
+    Check(editor.OnEvent(ftxui::Event::Character("New caption")));
+    Check(textlt::ActionEditorModalTestAccess::Draft(editor).tabs[0].caption ==
+        "New caption");
+    textlt::ActionEditorModalTestAccess::Render(editor);
     Check(textlt::ActionEditorModalTestAccess::ClearDescription(editor));
     Check(textlt::ActionEditorModalTestAccess::Draft(editor).tabs[0].caption.empty());
     Check(editor.OnEvent(ftxui::Event::Character("Description")));
@@ -851,6 +972,20 @@ int main() {
     Check(editor.OnEvent(ftxui::Event::Character("第二行")));
     Check(textlt::ActionEditorModalTestAccess::Draft(editor).tabs[0].content ==
         "echo Привіт\n第二行");
+    textlt::ActionEditorModalTestAccess::Render(editor);
+    const int first_content_input =
+        1 + static_cast<int>(kMaxActionTabs);
+    textlt::ActionEditorModalTestAccess::DoubleClickInput(
+        editor, first_content_input);
+    Check(textlt::ActionEditorModalTestAccess::InputSelected(
+        editor, first_content_input));
+    Check(textlt::ActionEditorModalTestAccess::InputHasSelectionHighlight(
+        editor, first_content_input));
+    Check(textlt::ActionEditorModalTestAccess::InputTextIsHighlighted(
+        editor, first_content_input));
+    Check(editor.OnEvent(ftxui::Event::Character("Selected content")));
+    Check(textlt::ActionEditorModalTestAccess::Draft(editor).tabs[0].content ==
+        "Selected content");
     textlt::ActionEditorModalTestAccess::Render(editor);
     Check(textlt::ActionEditorModalTestAccess::ClearContent(editor));
     Check(textlt::ActionEditorModalTestAccess::Draft(editor).tabs[0].content.empty());
@@ -898,11 +1033,26 @@ int main() {
     const std::string eight_tab_modal = textlt::ActionEditorModalTestAccess::RenderText(editor);
     Check(eight_tab_modal.find("Tab 1") != std::string::npos);
     Check(eight_tab_modal.find("Tab 8") != std::string::npos);
+    Check(eight_tab_modal.find("Action details") == std::string::npos);
+    Check(eight_tab_modal.find("›") == std::string::npos);
+    Check(eight_tab_modal.find("│") == std::string::npos);
+    Check(textlt::ActionEditorModalTestAccess::ContentUsesFilesModalBackground(
+        editor));
     Check(eight_tab_modal.find("Tabs 2–8 are optional") != std::string::npos);
+    Check(textlt::ActionEditorModalTestAccess::TitleClearX(editor) ==
+        textlt::ActionEditorModalTestAccess::CaptionClearX(editor));
+    const size_t hide_text_position = eight_tab_modal.find("Hide text");
+    const size_t optional_hint_position =
+        eight_tab_modal.find("Tabs 2–8 are optional");
+    Check(hide_text_position < optional_hint_position &&
+        eight_tab_modal.rfind('\n', hide_text_position) ==
+            eight_tab_modal.rfind('\n', optional_hint_position) &&
+        eight_tab_modal.find('\n', hide_text_position) ==
+            eight_tab_modal.find('\n', optional_hint_position));
     const auto modal_size =
         textlt::ActionEditorModalTestAccess::SizePreference(editor);
     Check(modal_size.width >= 100 && modal_size.height ==
-        textlt::ActionEditorModalTestAccess::ExpectedPreferenceHeight(37));
+        textlt::ActionEditorModalTestAccess::ExpectedPreferenceHeight(33));
     const auto tab_eight_box = textlt::ActionEditorModalTestAccess::TabBox(editor, 7);
     ftxui::Mouse tab_eight_click;
     tab_eight_click.button = ftxui::Mouse::Left;
@@ -967,7 +1117,7 @@ int main() {
     ActionEditorModalTestAccess::Render(scrollbar_editor);
     Check(ActionEditorModalTestAccess::SizePreference(
         scrollbar_editor).height ==
-        ActionEditorModalTestAccess::ExpectedPreferenceHeight(38));
+        ActionEditorModalTestAccess::ExpectedPreferenceHeight(34));
     const ftxui::Box content_scrollbar =
         ActionEditorModalTestAccess::ContentScrollbarBox(scrollbar_editor, 0);
     Check(!content_scrollbar.IsEmpty());
