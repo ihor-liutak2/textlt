@@ -305,6 +305,7 @@ ftxui::Element TextltApp::Render() {
 
 ftxui::Element TextltApp::RenderGoToLinePanel() {
     using namespace ftxui;
+    constexpr int kPanelBodyWidth = 40;
 
     const bool page_mode = navigation_popup_mode_ == NavigationPopupMode::GoToPage;
     const size_t maximum_value = page_mode
@@ -321,20 +322,23 @@ ftxui::Element TextltApp::RenderGoToLinePanel() {
               borderStyled(LIGHT, current_theme_.modal_border)
         : text("") | size(WIDTH, EQUAL, 14);
 
-    return vbox({
-        text(title) | bold | color(current_theme_.modal_accent),
-        hbox({
-            vbox({text(""), text(label) | color(current_theme_.modal_text_color)}),
-            input,
-            vbox({text(""), text(" / " + std::to_string(maximum_value) + "  ") | color(current_theme_.modal_text_color)}),
-            vbox({text(""), goto_line_go_button_ ? goto_line_go_button_->Render() : text("Go")}),
-            text(" "),
-            vbox({text(""), goto_line_cancel_button_ ? goto_line_cancel_button_->Render() : text("Cancel")}),
-        }),
-    }) |
-        borderStyled(LIGHT, current_theme_.modal_border) |
+    const Element title_element = hbox({
+        text(" " + title + " ") | bold |
+            color(current_theme_.modal_border) |
+            size(WIDTH, EQUAL, kPanelBodyWidth - 6),
+        filler(),
+        goto_line_close_button_ ? goto_line_close_button_->Render() : text("■"),
+    }) | size(WIDTH, EQUAL, kPanelBodyWidth);
+    const Element body = hbox({
+        vbox({text(""), text(label) | color(current_theme_.modal_text_color)}),
+        input,
+        vbox({text(""), text(" / " + std::to_string(maximum_value) + "  ") | color(current_theme_.modal_text_color)}),
+        vbox({text(""), goto_line_go_button_ ? goto_line_go_button_->Render() : text("Go")}),
+    }) | size(WIDTH, EQUAL, kPanelBodyWidth);
+
+    return window(title_element, body) |
         bgcolor(current_theme_.modal_background) |
-        color(current_theme_.modal_text_color);
+        color(current_theme_.modal_border);
 }
 
 ftxui::Element TextltApp::RenderRenameProjectPanel() {

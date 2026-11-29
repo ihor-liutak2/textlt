@@ -564,7 +564,7 @@ private:
     ftxui::Component root_container_;
     ftxui::Component goto_line_input_component_;
     ftxui::Component goto_line_go_button_;
-    ftxui::Component goto_line_cancel_button_;
+    ftxui::Component goto_line_close_button_;
     ftxui::Component goto_line_popup_container_;
     std::shared_ptr<InputSelection> project_name_selection_;
     ftxui::Component project_name_input_;

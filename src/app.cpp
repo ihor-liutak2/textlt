@@ -73,6 +73,24 @@ ftxui::ButtonOption MakePopupFlatButtonOption(
     return option;
 }
 
+ftxui::ButtonOption MakePopupHeaderCloseButtonOption(
+    std::function<void()> on_click, const Theme* theme) {
+    ButtonSpec spec = ButtonSpecFromLabel(
+        "■", ButtonRole::Cancel,
+        ButtonVariant::ColoredBrackets, ButtonSize::Compact);
+    ftxui::ButtonOption option = ftxui::ButtonOption::Simple();
+    option.label = ButtonCaptionText(spec);
+    option.on_click = std::move(on_click);
+    option.transform = [theme, spec = std::move(spec)](
+                           const ftxui::EntryState& state) {
+        const Theme fallback_theme;
+        const Theme& resolved_theme = theme ? *theme : fallback_theme;
+        return RenderModalFlatButton(
+            resolved_theme, spec, state.focused || state.active);
+    };
+    return option;
+}
+
 } // namespace
 
 TextltApp::TextltApp()
@@ -729,12 +747,12 @@ TextltApp::TextltApp()
         &goto_line_input_, "line number", goto_line_input_option);
     goto_line_go_button_ = ftxui::Button(MakePopupFlatButtonOption(
         "Go", [this] { SubmitGoToLine(); }, &current_theme_, ButtonRole::Primary));
-    goto_line_cancel_button_ = ftxui::Button(MakePopupFlatButtonOption(
-        "Cancel", [this] { CloseGoToLinePanel(); }, &current_theme_, ButtonRole::Cancel));
+    goto_line_close_button_ = ftxui::Button(MakePopupHeaderCloseButtonOption(
+        [this] { CloseGoToLinePanel(); }, &current_theme_));
     goto_line_popup_container_ = ftxui::Container::Horizontal({
         goto_line_input_component_,
         goto_line_go_button_,
-        goto_line_cancel_button_,
+        goto_line_close_button_,
     });
 
     ftxui::InputOption project_name_option;

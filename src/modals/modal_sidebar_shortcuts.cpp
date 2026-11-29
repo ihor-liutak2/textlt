@@ -154,8 +154,9 @@ ftxui::Element SidebarShortcutModalContent::Render() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
 
-    return vbox({
-        menu_ ? menu_->Render() : emptyElement(),
+    return hbox({
+        text(" "),
+        menu_ ? menu_->Render() | flex : emptyElement(),
     }) |
         color(theme.modal_text_color);
 }
