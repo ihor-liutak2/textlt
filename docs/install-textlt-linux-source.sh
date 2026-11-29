@@ -55,12 +55,97 @@ command -v dpkg-query >/dev/null 2>&1 ||
 
 run_as_root() {
   if [[ "$(id -u)" -eq 0 ]]; then
-    "$@"
+    DEBIAN_FRONTEND=noninteractive "$@"
   elif command -v sudo >/dev/null 2>&1; then
-    sudo "$@"
+    sudo env DEBIAN_FRONTEND=noninteractive "$@"
   else
     die "Missing build dependencies; install sudo or run this script as root."
   fi
+}
+
+install_clipboard_helpers() {
+  local session_type="${XDG_SESSION_TYPE:-}"
+  if [[ -z "$session_type" ]]; then
+    if [[ -n "${WAYLAND_DISPLAY:-}" || -n "${WAYLAND_SOCKET:-}" ]]; then
+      session_type=wayland
+    elif [[ -n "${DISPLAY:-}" ]]; then
+      session_type=x11
+    fi
+  fi
+
+  local -a packages
+  case "${session_type,,}" in
+    wayland)
+      if command -v wl-copy >/dev/null 2>&1 &&
+          command -v wl-paste >/dev/null 2>&1; then
+        return 0
+      fi
+      packages=(wl-clipboard)
+      ;;
+    x11)
+      if command -v xclip >/dev/null 2>&1 &&
+          command -v xsel >/dev/null 2>&1; then
+        return 0
+      fi
+      packages=(xclip xsel)
+      ;;
+    *) return 0 ;;
+  esac
+
+  if [[ "$(id -u)" -ne 0 ]] && ! command -v sudo >/dev/null 2>&1; then
+    echo "Could not install clipboard helpers; install ${packages[*]} manually." >&2
+    return 0
+  fi
+  echo "Installing clipboard helpers for $session_type (${packages[*]})..."
+  if ! run_as_root apt-get update ||
+      ! run_as_root apt-get install -y --no-install-recommends "${packages[@]}"; then
+    echo "Could not install clipboard helpers. Install them with: sudo apt-get install ${packages[*]}" >&2
+  fi
+}
+
+install_terminal_font_if_needed() {
+  if command -v fc-match >/dev/null 2>&1 &&
+      fc-match "DejaVu Sans Mono" 2>/dev/null |
+          grep -qi "DejaVu Sans Mono"; then
+    return 0
+  fi
+
+  if [[ "$(id -u)" -ne 0 ]] && ! command -v sudo >/dev/null 2>&1; then
+    echo "Could not install DejaVu Sans Mono; choose an installed monospace font in your terminal." >&2
+    return 0
+  fi
+  echo "Installing a fallback monospace font (DejaVu Sans Mono)..."
+  if ! run_as_root apt-get update ||
+      ! run_as_root apt-get install -y --no-install-recommends \
+          fontconfig fonts-dejavu-core; then
+    echo "Could not install DejaVu Sans Mono. Choose a UTF-8 monospace font in your terminal settings." >&2
+  fi
+}
+
+configure_terminal_environment() {
+  local bashrc="$HOME/.bashrc"
+  local marker="# TextLT terminal setup: UTF-8 and truecolor"
+  touch "$bashrc"
+  if ! grep -qxF "$marker" "$bashrc"; then
+    cat >> "$bashrc" <<'EOF'
+
+# TextLT terminal setup: UTF-8 and truecolor
+case "${LANG:-}" in
+  *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;;
+  *) export LANG=C.UTF-8 ;;
+esac
+export COLORTERM="${COLORTERM:-truecolor}"
+export TERM="${TERM:-xterm-256color}"
+EOF
+  fi
+
+  local language="${LANG:-}"
+  language="${language,,}"
+  if [[ "$language" != *utf-8* && "$language" != *utf8* ]]; then
+    export LANG=C.UTF-8
+  fi
+  export COLORTERM="${COLORTERM:-truecolor}"
+  export TERM="${TERM:-xterm-256color}"
 }
 
 required_packages=(
@@ -254,10 +339,15 @@ echo "Building TextLT with $build_jobs job(s)..."
 [[ -x "$install_dir/bin/textlt" ]] ||
   die "The build completed, but the installed TextLT executable was not found."
 
+install_clipboard_helpers
+install_terminal_font_if_needed
+configure_terminal_environment
+
 cat <<EOF
 
 TextLT $release is ready.
 Run: $install_dir/bin/textlt
 Build directory: $build_dir
 This source build is separate and did not replace another TextLT installation.
+Terminal settings are configured in ~/.bashrc. Start a new shell to apply them.
 EOF

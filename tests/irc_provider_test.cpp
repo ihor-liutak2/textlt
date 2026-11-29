@@ -170,6 +170,8 @@ void TestPlain() {
 
     std::promise<void> allow_join;
     auto join_ready = allow_join.get_future();
+    std::promise<void> allow_close_after_kick;
+    auto kick_handled = allow_close_after_kick.get_future();
     Fixture first([&](Fixture& server) {
         auto socket = server.Accept();
         asio::streambuf buffer;
@@ -187,7 +189,8 @@ void TestPlain() {
         Write(socket, ":tester!u@h PART #extra\r\n");
         Require(Line(socket, buffer) == "PRIVMSG Ada :private reply\r\n", "Expected private PRIVMSG.");
         Write(socket, ":op!u@h KICK #room tester :removed by operator\r\n");
-        std::this_thread::sleep_for(25ms);
+        Require(kick_handled.wait_for(5s) == std::future_status::ready,
+            "Wait for the client to process KICK before closing the fixture socket.");
         socket.close();
         buffer.consume(buffer.size());
         socket = server.Accept();
@@ -246,6 +249,7 @@ void TestPlain() {
     Require(events.Wait<Peer>([](const Peer& peer) {
         return peer.identity.peer_id == "first/#room" && !peer.online;
     }), "Mark channel offline after an unexpected KICK.");
+    allow_close_after_kick.set_value();
     Require(events.Text("first/#room", "<Ada> back"), "Reconnect and rejoin the saved channel.");
     Require(provider.StopServer("first").accepted, "Stop one IRC server.");
     first.Finish();

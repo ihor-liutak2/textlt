@@ -512,11 +512,16 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash 
 
 #### Third Linux option: build from source on Debian-based systems
 
-Use this if the release binary does not match your system. The script checks
-for build tools, installs missing packages with `apt` (using `sudo` only when
-needed), downloads the tagged source ZIP, and builds into a separate directory.
+Use this if the release binary does not match your system. The experimental
+script targets Ubuntu 20.04+ and Debian 11+, and apt-based derivatives such as
+Linux Mint, Pop!_OS, elementary OS, Zorin OS, and MX Linux when their
+repositories provide a C++17-capable compiler. It checks for build tools,
+installs missing packages with `apt` (using `sudo` only when needed), downloads
+the tagged source ZIP, and builds into a separate directory.
 On systems with OpenSSL older than 3.0, it builds a private static OpenSSL copy.
-It does not replace an existing TextLT installation.
+It configures UTF-8 and truecolor terminal defaults, installs clipboard helpers
+for a detected Wayland or X11 session, and adds DejaVu Sans Mono if no fallback
+monospace font is available. It does not replace an existing TextLT installation.
 
 ```bash
 INSTALLER="/tmp/install-textlt-linux-source.sh"
