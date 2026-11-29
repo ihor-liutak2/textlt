@@ -292,7 +292,11 @@ ftxui::Element ModalWindow::RenderFooter(const Theme& theme) {
                 filler(),
             })),
         };
-        if (separate_footer_status_) rows.push_back(separator() | color(theme.modal_border));
+        if (separate_footer_status_) {
+            rows.push_back(content_ && content_->FooterStatusSeparatorAsGap()
+                ? footer_style(text(" "))
+                : separator() | color(theme.modal_border));
+        }
         const auto wrapped = wrap_footer_buttons_ ? FooterButtonRows()
             : std::vector<std::pair<size_t, size_t>>{};
         if (wrapped.size() <= 1) {

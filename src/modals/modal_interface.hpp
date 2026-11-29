@@ -55,6 +55,7 @@ public:
     // Standard footers may place status text above the action buttons while
     // retaining ModalWindow's shared button handling and keyboard navigation.
     virtual bool FooterTextAboveButtons() const { return false; }
+    virtual bool FooterStatusSeparatorAsGap() const { return false; }
 };
 
 } // namespace textlt

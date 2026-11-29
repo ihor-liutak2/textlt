@@ -22,7 +22,8 @@ namespace {
 using namespace ftxui;
 
 constexpr int kModalWidth = 112;
-constexpr int kPaneWidth = (kModalWidth - 2) / 2;
+constexpr int kPaneGap = 3;
+constexpr int kPaneWidth = (kModalWidth - 2 - kPaneGap) / 2;
 
 struct RephrasingMode {
     const char* name;
@@ -171,11 +172,12 @@ public:
     ~QuickAiModalContent() override;
 
     std::string GetTitle() override { return "Quick AI"; }
-    ModalSizePreference GetModalSizePreference() const override { return {kModalWidth, 34}; }
+    ModalSizePreference GetModalSizePreference() const override { return {kModalWidth, 28}; }
     ModalFrameStyle GetModalFrameStyle() const override { return ModalFrameStyle::TitleInBorder; }
     Component GetMainComponent() override { return container_; }
     std::string GetFooterText() const override { return status_; }
     bool FooterTextAboveButtons() const override { return true; }
+    bool FooterStatusSeparatorAsGap() const override { return true; }
     Element Render() override;
 
     void Open(AiBackendSettings settings, std::string source, QuickAiModal::ApplyResult apply);
@@ -272,8 +274,8 @@ QuickAiModalContent::QuickAiModalContent(
     };
     translate_box_ = Checkbox(std::move(translate_option));
 
-    source_input_ = Make<WrappedTextBox>(source_, theme_, kPaneWidth - 2, "Enter or paste text", true);
-    result_input_ = Make<WrappedTextBox>(result_, theme_, kPaneWidth - 2, "Result appears here", false);
+    source_input_ = Make<WrappedTextBox>(source_, theme_, kPaneWidth, "Enter or paste text", true);
+    result_input_ = Make<WrappedTextBox>(result_, theme_, kPaneWidth, "Result appears here", false);
     auto languages = Container::Horizontal({MakeLanguage(from_, true), MakeLanguage(to_, false)});
     auto body = Container::Vertical({
         Container::Horizontal({mode_dropdown_, translate_box_}),
@@ -365,10 +367,9 @@ Element QuickAiModalContent::RenderLanguage(LanguageField& field, const std::str
 
 Element QuickAiModalContent::RenderPane(const std::string& label, Element content) const {
     return vbox({
-        text(" " + label + " ") | bold | color(theme_.modal_accent),
-        separator() | color(theme_.modal_border),
+        text(" " + label) | bold | color(theme_.modal_accent),
         content | flex | bgcolor(theme_.modal_input_bg),
-    }) | borderStyled(LIGHT, theme_.modal_border) | size(WIDTH, EQUAL, kPaneWidth);
+    }) | size(WIDTH, EQUAL, kPaneWidth);
 }
 
 Element QuickAiModalContent::Render() {
@@ -383,6 +384,7 @@ Element QuickAiModalContent::Render() {
             text("  "), translate_box_->Render() | align_right,
             filler(),
         }),
+        text(""),
     };
     if (translate_) {
         rows.push_back(hbox({
@@ -390,9 +392,11 @@ Element QuickAiModalContent::Render() {
             text("  "),
             RenderLanguage(to_, "To") | flex,
         }));
+        rows.push_back(text(""));
     }
     rows.push_back(hbox({
         RenderPane("Source", source_input_->Render()),
+        text(std::string(kPaneGap, ' ')),
         RenderPane("Result", result_input_->Render()),
     }) | flex);
     return vbox(std::move(rows)) | bgcolor(theme_.modal_background) | color(theme_.modal_text_color);
