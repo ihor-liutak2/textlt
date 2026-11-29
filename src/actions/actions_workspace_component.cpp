@@ -251,12 +251,12 @@ ActionsWorkspaceComponent::ActionsWorkspaceComponent(const Theme* theme,
                 item_scroll_ = 0;
             }
             if (!created_id.empty()) selected_item_id_ = created_id;
-            NormalizeSelection();
-            if (groups_changed_) groups_changed_();
-            Notify(item.id.empty() ? "Action added" : "Action saved");
-            TakeFocus();
-            return true;
-        });
+             NormalizeSelection();
+             if (groups_changed_) groups_changed_();
+             Notify(item.id.empty() ? "Action added" : "Action saved");
+             TakeFocus();
+             return true;
+        }, [this](const std::string& message) { Notify(message); });
     Add(action_editor_modal_->View());
     std::string error;
     if (!repository_.Load(error)) Notify("Actions load failed: " + error);

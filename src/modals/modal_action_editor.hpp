@@ -4,6 +4,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "actions/action_model.hpp"
@@ -18,8 +19,10 @@ class ActionEditorModalContent : public IModalContent {
 public:
     using SubmitCallback = std::function<bool(
         const actions::ActionItem&, std::string& error)>;
+    using StatusCallback = std::function<void(const std::string&)>;
 
-    ActionEditorModalContent(const Theme* theme, SubmitCallback on_submit);
+    ActionEditorModalContent(const Theme* theme, SubmitCallback on_submit,
+        StatusCallback on_status = {});
 
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return container_; }
@@ -41,7 +44,11 @@ public:
 
 private:
     friend class ActionEditorModalTestAccess;
+    friend class ActionEditorModal;
     void SelectTab(int index);
+    void CopyActiveTab();
+    void CutActiveTab();
+    void PasteIntoActiveTab();
     void ClearSelectedInput();
     bool HandleSelectedInputEvent(const ftxui::Event& event);
     ftxui::Element RenderContentHorizontalScrollbar(size_t tab,
@@ -50,12 +57,14 @@ private:
 
     const Theme* theme_ = nullptr;
     SubmitCallback on_submit_;
+    StatusCallback on_status_;
     std::string id_;
     std::string title_;
     int active_tab_ = 0;
     std::array<std::string, actions::kMaxActionTabs> captions_;
     std::array<std::string, actions::kMaxActionTabs> contents_;
     std::array<bool, actions::kMaxActionTabs> hide_text_{};
+    std::optional<actions::ActionTab> tab_clipboard_;
     std::array<bool, 1 + 2 * actions::kMaxActionTabs> selected_inputs_{};
     std::string status_;
     int title_cursor_ = 0;
@@ -89,7 +98,9 @@ private:
 class ActionEditorModal {
 public:
     using SubmitCallback = ActionEditorModalContent::SubmitCallback;
-    ActionEditorModal(const Theme* theme, SubmitCallback on_submit);
+    using StatusCallback = ActionEditorModalContent::StatusCallback;
+    ActionEditorModal(const Theme* theme, SubmitCallback on_submit,
+        StatusCallback on_status = {});
 
     ftxui::Component View() const { return modal_; }
     void Open(const actions::ActionItem* item = nullptr);

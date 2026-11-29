@@ -35,6 +35,15 @@ public:
         modal.content_->contents_[tab] = content;
         modal.content_->hide_text_[tab] = hide_text;
     }
+    static void CopyTab(ActionEditorModal& modal) {
+        modal.content_->CopyActiveTab();
+    }
+    static void CutTab(ActionEditorModal& modal) {
+        modal.content_->CutActiveTab();
+    }
+    static void PasteTab(ActionEditorModal& modal) {
+        modal.content_->PasteIntoActiveTab();
+    }
     static actions::ActionItem Draft(const ActionEditorModal& modal) {
         std::vector<actions::ActionTab> tabs;
         for (size_t index = 0; index < actions::kMaxActionTabs; ++index) {
@@ -853,6 +862,50 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
         EncodeActionSnapshot(pasted_into_empty[1]) == eight_tab_snapshot);
 }
 
+void TestActionTabClipboard() {
+    std::string global_message;
+    ActionEditorModal editor(nullptr,
+        [](const ActionItem&, std::string&) { return true; },
+        [&](const std::string& message) { global_message = message; });
+    editor.Open();
+    textlt::ActionEditorModalTestAccess::SetTab(
+        editor, 0, "Source cap", "source content", true);
+    textlt::ActionEditorModalTestAccess::CopyTab(editor);
+    Check(global_message == "Copied Tab 1.");
+
+    textlt::ActionEditorModalTestAccess::SelectTab(editor, 1);
+    textlt::ActionEditorModalTestAccess::SetTab(
+        editor, 1, "Existing caption", "existing content", false);
+    textlt::ActionEditorModalTestAccess::PasteTab(editor);
+    Check(global_message.find("clear the active tab's caption and content") !=
+        std::string::npos);
+    auto draft = textlt::ActionEditorModalTestAccess::Draft(editor);
+    Check(draft.tabs[1].caption == "Existing caption" &&
+        draft.tabs[1].content == "existing content");
+
+    textlt::ActionEditorModalTestAccess::SetTab(editor, 1, "", "", false);
+    textlt::ActionEditorModalTestAccess::PasteTab(editor);
+    draft = textlt::ActionEditorModalTestAccess::Draft(editor);
+    Check(draft.tabs[1].caption == "Source cap" &&
+        draft.tabs[1].content == "source content" &&
+        draft.tabs[1].hide_text);
+    Check(global_message == "Pasted into Tab 2.");
+
+    textlt::ActionEditorModalTestAccess::CutTab(editor);
+    draft = textlt::ActionEditorModalTestAccess::Draft(editor);
+    Check(draft.tabs[1].caption.empty() && draft.tabs[1].content.empty() &&
+        !draft.tabs[1].hide_text);
+    Check(global_message == "Cut Tab 2.");
+
+    textlt::ActionEditorModalTestAccess::SelectTab(editor, 2);
+    textlt::ActionEditorModalTestAccess::PasteTab(editor);
+    draft = textlt::ActionEditorModalTestAccess::Draft(editor);
+    Check(draft.tabs[2].caption == "Source cap" &&
+        draft.tabs[2].content == "source content" &&
+        draft.tabs[2].hide_text);
+    Check(global_message == "Pasted into Tab 3.");
+}
+
 void TestMergeAction(const std::filesystem::path& path) {
     ActionsDocument document;
     std::vector<ActionTab> target_tabs;
@@ -916,6 +969,7 @@ void TestMergeAction(const std::filesystem::path& path) {
 
 int main() {
     TestHierarchicalActionsSidebar();
+    TestActionTabClipboard();
     ActionItem submitted;
     textlt::ActionEditorModal editor(nullptr,
         [&](const ActionItem& item, std::string&) {
@@ -1106,6 +1160,9 @@ int main() {
     const std::string compact_modal =
         ActionEditorModalTestAccess::RenderModalText(spacing_editor, 22);
     Check(compact_modal.find("Cancel") != std::string::npos &&
+        compact_modal.find("Copy Tab") != std::string::npos &&
+        compact_modal.find("Cut Tab") != std::string::npos &&
+        compact_modal.find("Paste Tab") != std::string::npos &&
         compact_modal.find("Add") != std::string::npos);
     spacing_editor.Close();
 
