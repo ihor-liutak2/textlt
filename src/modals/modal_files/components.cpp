@@ -142,9 +142,8 @@ void FilesModalContent::RebuildComponents() {
     ftxui::ButtonOption operation_close_option = ftxui::ButtonOption::Simple();
     operation_close_option.label = ButtonCaptionText(operation_close_spec);
     operation_close_option.on_click = [this] {
-        if (on_close_) {
-            on_close_();
-        }
+        CancelPendingOperation();
+        SetStatus("Operation canceled.");
     };
     operation_close_option.transform = [this, operation_close_spec](
         const ftxui::EntryState& state) {
