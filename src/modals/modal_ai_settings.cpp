@@ -86,10 +86,10 @@ public:
     ~AiSettingsModalContent() override;
 
     std::string GetTitle() override { return "AI Settings"; }
-    ModalSizePreference GetModalSizePreference() const override { return {112, 31}; }
+    ModalSizePreference GetModalSizePreference() const override { return {112, 29}; }
     ModalFrameStyle GetModalFrameStyle() const override { return ModalFrameStyle::TitleInBorder; }
     bool HasCustomFooter() const override { return true; }
-    int GetCustomFooterHeight() const override { return 4; }
+    int GetCustomFooterHeight() const override { return 6; }
     Component GetMainComponent() override { return container_; }
     Element Render() override;
     Element RenderCustomFooter() override;
@@ -708,7 +708,8 @@ Element AiSettingsModalContent::RenderOverview() {
             text(" Connections ") | bold | color(theme_.modal_accent),
             separator() | color(theme_.modal_border),
             overview_->Render() | vscroll_indicator | frame | flex,
-        }) | borderStyled(LIGHT, theme_.modal_border) | size(WIDTH, EQUAL, 37),
+        }) | size(WIDTH, EQUAL, 37),
+        text("   "),
         vbox({
             text(" " + AiBackend::ProviderLabel(form.provider) + " ") | bold | color(theme_.modal_accent),
             separator() | color(theme_.modal_border),
@@ -721,7 +722,7 @@ Element AiSettingsModalContent::RenderOverview() {
                 ? text(saved && !saved->api_key.empty() ? " API key: saved" : " API key: required")
                 : text(""),
             filler(),
-        }) | borderStyled(LIGHT, theme_.modal_border) | flex,
+        }) | flex,
     }) | flex;
 }
 
@@ -776,7 +777,10 @@ Element AiSettingsModalContent::RenderProvider(const ProviderForm& form) {
     fields.push_back(form.models.empty()
         ? text(" Select Get Models to fetch the list.") | dim | flex
         : form.models_menu->Render() | vscroll_indicator | frame | flex);
-    return vbox(std::move(fields)) | borderStyled(LIGHT, theme_.modal_border) | flex;
+    return vbox({
+        text(" "),
+        vbox(std::move(fields)) | flex,
+    }) | flex;
 }
 
 Element AiSettingsModalContent::RenderInfo() {
@@ -886,6 +890,8 @@ Element AiSettingsModalContent::RenderCustomFooter() {
         buttons.push_back(close_->Render());
     }
     return vbox({
+        text(" "),
+        separatorCharacter("·") | color(theme_.modal_border),
         hbox({
             text(" "),
             paragraph(message.text) | yframe | flex |
@@ -911,6 +917,7 @@ AiSettingsModal::AiSettingsModal(
         std::move(write_clipboard));
     modal_ = std::make_shared<ModalWindow>(content_, theme, [this] { Close(); });
     modal_->SetBodyFrameScrolling(false);
+    modal_->SetFooterSeparatorVisible(false);
 }
 
 Component AiSettingsModal::View() const { return modal_; }

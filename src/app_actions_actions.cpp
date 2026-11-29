@@ -34,6 +34,7 @@ void TextltApp::ShowActionsWorkspace() {
         screen_.PostEvent(ftxui::Event::Custom);
         return;
     }
+    if (find_panel_open_) CloseFindPanel();
     if (workspace_mode_ == WorkspaceMode::Notes && notes_workspace_component_) {
         std::string error;
         std::static_pointer_cast<notes::NotesWorkspaceComponent>(notes_workspace_component_)->Save(error);

@@ -3,6 +3,9 @@
 namespace textlt {
 
 void TextltApp::ShowNotesWorkspace() {
+    if (find_panel_open_ && workspace_mode_ != WorkspaceMode::Notes) {
+        CloseFindPanel();
+    }
     if (workspace_mode_ == WorkspaceMode::Actions && actions_workspace_component_) {
         std::string error;
         std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_)->Save(error);
@@ -30,6 +33,9 @@ void TextltApp::ShowNotesWorkspace() {
 }
 
 void TextltApp::ShowDocumentsWorkspace() {
+    if (find_panel_open_ && workspace_mode_ != WorkspaceMode::Documents) {
+        CloseFindPanel();
+    }
     if (notes_workspace_component_) {
         std::string error;
         auto notes = std::static_pointer_cast<notes::NotesWorkspaceComponent>(notes_workspace_component_);

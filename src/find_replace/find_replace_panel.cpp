@@ -15,7 +15,7 @@ namespace textlt {
 namespace {
 
 constexpr int kPanelWidth = 28;
-constexpr int kPanelInnerWidth = kPanelWidth - 2;
+constexpr int kPanelInnerWidth = kPanelWidth;
 constexpr int kFieldColumns = kPanelInnerWidth - 2;
 constexpr int kResultPreviewColumns = kPanelInnerWidth - 2;
 constexpr int kResultRowHeight = 2;
@@ -901,7 +901,7 @@ ftxui::Element FindReplacePanel::Render() {
     layout.push_back(RenderResults() | yflex);
 
     return vbox(std::move(layout)) | bgcolor(theme.background) |
-        borderStyled(LIGHT, theme.gutter) | reflect(panel_box_) | yflex;
+        reflect(panel_box_) | yflex;
 }
 
 } // namespace textlt

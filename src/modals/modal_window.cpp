@@ -360,9 +360,11 @@ int ModalWindow::BodyHeight() const {
             used_rows += 2;
         }
         if (show_footer_) {
-            used_rows += 1 + (content_ && content_->HasCustomFooter()
+            used_rows += static_cast<int>(show_footer_separator_);
+            used_rows += content_ && content_->HasCustomFooter()
                 ? std::max(1, content_->GetCustomFooterHeight())
-                : content_ && content_->FooterTextAboveButtons() ? 2 + int(separate_footer_status_) : 1);
+                : content_ && content_->FooterTextAboveButtons()
+                    ? 2 + int(separate_footer_status_) : 1;
             if (wrap_footer_buttons_) used_rows += std::max(0, static_cast<int>(FooterButtonRows().size()) - 1);
         }
         return std::max(1, modal_height - used_rows);
