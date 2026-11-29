@@ -101,6 +101,15 @@ void Write(Stream& stream, std::string_view data) {
     asio::write(stream, asio::buffer(data));
 }
 
+void ExpectEof(tcp::socket& socket, asio::streambuf& buffer) {
+    Require(buffer.size() == 0, "Unexpected IRC bytes before disconnect.");
+    char byte;
+    boost::system::error_code error;
+    socket.read_some(asio::buffer(&byte, 1), error);
+    if (error && error != asio::error::eof) throw boost::system::system_error(error, "Waiting for TCP EOF");
+    Require(error == asio::error::eof, "Expected a clean TCP disconnect.");
+}
+
 class Events {
 public:
     void Add(ProviderEvent event) {
@@ -109,12 +118,17 @@ public:
         cv_.notify_all();
     }
 
+    std::size_t Mark() {
+        std::lock_guard lock(mutex_);
+        return events_.size();
+    }
+
     template<class Event, class Predicate>
-    bool Wait(Predicate match) {
+    bool Wait(Predicate match, std::size_t from = 0) {
         std::unique_lock lock(mutex_);
         return cv_.wait_for(lock, 5s, [&] {
-            for (const auto& event : events_) {
-                const auto* typed = std::get_if<Event>(&event);
+            for (auto i = from; i < events_.size(); ++i) {
+                const auto* typed = std::get_if<Event>(&events_[i]);
                 if (typed && match(*typed)) return true;
             }
             return false;
@@ -201,12 +215,14 @@ void TestPlain() {
         Write(socket, ":op!u@h KICK #room tester :removed by operator\r\n");
         Require(kick_handled.wait_for(5s) == std::future_status::ready,
             "Wait for the client to process KICK before closing the fixture socket.");
+        socket.shutdown(tcp::socket::shutdown_send);
+        ExpectEof(socket, buffer);
         socket.close();
-        buffer.consume(buffer.size());
         socket = server.Accept();
         Register(socket, buffer);
         Write(socket, ":Ada!u@h PRIVMSG #room :back\r\n");
         Require(Line(socket, buffer) == "QUIT :TextLT closing\r\n", "Expected graceful QUIT.");
+        ExpectEof(socket, buffer);
     });
     Fixture second("plain secondary server", [](Fixture& server) {
         auto socket = server.Accept();
@@ -214,6 +230,7 @@ void TestPlain() {
         Register(socket, buffer);
         Write(socket, ":Ada!u@h PRIVMSG #room :another server\r\n");
         Require(Line(socket, buffer) == "QUIT :TextLT closing\r\n", "Expected QUIT on second server.");
+        ExpectEof(socket, buffer);
     });
     Events events;
     IrcProvider provider;
@@ -251,14 +268,16 @@ void TestPlain() {
     Require(provider.Join("first", "#extra").accepted, "Join channel.");
     Require(events.Wait<Peer>([](const Peer& peer) { return peer.identity.peer_id == "first/#extra" && peer.online; }),
         "Show joined channel.");
+    const auto before_part = events.Mark();
     Require(provider.Part("first", "#extra").accepted, "Part channel.");
     Require(events.Wait<Peer>([](const Peer& peer) {
         return peer.identity.peer_id == "first/#extra" && !peer.online;
-    }), "Mark channel offline after the server confirms departure.");
+    }, before_part), "Mark channel offline after the server confirms departure.");
+    const auto before_kick = events.Mark();
     Require(send("first/ada", "private reply", "private"), "Queue private text.");
     Require(events.Wait<Peer>([](const Peer& peer) {
         return peer.identity.peer_id == "first/#room" && !peer.online;
-    }), "Mark channel offline after an unexpected KICK.");
+    }, before_kick), "Mark channel offline after an unexpected KICK.");
     allow_close_after_kick.set_value();
     Require(events.Text("first/#room", "<Ada> back"), "Reconnect and rejoin the saved channel.");
     Require(provider.StopServer("first").accepted, "Stop one IRC server.");

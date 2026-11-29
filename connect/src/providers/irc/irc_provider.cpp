@@ -76,6 +76,7 @@ struct Wire {
     bool writing = false;
     bool registered = false;
     bool closing = false;
+    bool read_ended = false;
     bool sent_ping = false;
     enum class Registration { Listing, RequestingSasl, Challenge, Authenticating, Ended };
     Registration registration = Registration::Listing;
@@ -119,7 +120,12 @@ public:
             }
             Arm(wire, 750ms, "Stopped");
             Queue(wire, "QUIT :TextLT closing\r\n", [self = shared_from_this(), wire](bool) {
-                if (self->wire_ == wire) self->CloseWire();
+                if (self->wire_ != wire) return;
+                // Let TCP deliver QUIT and drain the peer's final data rather
+                // than closing a socket that may still have unread data.
+                Error ec;
+                wire->stream.lowest_layer().shutdown(tcp::socket::shutdown_send, ec);
+                if (ec || wire->read_ended) self->CloseWire();
             });
         }
         if (test_) FinishTest("IRC connection test cancelled.");
@@ -298,7 +304,15 @@ private:
 
     void Read(const std::shared_ptr<Wire>& wire) {
         const auto done = [self = shared_from_this(), wire](const Error& ec, std::size_t) {
-            if (wire != self->wire_ || wire->closing) return;
+            if (wire != self->wire_) return;
+            if (wire->closing) {
+                wire->input.consume(wire->input.size());
+                if (!ec) return self->Read(wire);
+                wire->read_ended = true;
+                // EOF can arrive while QUIT is still queued or in flight.
+                if (wire->writes.empty()) self->CloseWire();
+                return;
+            }
             if (ec) {
                 if (ec == asio::error::not_found) return self->Fail("An IRC server line exceeded the limit.");
                 return self->Fail(self->WithNotice(*wire, "IRC connection closed."));
@@ -312,7 +326,7 @@ private:
                 self->Arm(wire, 90s, "IRC server stopped responding.");
             }
             if (line.find('\0') == std::string::npos) self->Handle(wire, Parse(line));
-            if (wire == self->wire_ && !wire->closing) self->Read(wire);
+            if (wire == self->wire_) self->Read(wire);
         };
         if (profile.tls) asio::async_read_until(wire->stream, wire->input, '\n', done);
         else asio::async_read_until(wire->stream.next_layer(), wire->input, '\n', done);
