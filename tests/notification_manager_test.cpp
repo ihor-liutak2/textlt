@@ -24,23 +24,24 @@ int main() {
 
     const auto queued = manager.Success("Queued.", start + 300ms);
     REQUIRE(manager.QueuedCount() == 1);
-    REQUIRE(manager.Visible()[0].expires_at == start + 1000ms);
-    REQUIRE(manager.Visible()[1].expires_at == start + 1100ms);
-    REQUIRE(manager.Visible()[2].expires_at == start + 1200ms);
+    REQUIRE(manager.Visible()[0].expires_at == start + 3s);
+    REQUIRE(manager.Visible()[1].expires_at == start + 3100ms);
+    REQUIRE(manager.Visible()[2].expires_at == start + 3200ms);
 
     // Expiration is independent. The queued item begins its own duration only
     // when it becomes visible.
-    REQUIRE(manager.Tick(start + 1000ms));
+    REQUIRE(!manager.Tick(start + 2999ms));
+    REQUIRE(manager.Tick(start + 3s));
     REQUIRE(manager.Visible().size() == 3);
     REQUIRE(manager.Visible().back().id == queued);
-    REQUIRE(manager.Visible().back().expires_at == start + 2000ms);
-    REQUIRE(manager.Dismiss(warning, start + 1050ms));
+    REQUIRE(manager.Visible().back().expires_at == start + 6s);
+    REQUIRE(manager.Dismiss(warning, start + 3050ms));
     REQUIRE(manager.Visible().size() == 2);
-    REQUIRE(manager.DismissNewest(start + 1050ms));
+    REQUIRE(manager.DismissNewest(start + 3050ms));
     REQUIRE(manager.Visible().size() == 1);
-    REQUIRE(!manager.Dismiss(queued, start + 1050ms));
+    REQUIRE(!manager.Dismiss(queued, start + 3050ms));
 
-    REQUIRE(manager.Tick(start + 1200ms));
+    REQUIRE(manager.Tick(start + 3200ms));
     REQUIRE(manager.Visible().empty());
     REQUIRE(manager.Empty());
 

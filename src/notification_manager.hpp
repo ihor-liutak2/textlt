@@ -33,9 +33,9 @@ struct NotificationLayout {
 };
 
 struct NotificationConfig {
-    std::chrono::milliseconds success_duration{1000};
-    std::chrono::milliseconds warning_duration{1000};
-    std::chrono::milliseconds error_duration{1000};
+    std::chrono::milliseconds success_duration{3000};
+    std::chrono::milliseconds warning_duration{3000};
+    std::chrono::milliseconds error_duration{3000};
 };
 
 // UI-independent notification lifetime and queue management.
