@@ -1,192 +1,162 @@
+ModalSizePreference RemoteConnectionsModalContent::GetModalSizePreference() const {
+    const auto terminal = ftxui::Terminal::Size();
+    return {
+        std::min(116, terminal.dimx - (terminal.dimx >= 84 ? 4 : 0)),
+        std::min(34, terminal.dimy - (terminal.dimy >= 26 ? 2 : 0)),
+    };
+}
+
 ftxui::Element RemoteConnectionsModalContent::Render() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-
-    Element body = vbox({
-        assignment_project_id_.empty()
-            ? emptyElement()
-            : text(" Assign connection to project: " + assignment_project_name_) |
-                bold | color(theme.modal_accent),
-        RenderTabButtons(),
-        separator() | color(theme.modal_border),
-        RenderCurrentTab() | flex,
-    }) | bgcolor(theme.modal_background) | color(theme.modal_text_color);
-
-    if (help_active_ || overlay_layer_index_ == CopyLayer) {
-        auto overlay = help_active_ ? RenderHelpOverlay() : RenderCopyOverlay();
-        ftxui::Element centered = ftxui::vbox(
-            ftxui::filler(),
-            ftxui::hbox(filler(), overlay, filler()),
-            ftxui::filler());
-        ftxui::Elements layers;
-        layers.push_back(body);
-        layers.push_back(centered);
-        return dbox(std::move(layers));
+    const auto [width, height] = GetModalSizePreference();
+    Elements rows;
+    if (!assignment_project_id_.empty()) {
+        const auto* linked = config_store_ ? config_store_->FindById(preferred_connection_id_) : nullptr;
+        rows.push_back(paragraph("Assign a profile to " + assignment_project_name_) |
+            bold | color(theme.modal_accent));
+        rows.push_back(paragraph("Currently linked: " + (linked ? linked->name : std::string("None"))) | dim);
+    } else if (selected_tab_ != MainTab::Connections) {
+        rows.push_back(text(" " + std::string(editing_existing_ ? "Edit " : "New ") +
+            TypeDisplayName(CurrentType()) + " profile") | bold | color(theme.modal_accent));
     }
-
+    auto content = RenderCurrentTab();
+    if (selected_tab_ != MainTab::Connections) content = std::move(content) | yframe;
+    rows.push_back(std::move(content) | yflex);
+    rows.push_back(RenderActions());
+    Element body = vbox(std::move(rows)) | bgcolor(theme.modal_background) |
+        color(theme.modal_text_color) | reflect(body_box_);
+    if (popup_ != Popup::None) return CenterFileOperationPopup(std::move(body), RenderPopup());
+    if (more_menu_->IsOpen()) {
+        return dbox({std::move(body), more_menu_->RenderIn({width - 2, height - 2})});
+    }
     return body;
-}
-
-ftxui::Element RemoteConnectionsModalContent::RenderCopyOverlay() {
-    using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    return vbox({
-        text(" Copy remote connection ") | bold | color(theme.modal_accent),
-        separator() | color(theme.modal_border),
-        paragraph("Including secrets puts saved credentials in the clipboard JSON."),
-        text(" "),
-        include_secrets_checkbox_->Render(),
-        text(" "),
-        hbox({filler(), confirm_copy_button_->Render(), text(" "), cancel_copy_button_->Render()}),
-    }) | size(WIDTH, LESS_THAN, 54) | borderStyled(LIGHT, theme.modal_border) |
-        bgcolor(theme.modal_background) | color(theme.modal_text_color) | clear_under;
 }
 
 ftxui::Element RemoteConnectionsModalContent::RenderCurrentTab() {
     switch (selected_tab_) {
-        case MainTab::Connections:
-            return RenderConnectionsTab();
-        case MainTab::Sftp:
-            return RenderSftpTab();
-        case MainTab::Ftps:
-            return RenderFtpsTab();
-        case MainTab::Dropbox:
-            return RenderDropboxTab();
+        case MainTab::Connections: return RenderConnectionsTab();
+        case MainTab::Sftp: return RenderSftpTab();
+        case MainTab::Ftps: return RenderFtpsTab();
+        case MainTab::Dropbox: return RenderDropboxTab();
     }
     return RenderConnectionsTab();
 }
 
-ftxui::Element RemoteConnectionsModalContent::RenderTabButtons() {
+ftxui::Element RemoteConnectionsModalContent::RenderField(
+    const std::string& label, const ftxui::Component& input, const ftxui::Component& action) {
     using namespace ftxui;
-    return hbox({
-        connections_tab_button_->Render(), text(" "),
-        sftp_tab_button_->Render(), text(" "),
-        ftps_tab_button_->Render(), text(" "),
-        dropbox_tab_button_->Render(),
-        filler(),
-    });
+    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    Elements fields{
+        hbox({
+            text(" " + label + " ") | color(theme.modal_accent) | size(WIDTH, EQUAL, 16),
+            input->Render() | bgcolor(RemoteDialogInputBackground(theme, input->Focused())) | xflex,
+            action ? action->Render() : emptyElement(),
+        }),
+    };
+    if (invalid_field_ == label) {
+        fields.push_back(paragraph(field_error_) | color(theme.button_danger));
+    }
+    return vbox(std::move(fields));
 }
 
 ftxui::Element RemoteConnectionsModalContent::RenderFieldGrid(
     const std::vector<std::pair<std::string, ftxui::Component>>& fields) {
     using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    const int width = GetModalSizePreference().width;
     Elements rows;
-    for (size_t index = 0; index < fields.size(); index += 2) {
-        Element left = RenderRemoteDialogInputFrame(theme, fields[index].first, fields[index].second) |
-            size(WIDTH, EQUAL, 51);
-        Element right = text("") | size(WIDTH, EQUAL, 51);
-        if (index + 1 < fields.size()) {
-            right = RenderRemoteDialogInputFrame(theme, fields[index + 1].first, fields[index + 1].second) |
-                size(WIDTH, EQUAL, 51);
+    for (size_t index = 0; index < fields.size();) {
+        const auto& [label, component] = fields[index++];
+        Element left = RenderField(label, component);
+        if (index < fields.size() && width >= 88) {
+            const auto& [right_label, right_component] = fields[index++];
+            const int left_width = (width - 4) / 2;
+            rows.push_back(hbox({
+                std::move(left) | size(WIDTH, EQUAL, left_width),
+                text("  "),
+                RenderField(right_label, right_component) | xflex,
+            }));
+        } else {
+            rows.push_back(std::move(left));
         }
-        rows.push_back(hbox({
-            left,
-            text("  "),
-            right,
-        }));
     }
     return vbox(std::move(rows));
 }
 
-ftxui::Element RemoteConnectionsModalContent::RenderOutput(int max_lines) {
+ftxui::Element RemoteConnectionsModalContent::RenderActions() {
     using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    std::string message = TrimForDisplay(ActionMessageText(), 160);
-    std::replace(message.begin(), message.end(), '\n', ' ');
-    std::replace(message.begin(), message.end(), '\r', ' ');
-    std::replace(message.begin(), message.end(), '\t', ' ');
-
-    return paragraph(message) |
-        (status_is_error_ ? color(ftxui::Color::Red) : color(theme.modal_text_color)) |
-        size(HEIGHT, EQUAL, std::max(2, max_lines + 1)) |
-        bgcolor(theme.modal_input_bg) |
-        borderStyled(LIGHT, theme.modal_border);
-}
-
-ftxui::Element RemoteConnectionsModalContent::RenderActionMessage() {
-    using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-
-    std::string message = status_;
-    if (status_is_error_ && !output_.empty()) {
-        const size_t line_end = output_.find('\n');
-        message = output_.substr(0, line_end);
-    }
-    if (status_is_error_) {
-        message = "Error: " + message;
-    }
-
-    return hbox({
-        text(" " + TrimForDisplay(message, 70)),
-        filler(),
-    }) |
-        size(HEIGHT, EQUAL, 1) |
-        (status_is_error_ ? color(Color::Red) : color(theme.modal_text_color)) |
-        bgcolor(theme.modal_input_bg);
-}
-
-int RemoteConnectionsModalContent::GetCustomFooterHeight() const {
-    return selected_tab_ == MainTab::Connections &&
-        ftxui::Terminal::Size().dimx < GetModalSizePreference().width ? 2 : 1;
-}
-
-ftxui::Element RemoteConnectionsModalContent::RenderCustomFooter() {
-    using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     Elements buttons;
-    Element first_row;
-
-    if (selected_tab_ == MainTab::Connections) {
-        buttons.push_back(edit_button_->Render());
-        buttons.push_back(text(" "));
-        buttons.push_back(copy_connection_button_->Render());
-        buttons.push_back(text(" "));
-        buttons.push_back(paste_connection_button_->Render());
-        buttons.push_back(text(" "));
-        if (!assignment_project_id_.empty()) {
-            buttons.push_back(assign_project_button_->Render());
-        } else {
-            buttons.push_back(set_active_button_->Render());
-        }
-        if (GetCustomFooterHeight() == 2) {
-            buttons.push_back(filler());
-            first_row = hbox(std::move(buttons));
-            buttons.clear();
-        } else {
-            buttons.push_back(text(" "));
-        }
-        buttons.push_back(test_button_->Render());
-        buttons.push_back(text(" "));
-        buttons.push_back(delete_button_->Render());
-        buttons.push_back(text(" "));
-        buttons.push_back(reload_button_->Render());
-        buttons.push_back(text(" "));
-        buttons.push_back(copy_message_button_->Render());
-    } else {
-        const RemoteConnectionType type = TypeForTab(selected_tab_);
-        if (selected_tab_ == MainTab::Sftp || selected_tab_ == MainTab::Ftps ||
-            selected_tab_ == MainTab::Dropbox) {
-            buttons.push_back(help_button_->Render());
-            buttons.push_back(text(" "));
-        }
-        buttons.push_back(new_button_->Render());
-        buttons.push_back(text(" "));
-        buttons.push_back(save_button_->Render());
-        if (type == RemoteConnectionType::Dropbox) {
-            buttons.push_back(text(" "));
-            buttons.push_back(save_token_button_->Render());
-        }
-        buttons.push_back(text(" "));
-        buttons.push_back(test_button_->Render());
+    for (size_t index = 0; index < footer_actions_container_->ChildCount(); ++index) {
+        const auto button = footer_actions_container_->ChildAt(index);
+        auto element = button->Render();
+        if (button == more_button_) element |= reflect(more_box_);
+        buttons.push_back(std::move(element));
     }
+    return flexbox(std::move(buttons), FlexboxConfig().SetGap(1, 0)) | xflex;
+}
 
-    buttons.push_back(filler());
-    buttons.push_back(close_button_->Render());
-
-    auto last_row = hbox(std::move(buttons));
-    auto footer = first_row ? vbox({std::move(first_row), std::move(last_row)}) : std::move(last_row);
-    return footer |
-        bgcolor(theme.modal_background) |
-        color(theme.modal_text_color);
+ftxui::Element RemoteConnectionsModalContent::RenderPopup() {
+    using namespace ftxui;
+    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    const int width = std::max(1, std::min(66, GetModalSizePreference().width - 6));
+    std::string title;
+    Elements rows;
+    Elements actions;
+    switch (popup_) {
+        case Popup::Provider:
+            title = "New Profile";
+            rows.push_back(paragraph("Choose a provider."));
+            actions = {sftp_button_->Render(), ftps_button_->Render(), dropbox_button_->Render()};
+            break;
+        case Popup::Help:
+            title = TypeDisplayName(CurrentType()) + " Help";
+            rows.push_back(RenderHelpOverlay());
+            break;
+        case Popup::Copy: {
+            title = "Copy Profile";
+            const auto* profile = config_store_ ? config_store_->FindById(popup_profile_id_) : nullptr;
+            if (profile) rows.push_back(paragraph(profile->name) | bold);
+            rows.push_back(paragraph("By default, the copied JSON does not contain credentials. "
+                "Only include secrets if you trust where the clipboard contents will go."));
+            rows.push_back(include_secrets_checkbox_->Render());
+            actions.push_back(confirm_copy_button_->Render());
+            break;
+        }
+        case Popup::Delete: {
+            title = "Delete Profile";
+            const auto* profile = config_store_ ? config_store_->FindById(popup_profile_id_) : nullptr;
+            if (profile) {
+                rows.push_back(paragraph("Delete " + profile->name + "?") | bold);
+                if (config_store_->ActiveConnectionId() == profile->id) {
+                    rows.push_back(paragraph(connections_.size() > 1
+                        ? "Another saved profile will become the default."
+                        : "There will no longer be a default profile."));
+                }
+            }
+            rows.push_back(paragraph("This removes the local profile, not any remote files."));
+            actions.push_back(confirm_delete_button_->Render());
+            break;
+        }
+        case Popup::Diagnostics:
+            title = "Last Test Result";
+            rows.push_back(paragraph(test_summary_) | bold);
+            rows.push_back(paragraph(test_details_));
+            actions.push_back(copy_message_button_->Render());
+            break;
+        case Popup::Discard:
+            title = "Unsaved Profile Changes";
+            rows.push_back(paragraph("Discard unsaved changes to this profile?"));
+            actions.push_back(discard_button_->Render());
+            break;
+        case Popup::None:
+            break;
+    }
+    if (popup_ != Popup::Help) {
+        actions.push_back(cancel_copy_button_->Render());
+        rows.push_back(text(""));
+        rows.push_back(flexbox(std::move(actions), FlexboxConfig().SetGap(1, 0)));
+    }
+    return RenderFileOperationPopup(theme, text(" " + title + " "), popup_close_button_->Render(),
+        hbox({text(" "), vbox(std::move(rows)) | size(WIDTH, EQUAL, std::max(1, width - 4)), text(" ")}),
+        width, width);
 }

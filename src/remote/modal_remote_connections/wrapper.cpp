@@ -46,20 +46,6 @@ std::string RemoteConnectionsModalContent::SuggestedTokenFile(RemoteConnectionTy
     return DefaultRemoteTokenPath(type, stable_name).string();
 }
 
-RemoteConnectionType RemoteConnectionsModalContent::TypeForTab(MainTab tab) const {
-    switch (tab) {
-        case MainTab::Sftp:
-            return RemoteConnectionType::Sftp;
-        case MainTab::Ftps:
-            return RemoteConnectionType::Ftps;
-        case MainTab::Dropbox:
-            return RemoteConnectionType::Dropbox;
-        case MainTab::Connections:
-            break;
-    }
-    return CurrentType();
-}
-
 RemoteConnectionsModalContent::MainTab RemoteConnectionsModalContent::TabForType(RemoteConnectionType type) const {
     switch (type) {
         case RemoteConnectionType::Sftp:
@@ -72,29 +58,23 @@ RemoteConnectionsModalContent::MainTab RemoteConnectionsModalContent::TabForType
     return MainTab::Connections;
 }
 
-std::string RemoteConnectionsModalContent::ActiveConnectionLabel() const {
-    if (!config_store_) {
-        return "none";
-    }
-    const RemoteConnectionConfig* active = config_store_->FindActiveConnection();
-    if (!active) {
-        return "none";
-    }
-    if (!active->name.empty()) {
-        return active->name;
-    }
-    if (!active->ssh_config_host.empty()) {
-        return active->ssh_config_host;
-    }
-    if (!active->host.empty()) {
-        return active->host;
-    }
-    return active->id.empty() ? "unnamed" : active->id;
+void RemoteConnectionsModalContent::Notify(NotificationType type, std::string message) {
+    if (notify_) notify_(type, std::move(message));
 }
 
-void RemoteConnectionsModalContent::SetStatus(std::string status, bool is_error) {
-    status_ = std::move(status);
-    status_is_error_ = is_error;
+void RemoteConnectionsModalContent::InvalidField(
+    std::string field, std::string message, const ftxui::Component& input) {
+    invalid_field_ = std::move(field);
+    field_error_ = std::move(message);
+    if (input->Focusable()) input->TakeFocus();
+}
+
+void RemoteConnectionsModalContent::RecordTest(
+    const RemoteConnectionConfig& config, bool success, std::string details) {
+    const std::string label = config.name.empty() ? TypeDisplayName(config.type) : config.name;
+    test_summary_ = label + (success ? ": connection test passed." : ": connection test failed.");
+    test_details_ = std::move(details);
+    Notify(success ? NotificationType::Success : NotificationType::Error, test_summary_);
 }
 
 void RemoteConnectionsModalContent::ReloadSshConfigHosts() {
@@ -130,81 +110,25 @@ void RemoteConnectionsModalContent::SelectSshConfigHostValue(const std::string& 
     SyncSshConfigHostSelection();
 }
 
-std::string RemoteConnectionsModalContent::ActionMessageText() const {
-    if (output_.empty()) {
-        return status_;
-    }
-    if (status_.empty()) {
-        return output_;
-    }
-    return status_ + "\n" + output_;
-}
-
 ftxui::Element RemoteConnectionsModalContent::RenderHelpOverlay() {
     using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-
-    auto field_row = [&](const std::string& name, const std::string& description) {
-        return hbox({
-            text(" " + name) | bold | color(theme.modal_accent) | size(WIDTH, EQUAL, 17),
-            text(description) | color(theme.modal_text_color),
-        });
-    };
-
-    Elements rows;
-    const std::string title = selected_tab_ == MainTab::Sftp
-            ? "SFTP fields"
-            : selected_tab_ == MainTab::Ftps
-                ? "FTPS fields"
-            : selected_tab_ == MainTab::Dropbox
-                ? "Dropbox fields"
-                : "Remote fields";
-    rows.push_back(text(" " + title + " ") | bold | color(theme.modal_accent));
-    rows.push_back(separator() | color(theme.modal_border));
-
     switch (selected_tab_) {
         case MainTab::Sftp:
-            rows.push_back(field_row("Name", "Local profile name shown in Connections."));
-            rows.push_back(field_row("Remote root", "Initial remote directory for browsing files."));
-            rows.push_back(field_row("SSH config hosts", "Concrete Host aliases discovered in ~/.ssh/config and Include files."));
-            rows.push_back(field_row("Selected alias", "OpenSSH supplies host, user, port, keys, ProxyJump, and host verification."));
-            rows.push_back(field_row("Authentication", "Use an SSH key or ssh-agent; TextLT runs sftp in non-interactive batch mode."));
-            rows.push_back(field_row("Missing host", "Add a concrete Host alias to SSH config, then reopen Remote Connections."));
-            break;
+            return paragraph("Choose a concrete Host alias from ~/.ssh/config. OpenSSH supplies "
+                "the host, user, port and authentication settings. Use an SSH key or ssh-agent. "
+                "Remote root sets the initial folder.");
         case MainTab::Ftps:
-            rows.push_back(field_row("Name", "Local profile name shown in Connections."));
-            rows.push_back(field_row("Host", "FTPS server DNS name or IP address."));
-            rows.push_back(field_row("Port", "Usually 21 for explicit TLS or 990 for implicit TLS."));
-            rows.push_back(field_row("Username", "FTP account username."));
-            rows.push_back(field_row("Password", "FTP account password passed through a protected curl config file."));
-            rows.push_back(field_row("Remote root", "Initial remote directory for browsing files."));
-            rows.push_back(field_row("TLS mode", "explicit uses AUTH TLS; implicit starts TLS immediately."));
-            rows.push_back(field_row("Passive", "Client opens both control and data connections."));
-            rows.push_back(field_row("Certificate", "Server certificates are accepted automatically."));
-            break;
+            return paragraph("Enter the FTP server and account. Explicit TLS usually uses port 21; "
+                "implicit TLS usually uses 990. In passive mode the client opens both connections. "
+                "Remote root sets the initial folder. The client currently accepts server certificates automatically.");
         case MainTab::Dropbox:
-            rows.push_back(field_row("Name", "Local profile name shown in Connections."));
-            rows.push_back(field_row("Remote root", "Initial Dropbox path, usually / or /FolderName."));
-            rows.push_back(field_row("App key", "Dropbox app key from the Dropbox developer app page."));
-            rows.push_back(field_row("App secret", "Dropbox app secret from the same app page."));
-            rows.push_back(field_row("Access token", "OAuth access token generated for the Dropbox app/account and saved into the token file."));
-            rows.push_back(field_row("Refresh token", "Optional Dropbox refresh token saved into the token file."));
-            break;
+            return paragraph("Use the app key and secret from your Dropbox developer app. "
+                "Save an access token or refresh token using Save Token. "
+                "Remote root is the initial Dropbox folder, usually /.");
         case MainTab::Connections:
             break;
     }
-
-    rows.push_back(text(""));
-    rows.push_back(hbox({
-        filler(),
-        help_close_button_ ? help_close_button_->Render() : text(""),
-    }));
-    return vbox(std::move(rows)) |
-        size(WIDTH, LESS_THAN, 86) |
-        borderStyled(LIGHT, theme.modal_border) |
-        bgcolor(theme.modal_background) |
-        color(theme.modal_text_color) |
-        clear_under;
+    return emptyElement();
 }
 
 RemoteConnectionsModal::RemoteConnectionsModal(
@@ -213,7 +137,8 @@ RemoteConnectionsModal::RemoteConnectionsModal(
     WriteClipboardCallback write_clipboard,
     ReadClipboardCallback read_clipboard,
     AssignProjectCallback assign_project,
-    DeleteGuardCallback can_delete)
+    DeleteGuardCallback can_delete,
+    NotificationCallback notify)
     : theme_(theme) {
     content_ = std::make_shared<RemoteConnectionsModalContent>(
         theme_,
@@ -222,9 +147,11 @@ RemoteConnectionsModal::RemoteConnectionsModal(
         std::move(read_clipboard),
         std::move(assign_project),
         std::move(can_delete),
-        [this] { Close(); });
-    modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
+        [this] { Close(); },
+        std::move(notify));
+    modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { content_->RequestClose(); });
     modal_->SetBodyFrameScrolling(false);
+    modal_->SetFooterVisible(false);
 }
 
 ftxui::Component RemoteConnectionsModal::View() const {
@@ -266,9 +193,6 @@ bool RemoteConnectionsModal::IsOpen() const {
 bool RemoteConnectionsModal::OnEvent(ftxui::Event event) {
     if (!open_) {
         return false;
-    }
-    if (content_ && content_->HandleEvent(event)) {
-        return true;
     }
     return modal_ ? modal_->OnEvent(std::move(event)) : false;
 }

@@ -15,6 +15,7 @@
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/screen/terminal.hpp"
 #include "editor_utils.hpp"
+#include "modals/file_operation_popup.hpp"
 #include "ui_button.hpp"
 #include "ui_selectable_input.hpp"
 #include "remote/remote_dialog_theme.hpp"

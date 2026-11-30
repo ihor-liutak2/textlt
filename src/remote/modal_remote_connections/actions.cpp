@@ -2,13 +2,6 @@ RemoteConnectionType RemoteConnectionsModalContent::CurrentType() const {
     return RemoteConnectionTypeFromString(type_value_);
 }
 
-bool RemoteConnectionsModalContent::IsCloudEditorActive() const {
-    if (selected_tab_ == MainTab::Connections) {
-        return false;
-    }
-    return TypeForTab(selected_tab_) == RemoteConnectionType::Dropbox;
-}
-
 RemoteConnectionConfig RemoteConnectionsModalContent::SelectedConnectionConfig() const {
     if (connections_.empty() || selected_connection_ < 0 ||
         selected_connection_ >= static_cast<int>(connections_.size())) {
@@ -22,38 +15,6 @@ RemoteConnectionConfig RemoteConnectionsModalContent::ActionConfig() const {
         return FormConfig();
     }
     return SelectedConnectionConfig();
-}
-
-void RemoteConnectionsModalContent::SelectTab(MainTab tab) {
-    ++paste_request_;
-    selected_tab_ = tab;
-    RebuildFooterActions();
-    help_active_ = false;
-    overlay_layer_index_ = MainLayer;
-    output_.clear();
-
-    if (tab == MainTab::Connections) {
-        if (list_component_) {
-            list_component_->TakeFocus();
-        }
-        SetStatus("Manage saved remote connections. Active: " + ActiveConnectionLabel());
-        return;
-    }
-
-    ResetFormForType(TypeForTab(tab));
-    if (name_input_) {
-        name_input_->TakeFocus();
-    }
-    SetStatus("Editing " + TypeDisplayName(TypeForTab(tab)) + " connection.");
-}
-
-void RemoteConnectionsModalContent::SelectType(RemoteConnectionType type) {
-    type_value_ = RemoteConnectionTypeToString(type);
-    ApplyTypeDefaults(type);
-    output_.clear();
-    SetStatus("Selected " + TypeDisplayName(type) + " connection type.");
-    help_active_ = false;
-    overlay_layer_index_ = MainLayer;
 }
 
 void RemoteConnectionsModalContent::ApplyTypeDefaults(RemoteConnectionType type) {
@@ -93,6 +54,8 @@ void RemoteConnectionsModalContent::ResetInputSelections() {
 
 void RemoteConnectionsModalContent::ResetFormForType(RemoteConnectionType type) {
     ResetInputSelections();
+    invalid_field_.clear();
+    field_error_.clear();
     id_value_ = MakeRemoteConnectionId();
     name_value_ = DefaultNameForType(type);
     type_value_ = RemoteConnectionTypeToString(type);
@@ -122,10 +85,6 @@ void RemoteConnectionsModalContent::ResetFormForType(RemoteConnectionType type) 
     user_cursor_ = 0;
     password_cursor_ = 0;
     remote_root_cursor_ = static_cast<int>(remote_root_value_.size());
-    auth_mode_cursor_ = static_cast<int>(auth_mode_value_.size());
-    identity_file_cursor_ = 0;
-    key_passphrase_cursor_ = 0;
-    known_hosts_file_cursor_ = 0;
     app_key_cursor_ = 0;
     app_secret_cursor_ = 0;
     access_token_cursor_ = 0;
@@ -139,6 +98,8 @@ void RemoteConnectionsModalContent::LoadSelectedIntoForm() {
         return;
     }
     ResetInputSelections();
+    invalid_field_.clear();
+    field_error_.clear();
     const RemoteConnectionConfig& config = connections_[selected_connection_];
     id_value_ = config.id;
     name_value_ = config.name;
@@ -171,10 +132,6 @@ void RemoteConnectionsModalContent::LoadSelectedIntoForm() {
     user_cursor_ = static_cast<int>(user_value_.size());
     password_cursor_ = static_cast<int>(password_value_.size());
     remote_root_cursor_ = static_cast<int>(remote_root_value_.size());
-    auth_mode_cursor_ = static_cast<int>(auth_mode_value_.size());
-    identity_file_cursor_ = static_cast<int>(identity_file_value_.size());
-    key_passphrase_cursor_ = static_cast<int>(key_passphrase_value_.size());
-    known_hosts_file_cursor_ = static_cast<int>(known_hosts_file_value_.size());
     app_key_cursor_ = static_cast<int>(app_key_value_.size());
     app_secret_cursor_ = static_cast<int>(app_secret_value_.size());
     access_token_cursor_ = 0;
@@ -184,7 +141,7 @@ void RemoteConnectionsModalContent::LoadSelectedIntoForm() {
 
 void RemoteConnectionsModalContent::SaveFormToSelected() {
     if (!config_store_) {
-        SetStatus("Remote config store is not available.", true);
+        Notify(NotificationType::Error, "Remote profile storage is unavailable.");
         return;
     }
     RemoteConnectionConfig config = FormConfig();
@@ -193,15 +150,15 @@ void RemoteConnectionsModalContent::SaveFormToSelected() {
         id_value_ = config.id;
     }
     if (config.name.empty()) {
-        SetStatus("Connection name is required.", true);
+        InvalidField("Name", "Enter a profile name.", name_input_);
         return;
     }
     if (config.type == RemoteConnectionType::Sftp && config.ssh_config_host.empty()) {
-        SetStatus("SFTP connection needs an alias from ~/.ssh/config.", true);
+        InvalidField("SSH host", "Select an alias from ~/.ssh/config.", ssh_config_host_menu_);
         return;
     }
     if (config.type == RemoteConnectionType::Ftps && config.host.empty()) {
-        SetStatus("FTPS connection needs Host.", true);
+        InvalidField("Host", "Enter the FTPS server host.", host_input_);
         return;
     }
     if (config.type == RemoteConnectionType::Dropbox && config.token_file.empty()) {
@@ -209,16 +166,17 @@ void RemoteConnectionsModalContent::SaveFormToSelected() {
         token_file_value_ = config.token_file;
     }
 
+    if (config.type == RemoteConnectionType::Dropbox && !access_token_value_.empty() &&
+        !SaveCloudAccessToken(false)) return;
+
+    const auto previous = config_store_->Connections();
+    const auto default_id = config_store_->ActiveConnectionId();
     config_store_->AddOrUpdate(config);
-    if (config.type == RemoteConnectionType::Dropbox && !access_token_value_.empty()) {
-        SaveCloudAccessToken();
-        if (status_is_error_) {
-            return;
-        }
-    }
     std::string error;
     if (!config_store_->Save(error)) {
-        SetStatus(error, true);
+        config_store_->MutableConnections() = previous;
+        config_store_->SetActiveConnectionId(default_id);
+        Notify(NotificationType::Error, "Could not save the remote profile.");
         return;
     }
 
@@ -232,114 +190,138 @@ void RemoteConnectionsModalContent::SaveFormToSelected() {
     }
     LoadSelectedIntoForm();
     selected_tab_ = TabForType(config.type);
-    SetStatus("Saved " + TypeDisplayName(config.type) + " connection: " + config.name);
+    original_form_ = FormValues();
+    editing_existing_ = true;
+    Notify(NotificationType::Success, "Saved profile: " + config.name);
 }
 
 void RemoteConnectionsModalContent::AddConnectionOfType(RemoteConnectionType type) {
+    ClosePopup(false);
     ResetFormForType(type);
     selected_tab_ = TabForType(type);
     RebuildFooterActions();
-    selected_connection_ = -1;
-    output_.clear();
+    editing_existing_ = false;
+    original_form_ = FormValues();
     if (name_input_) {
         name_input_->TakeFocus();
     }
-    SetStatus("Create " + TypeDisplayName(type) + " connection. Fill fields and press Save.");
 }
 
 void RemoteConnectionsModalContent::EditSelected() {
     if (connections_.empty() || selected_connection_ < 0 ||
         selected_connection_ >= static_cast<int>(connections_.size())) {
-        SetStatus("No saved connection selected.", true);
+        Notify(NotificationType::Warning, "Select a saved profile first.");
         return;
     }
     const RemoteConnectionConfig& selected = connections_[static_cast<size_t>(selected_connection_)];
     LoadSelectedIntoForm();
     selected_tab_ = TabForType(selected.type);
     RebuildFooterActions();
-    output_.clear();
+    editing_existing_ = true;
+    original_form_ = FormValues();
     if (name_input_) {
         name_input_->TakeFocus();
     }
-    SetStatus("Editing " + TypeDisplayName(selected.type) + " connection: " + selected.name);
 }
 
 void RemoteConnectionsModalContent::SetSelectedActive() {
     if (!config_store_ || connections_.empty() || selected_connection_ < 0 ||
         selected_connection_ >= static_cast<int>(connections_.size())) {
-        SetStatus("No saved connection selected.", true);
+        Notify(NotificationType::Warning, "Select a saved profile first.");
         return;
     }
     const RemoteConnectionConfig& selected = connections_[static_cast<size_t>(selected_connection_)];
     if (selected.id.empty()) {
-        SetStatus("Save the connection before setting it active.", true);
+        Notify(NotificationType::Warning, "Save the profile before setting it as default.");
         return;
     }
+    const auto previous = config_store_->ActiveConnectionId();
     config_store_->SetActiveConnectionId(selected.id);
     std::string error;
     if (!config_store_->Save(error)) {
-        SetStatus(error, true);
+        config_store_->SetActiveConnectionId(previous);
+        Notify(NotificationType::Error, "Could not save the default profile.");
         return;
     }
-    Reload();
-    SetStatus("Default remote connection: " + ActiveConnectionLabel());
+    Notify(NotificationType::Success, "Default profile: " + selected.name);
 }
 
 void RemoteConnectionsModalContent::AssignSelectedToProject() {
     if (assignment_project_id_.empty() || !assign_project_) {
-        SetStatus("This dialog was not opened for a project.", true);
+        Notify(NotificationType::Warning, "No project is selected for assignment.");
         return;
     }
     if (connections_.empty() || selected_connection_ < 0 ||
         selected_connection_ >= static_cast<int>(connections_.size())) {
-        SetStatus("No saved connection selected.", true);
+        Notify(NotificationType::Warning, "Select a saved profile first.");
         return;
     }
     const RemoteConnectionConfig& selected = connections_[static_cast<size_t>(selected_connection_)];
     std::string error;
     if (!assign_project_(assignment_project_id_, selected.id, error)) {
-        SetStatus(error.empty() ? "Could not assign connection to project." : error, true);
+        Notify(NotificationType::Error, error.empty() ? "Could not assign the profile." : error);
         return;
     }
-    SetStatus("Project connection: " + selected.name);
+    Notify(NotificationType::Success, "Assigned " + selected.name + " to " + assignment_project_name_ + ".");
     if (on_close_) {
         on_close_();
     }
 }
 
 void RemoteConnectionsModalContent::DeleteSelected() {
-    if (!config_store_ || connections_.empty() || selected_connection_ < 0 ||
-        selected_connection_ >= static_cast<int>(connections_.size())) {
-        SetStatus("No connection selected.", true);
+    const auto selected = SelectedConnectionConfig();
+    if (!config_store_ || selected.id.empty()) {
+        Notify(NotificationType::Warning, "Select a saved profile first.");
         return;
     }
-    const std::string id = connections_[selected_connection_].id;
-    const std::string name = connections_[selected_connection_].name;
+    std::string error;
+    if (can_delete_ && !can_delete_(selected.id, error)) {
+        Notify(NotificationType::Warning, error.empty() ? "The profile is in use." : error);
+        return;
+    }
+    popup_profile_id_ = selected.id;
+    OpenPopup(Popup::Delete, more_button_);
+}
+
+void RemoteConnectionsModalContent::ConfirmDelete() {
+    if (popup_ != Popup::Delete || !config_store_) return;
+    const std::string id = popup_profile_id_;
+    const auto* profile = config_store_->FindById(id);
+    if (!profile) {
+        ClosePopup();
+        Notify(NotificationType::Warning, "The profile no longer exists.");
+        return;
+    }
+    const auto name = profile->name;
     std::string error;
     if (can_delete_ && !can_delete_(id, error)) {
-        SetStatus(error.empty() ? "Connection is in use and cannot be deleted." : error, true);
+        ClosePopup();
+        Notify(NotificationType::Warning, error.empty() ? "The profile is in use." : error);
         return;
     }
     const std::vector<RemoteConnectionConfig> previous_connections = config_store_->Connections();
     const std::string previous_active = config_store_->ActiveConnectionId();
     if (!config_store_->RemoveById(id)) {
-        SetStatus("Connection was not removed.", true);
+        Notify(NotificationType::Error, "Could not remove the profile.");
         return;
     }
     if (!config_store_->Save(error)) {
         config_store_->MutableConnections() = previous_connections;
         config_store_->SetActiveConnectionId(previous_active);
-        SetStatus(error, true);
+        Notify(NotificationType::Error, "Could not save changes to the remote profiles.");
         return;
     }
-    Reload();
-    SetStatus("Deleted connection: " + name);
+    ClosePopup();
+    connections_ = config_store_->Connections();
+    connection_boxes_.assign(connections_.size(), {});
+    SelectConnection(selected_connection_);
+    Notify(NotificationType::Success, "Deleted profile: " + name);
 }
 
 void RemoteConnectionsModalContent::TestSelected() {
     RemoteConnectionConfig config = ActionConfig();
     if (config.id.empty() && config.name.empty()) {
-        SetStatus("No connection selected for testing.", true);
+        Notify(NotificationType::Warning, "Select a profile to test.");
         return;
     }
     if (config.type == RemoteConnectionType::Dropbox && config.token_file.empty()) {
@@ -347,74 +329,51 @@ void RemoteConnectionsModalContent::TestSelected() {
         token_file_value_ = config.token_file;
     }
 
-    if (config.type == RemoteConnectionType::Dropbox) {
-        RemoteDropboxProvider provider;
-        std::string error;
-        if (!provider.Connect(config, error)) {
-            output_ = DescribeRemoteOAuthTokenStatus(config) + "\n" + error;
-            SetStatus("Dropbox token is not ready.", true);
-            return;
-        }
-        std::string output;
-        if (!provider.TestConnection(output, error)) {
-            output_ = error;
-            SetStatus("Dropbox connection test failed.", true);
-            return;
-        }
-        output_ = output;
-        SetStatus("Dropbox connection test succeeded.");
-        return;
-    }
-
-    if (config.type == RemoteConnectionType::Ftps) {
-        RemoteFtpsProvider provider;
-        std::string error;
-        if (!provider.Connect(config, error)) {
-            output_.clear();
-            SetStatus(error, true);
-            return;
-        }
-        std::string output;
-        if (!provider.TestConnection(output, error)) {
-            output_ = error;
-            SetStatus("FTPS connection test failed.", true);
-            return;
-        }
-        output_ = output;
-        SetStatus("FTPS connection test succeeded.");
-        return;
-    }
-
-    RemoteSftpProvider provider;
+    auto provider = CreateRemoteProvider(config.type);
     std::string error;
-    if (!provider.Connect(config, error)) {
-        output_.clear();
-        SetStatus(error, true);
+    if (!provider) {
+        RecordTest(config, false, "The provider is unavailable.");
         return;
     }
     std::string output;
-    if (!provider.TestConnection(output, error)) {
-        output_ = error;
-        SetStatus("Connection test failed.", true);
-        return;
+    const bool success = provider->Connect(config, error) && provider->TestConnection(output, error);
+    // Raw provider output can contain server-controlled text and credentials.
+    // Offer a safe, actionable diagnosis rather than putting it on the clipboard.
+    std::transform(error.begin(), error.end(), error.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    const auto has = [&](const char* value) { return error.find(value) != std::string::npos; };
+    std::string details;
+    if (success) details = "The provider responded successfully.";
+    else if (has("timed out") || has("timeout")) details = "The connection timed out. Check host and network access.";
+    else if (has("resolve")) details = "The host could not be resolved. Check the host or SSH alias.";
+    else if (has("refused")) details = "The server refused the connection. Check the host and port.";
+    else if (has("host key") || has("certificate")) details = "Check host verification or TLS settings.";
+    else if (has("scope") && config.type == RemoteConnectionType::Dropbox) details = "Check the Dropbox app permissions and save a new token.";
+    else if (has("token") && config.type == RemoteConnectionType::Dropbox) details = "Check that a valid OAuth token is saved for this Dropbox profile.";
+    else if (has("authentication") || has("permission denied") || has("530")) {
+        details = "Authentication or access was rejected. Check credentials and folder permissions.";
+    } else if (config.type == RemoteConnectionType::Sftp) {
+        details = "Check the SSH alias, authentication, and server access.";
+    } else if (config.type == RemoteConnectionType::Ftps) {
+        details = "Check host, port, TLS mode, and access to the remote folder.";
+    } else {
+        details = "Check the Dropbox app configuration and saved OAuth token.";
     }
-    output_ = output;
-    SetStatus("Connection test succeeded.");
+    RecordTest(config, success, std::move(details));
 }
 
-void RemoteConnectionsModalContent::SaveCloudAccessToken() {
+bool RemoteConnectionsModalContent::SaveCloudAccessToken(bool announce) {
     RemoteConnectionConfig config = FormConfig();
     if (config.type != RemoteConnectionType::Dropbox) {
-        SetStatus("Only Dropbox uses OAuth access tokens.", true);
-        return;
+        return false;
     }
     if (config.name.empty()) {
-        SetStatus("Connection name is required before saving a token.", true);
-        return;
+        InvalidField("Name", "Enter a profile name before saving a token.", name_input_);
+        return false;
     }
     if (access_token_value_.empty() && refresh_token_value_.empty()) {
-        SetStatus("Paste an access token or refresh token first.", true);
-        return;
+        InvalidField("Access token", "Enter an access token or a refresh token.", access_token_input_);
+        return false;
     }
     if (config.token_file.empty()) {
         config.token_file = SuggestedTokenFile(config.type);
@@ -431,69 +390,21 @@ void RemoteConnectionsModalContent::SaveCloudAccessToken() {
     RemoteOAuthTokenStore store(ExpandRemoteUserPath(config.token_file));
     std::string error;
     if (!store.Save(token, error)) {
-        output_ = error;
-        SetStatus("Cannot save access token.", true);
-        return;
+        Notify(NotificationType::Error, "Could not save the Dropbox token.");
+        return false;
     }
     access_token_value_.clear();
     refresh_token_value_.clear();
     access_token_cursor_ = 0;
     refresh_token_cursor_ = 0;
-    output_ = DescribeRemoteOAuthTokenStatus(config);
-    SetStatus(TypeDisplayName(config.type) + " OAuth token saved to token file.");
-}
-
-void RemoteConnectionsModalContent::PrepareTokenFile() {
-    RemoteConnectionConfig config = ActionConfig();
-    if (config.type != RemoteConnectionType::Dropbox) {
-        output_ = "Token files are only used by Dropbox connections.";
-        SetStatus("This connection does not use an OAuth token file.");
-        return;
-    }
-    if (config.token_file.empty()) {
-        config.token_file = SuggestedTokenFile(config.type);
-        token_file_value_ = config.token_file;
-    }
-
-    const std::filesystem::path token_path = ExpandRemoteUserPath(config.token_file);
-    RemoteOAuthTokenStore token_store(token_path);
-    RemoteOAuthToken token;
-    std::string error;
-    if (token_store.Exists()) {
-        if (!token_store.Load(token, error)) {
-            output_ = error;
-            SetStatus("Token file is invalid.", true);
-            return;
-        }
-        output_ = DescribeRemoteOAuthTokenStatus(config);
-        SetStatus("Token file already exists.");
-        return;
-    }
-
-    token.provider = RemoteTokenProviderName(config.type);
-    token.display_name = config.name;
-    token.token_type = "Bearer";
-    if (!token_store.Save(token, error)) {
-        output_ = error;
-        SetStatus("Cannot create token file.", true);
-        return;
-    }
-
-    output_ = "Created placeholder token file:\n" + token_path.string() +
-        "\nPaste an access token into the provider tab and press Save Token.";
-    SetStatus("Token file prepared for " + TypeDisplayName(config.type) + ".");
+    invalid_field_.clear();
+    field_error_.clear();
+    if (announce) Notify(NotificationType::Success, "Saved Dropbox token.");
+    return true;
 }
 
 void RemoteConnectionsModalContent::OpenHelp() {
-    if (selected_tab_ != MainTab::Sftp && selected_tab_ != MainTab::Ftps &&
-        selected_tab_ != MainTab::Dropbox) {
-        return;
-    }
-    help_active_ = true;
-    overlay_layer_index_ = HelpLayer;
-    if (help_close_button_) {
-        help_close_button_->TakeFocus();
-    }
+    if (selected_tab_ != MainTab::Connections) OpenPopup(Popup::Help, help_button_);
 }
 
 void RemoteConnectionsModalContent::RebuildFooterActions() {
@@ -509,100 +420,87 @@ void RemoteConnectionsModalContent::RebuildFooterActions() {
     };
 
     if (selected_tab_ == MainTab::Connections) {
-        add(edit_button_);
-        add(copy_connection_button_);
-        add(paste_connection_button_);
         if (!assignment_project_id_.empty()) {
             add(assign_project_button_);
         } else {
+            add(new_button_);
+            add(edit_button_);
+            add(test_button_);
             add(set_active_button_);
+            add(more_button_);
         }
-        add(test_button_);
-        add(delete_button_);
-        add(reload_button_);
-        add(copy_message_button_);
     } else {
-        if (selected_tab_ == MainTab::Sftp || selected_tab_ == MainTab::Ftps ||
-            selected_tab_ == MainTab::Dropbox) {
-            add(help_button_);
-        }
-        add(new_button_);
+        add(back_button_);
         add(save_button_);
+        add(test_button_);
+        add(help_button_);
+        add(more_button_);
         if (selected_tab_ == MainTab::Dropbox) {
             add(save_token_button_);
         }
-        add(test_button_);
     }
-    add(close_button_);
-}
-
-void RemoteConnectionsModalContent::CloseHelp() {
-    help_active_ = false;
-    overlay_layer_index_ = MainLayer;
-}
-
-void RemoteConnectionsModalContent::CopyHelpUrl() {
-    const bool written = write_clipboard_ &&
-        write_clipboard_("https://www.dropbox.com/developers/apps");
-    SetStatus(written ? "Copied Dropbox developer apps URL to clipboard."
-                      : ClipboardController::kWriteFailed, !written);
 }
 
 void RemoteConnectionsModalContent::CopyActionMessage() {
-    if (!write_clipboard_ || !write_clipboard_(ActionMessageText())) {
-        SetStatus(ClipboardController::kWriteFailed, true);
-    }
+    const bool copied = write_clipboard_ && write_clipboard_(test_summary_ + "\n" + test_details_);
+    Notify(copied ? NotificationType::Success : NotificationType::Error,
+        copied ? "Test diagnostics copied." : ClipboardController::kWriteFailed);
 }
 
 void RemoteConnectionsModalContent::OpenCopyConnection() {
-    if (SelectedConnectionConfig().id.empty()) {
-        SetStatus("Select a saved connection to copy.", true);
+    if (!config_store_ || SelectedConnectionConfig().id.empty()) {
+        Notify(NotificationType::Warning, "Select a saved profile to copy.");
         return;
     }
-    include_secrets_ = false;
-    overlay_layer_index_ = CopyLayer;
-    include_secrets_checkbox_->TakeFocus();
-}
-
-void RemoteConnectionsModalContent::CloseCopyConnection() {
-    include_secrets_ = false;
-    overlay_layer_index_ = MainLayer;
-    copy_connection_button_->TakeFocus();
+    popup_profile_id_ = SelectedConnectionConfig().id;
+    OpenPopup(Popup::Copy, more_button_);
 }
 
 void RemoteConnectionsModalContent::CopyConnection() {
-    const auto config = SelectedConnectionConfig();
-    const bool include_secrets = include_secrets_;
-    CloseCopyConnection();
+    const auto* profile = config_store_ ? config_store_->FindById(popup_profile_id_) : nullptr;
+    if (!profile) {
+        ClosePopup();
+        Notify(NotificationType::Warning, "The profile no longer exists.");
+        return;
+    }
     try {
-        const bool copied = write_clipboard_ && write_clipboard_(EncodeSharedRemoteConnection(config, include_secrets));
-        SetStatus(copied ? "Copied connection JSON for sharing." : ClipboardController::kWriteFailed, !copied);
-    } catch (const std::exception& error) {
-        SetStatus(error.what(), true);
+        const bool includes_secrets = include_secrets_;
+        const bool copied = write_clipboard_ &&
+            write_clipboard_(EncodeSharedRemoteConnection(*profile, includes_secrets));
+        ClosePopup();
+        Notify(copied ? NotificationType::Success : NotificationType::Error,
+            copied ? (includes_secrets ? "Copied profile with credentials." : "Copied profile without credentials.")
+                   : ClipboardController::kWriteFailed);
+    } catch (const std::exception&) {
+        ClosePopup();
+        Notify(NotificationType::Error, "Could not copy the remote profile.");
     }
 }
 
 void RemoteConnectionsModalContent::PasteConnection() {
     if (!config_store_ || !read_clipboard_) {
-        SetStatus("Connection paste is unavailable.", true);
+        Notify(NotificationType::Error, "Clipboard import is unavailable.");
         return;
     }
     const auto request = ++paste_request_;
     read_clipboard_([this, request](std::optional<std::string> text) {
         if (request != paste_request_) return;
         if (!text || text->empty()) {
-            SetStatus("Clipboard has no text.", true);
+            Notify(NotificationType::Warning, "Clipboard has no text.");
             return;
         }
         std::string id, error;
         if (!config_store_->ImportSharedConnection(*text, id, error)) {
-            SetStatus(error, true);
+            Notify(NotificationType::Error, "Could not import the clipboard profile. Check its JSON and provider.");
             return;
         }
         connections_ = config_store_->Connections();
         connection_boxes_.resize(connections_.size());
-        SelectConnection(static_cast<int>(connections_.size()) - 1);
-        LoadSelectedIntoForm();
-        SetStatus("Added a new connection: " + name_value_);
+        const auto imported = std::find_if(connections_.begin(), connections_.end(),
+            [&id](const RemoteConnectionConfig& profile) { return profile.id == id; });
+        if (imported != connections_.end()) {
+            SelectConnection(static_cast<int>(imported - connections_.begin()));
+        }
+        Notify(NotificationType::Success, "Imported profile: " + SelectedConnectionConfig().name);
     });
 }

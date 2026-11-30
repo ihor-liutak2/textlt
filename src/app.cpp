@@ -397,6 +397,13 @@ TextltApp::TextltApp()
           },
           [this](const std::string& connection_id, std::string& error) {
               return CanDeleteRemoteConnection(connection_id, error);
+          },
+          [this](NotificationType type, std::string message) {
+              switch (type) {
+                  case NotificationType::Success: NotifySuccess(std::move(message)); break;
+                  case NotificationType::Warning: NotifyWarning(std::move(message)); break;
+                  case NotificationType::Error: NotifyError(std::move(message)); break;
+              }
           }),
       remote_files_modal_(
           &current_theme_,
