@@ -424,6 +424,10 @@ ftxui::Element ModalWindow::OnRender() {
 }
 
 bool ModalWindow::OnEvent(ftxui::Event event) {
+    if (content_ && content_->HasExclusiveInput()) {
+        content_->GetMainComponent()->OnEvent(std::move(event));
+        return true;
+    }
     if (event.is_mouse()) {
         if (ComponentBase::OnEvent(event)) {
             return true;

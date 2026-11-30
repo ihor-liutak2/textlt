@@ -66,6 +66,10 @@ public:
         const std::filesystem::path& path, std::string& error);
     SaveAllResult SaveAllDirtySessions();
 
+    std::string UnsavedDocumentUnder(const std::filesystem::path& directory) const;
+    // Refreshes clean file-backed sessions in place. Returns the first read error, if any.
+    std::string RefreshSessionsFromDisk(const std::filesystem::path& directory);
+
     void CloseAllSessions(size_t visible_pane_count);
 
     void PersistOpenedSessions();

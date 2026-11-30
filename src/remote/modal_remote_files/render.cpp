@@ -1,6 +1,9 @@
 ModalSizePreference RemoteFilesModalContent::GetModalSizePreference() const {
     const auto terminal = ftxui::Terminal::Size();
-    return {std::min(156, terminal.dimx), std::min(42, terminal.dimy)};
+    return {
+        std::min(168, terminal.dimx - (terminal.dimx >= 84 ? 4 : 0)),
+        std::min(44, terminal.dimy - (terminal.dimy >= 26 ? 2 : 0)),
+    };
 }
 
 class RemoteFilesModalContent::PanelEntries final : public ftxui::Node {
@@ -16,7 +19,7 @@ public:
         children_.clear();
 
         auto& panel = content_.Panel(side_);
-        panel.visible_rows = box.IsEmpty() ? 0 : box.y_max - box.y_min;
+        panel.visible_rows = 0;
         panel.scrollbar_box = {1, 0, 1, 0};
         if (box.IsEmpty()) {
             panel.scrollbar_drag.reset();
@@ -27,30 +30,31 @@ public:
         const bool show_details = width >= kDetailsMinPanelWidth;
         const int name_width = std::max(0, width - kNamePrefixWidth -
             (show_details ? kTypeWidth + kSizeWidth : 0));
-        panel.scrollbar_box = {box.x_min + kNamePrefixWidth, box.x_min + kNamePrefixWidth + name_width - 1,
-            box.y_max, box.y_max};
+        const int widest_name = panel.entries.empty() ? 0 : panel.widest_name;
+        const bool show_scrollbar = name_width > 0 && widest_name > name_width && box.y_max > box.y_min;
+        panel.visible_rows = box.y_max - box.y_min + (show_scrollbar ? 0 : 1);
+        if (show_scrollbar) {
+            panel.scrollbar_box = {box.x_min + kNamePrefixWidth, box.x_min + kNamePrefixWidth + name_width - 1,
+                box.y_max, box.y_max};
+        }
 
         content_.SelectEntry(side_, panel.selected);
-        const int widest_name = panel.entries.empty() ? 0 : panel.widest_name;
         panel.name_scroll_offset = std::clamp(panel.name_scroll_offset, 0,
-            std::max(0, widest_name - name_width));
+            show_scrollbar ? widest_name - name_width : 0);
         const ScrollbarMetrics bar(name_width, widest_name, panel.name_scroll_offset);
 
         for (int row = 0; row < panel.visible_rows; ++row) {
             const auto index = static_cast<size_t>(panel.scroll_offset + row);
             if (index < panel.entries.size()) {
-                AddRow(content_.RenderEntryRow(side_, index, show_details),
-                    {box.x_min, box.x_max, box.y_min + row, box.y_min + row});
-            } else if (panel.entries.empty() && row == panel.visible_rows / 2) {
-                AddRow(text("No entries") | center | color(theme_.modal_text_color),
+                AddRow(content_.RenderEntryRow(side_, index, show_details, name_width),
                     {box.x_min, box.x_max, box.y_min + row, box.y_min + row});
             }
         }
 
-        if (bar.max_offset == 0) {
+        if (!show_scrollbar) {
             panel.scrollbar_drag.reset();
         }
-        if (bar.length > 0) {
+        if (show_scrollbar) {
             const auto track = [this](int length, bool thumb = false) {
                 std::string line;
                 for (int col = 0; col < length; ++col) {
@@ -88,67 +92,63 @@ ftxui::Element RemoteFilesModalContent::Render() {
     } else if (remote_list_component_->Focused() || remote_path_input_->Focused()) {
         active_panel_ = PanelSide::Remote;
     }
-    const auto panel_border = [&](PanelSide side) {
-        return side == active_panel_ ? borderStyled(HEAVY, theme.modal_accent)
-                                     : borderStyled(LIGHT, theme.modal_border);
-    };
-
-    const int body_width = std::max(18, GetModalSizePreference().width - 2);
-    const int left_width = body_width / 2;
-    const int right_width = body_width - left_width;
-    return vbox({
+    const int pane_width = std::max(2, GetModalSizePreference().width - 3);
+    const int left_width = pane_width / 2;
+    const int right_width = pane_width - left_width;
+    Element body = vbox({
         hbox({
-            text(" Active connection: ") | color(theme.modal_accent),
-            text(TrimForDisplay(connection_label, 36)) | bold | color(theme.modal_text_color),
+            text(" " + TrimForDisplay(connection_label, 36)) | bold | xflex_shrink,
+            text(connections_.empty() ? "" : (remote_provider_ ? "  Connected" : "  Disconnected")) | dim,
             filler(),
             refresh_button_->Render(), text(" "),
-            copy_error_button_->Render(), text(" "),
-            connect_button_->Render(), text(" "),
-            disconnect_button_->Render(),
+            connections_.empty() ? emptyElement() : connection_button_->Render(),
         }),
-        separator() | color(theme.modal_border),
+        text(""),
         hbox({
-            RenderRemoteDialogInputFrame(theme, "Local path", local_path_input_) |
-                size(WIDTH, EQUAL, left_width),
-            RenderRemoteDialogInputFrame(theme, "Remote path", remote_path_input_) |
-                size(WIDTH, EQUAL, right_width),
-        }),
-        hbox({
-            local_list_component_->Render() | reflect(local_panel_.bounds) |
-                panel_border(PanelSide::Local) | size(WIDTH, EQUAL, left_width),
-            remote_list_component_->Render() | reflect(remote_panel_.bounds) |
-                panel_border(PanelSide::Remote) | size(WIDTH, EQUAL, right_width),
+            vbox({RenderPathRow(PanelSide::Local), local_list_component_->Render() |
+                reflect(local_panel_.bounds) | yflex_grow}) | size(WIDTH, EQUAL, left_width),
+            separator() | color(theme.modal_border),
+            vbox({RenderPathRow(PanelSide::Remote), remote_list_component_->Render() |
+                reflect(remote_panel_.bounds) | yflex_grow}) | size(WIDTH, EQUAL, right_width),
         }) | yflex_grow,
-        RenderOperationRow(),
-        hbox({
-            text(" " + LastCachedLabel()) | dim | color(theme.modal_text_color),
-            filler(),
-            text(" Active: " + std::string(active_panel_ == PanelSide::Local ? "Local" : "Remote") + " ") |
-                dim | color(theme.modal_text_color),
-        }),
-    }) | bgcolor(theme.modal_background) | color(theme.modal_text_color);
+        RenderActions(),
+    }) | bgcolor(theme.modal_background) | color(theme.modal_text_color) | reflect(body_box_);
+    if (pending_operation_ != PendingOperation::None) {
+        return CenterFileOperationPopup(std::move(body), RenderOperationPopup());
+    }
+    if (more_menu_->IsOpen()) {
+        const auto [width, height] = GetModalSizePreference();
+        return dbox({std::move(body), more_menu_->RenderIn({width - 2, height - 2})});
+    }
+    return body;
+}
+
+ftxui::Element RemoteFilesModalContent::RenderPathRow(PanelSide side) {
+    using namespace ftxui;
+    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    const bool active = side == active_panel_;
+    const auto& input = side == PanelSide::Local ? local_path_input_ : remote_path_input_;
+    return hbox({
+        text(" " + Panel(side).title + ": ") | (active ? bold : dim) |
+            color(active ? theme.modal_accent : theme.modal_text_color),
+        input->Render() | xflex,
+    });
 }
 
 ftxui::Element RemoteFilesModalContent::RenderPanel(PanelSide side) {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     const PanelState& panel = Panel(side);
-    const bool active = side == active_panel_;
-
     return vbox({
-        hbox({
-            text(" " + panel.title + (active ? " (active) " : " ")) | bold,
-            filler(),
-            text(TrimForDisplay(panel.status, 36)) | xflex_shrink |
-                (panel.status_is_error ? color(Color::Red) : nothing),
-        }) | bgcolor(active ? theme.modal_selected_item_bg : theme.modal_background) |
-             color(active ? theme.modal_selected_item_fg : theme.modal_text_color),
-        separator() | color(theme.modal_border),
+        panel.status.empty() ? emptyElement() :
+            paragraph(" " + panel.status) |
+                (panel.status_is_error ? color(theme.button_danger) : dim),
         std::make_shared<PanelEntries>(*this, side, theme) | yflex_grow,
-    }) | bgcolor(theme.modal_input_bg) | color(theme.modal_input_fg);
+    });
 }
 
-ftxui::Element RemoteFilesModalContent::RenderEntryRow(PanelSide side, size_t index, bool show_details) {
+ftxui::Element RemoteFilesModalContent::RenderEntryRow(
+    PanelSide side, size_t index, bool show_details, int name_width) {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     PanelState& panel = Panel(side);
@@ -156,11 +156,10 @@ ftxui::Element RemoteFilesModalContent::RenderEntryRow(PanelSide side, size_t in
     const bool selected = static_cast<int>(index) == panel.selected;
     const std::string prefix = entry.type == RemoteEntryType::Directory ? "[D] " : "    ";
 
-    const int name_width = BoxWidth(panel.scrollbar_box);
     Elements columns{
         text(" " + prefix) | bold | size(WIDTH, EQUAL, kNamePrefixWidth),
         hbox({
-            text(VisibleLabel(entry.name, panel.name_scroll_offset, name_width)) | bold,
+            text(VisibleLabel(entry.name, panel.name_scroll_offset, name_width)) | (selected ? bold : nothing),
             filler(),
         }) | size(WIDTH, EQUAL, name_width),
     };
@@ -182,54 +181,89 @@ ftxui::Element RemoteFilesModalContent::RenderEntryRow(PanelSide side, size_t in
     return row;
 }
 
-ftxui::Element RemoteFilesModalContent::RenderOperationRow() {
+ftxui::Element RemoteFilesModalContent::RenderOperationPopup() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    if (pending_operation_ == PendingOperation::None) {
-        return hbox({
-            text(" Enter opens. Backspace goes up. F5 copies (overwrite requires confirmation). Ctrl+Left/Right scrolls names. ") |
-                dim | color(theme.modal_text_color),
-            filler(),
-        });
+    const auto [modal_width, modal_height] = GetModalSizePreference();
+    const int width = std::max(1, std::min(72, modal_width - 6));
+    const int line_width = std::max(1, width - 4);
+    const auto pad = [](Element element) {
+        return hbox({text(" "), std::move(element), text(" ")});
+    };
+    const bool details = pending_operation_ == PendingOperation::ErrorDetails;
+    std::string title;
+    Elements rows;
+    switch (pending_operation_) {
+        case PendingOperation::Rename: title = "Rename"; break;
+        case PendingOperation::MakeDirectory: title = "New Folder"; break;
+        case PendingOperation::Delete: title = "Confirm Delete"; break;
+        case PendingOperation::CopyToRemoteOverwrite:
+        case PendingOperation::CopyToLocalOverwrite:
+            title = "Confirm Overwrite";
+            break;
+        case PendingOperation::ClearCache:
+            title = "Confirm Clear Cache";
+            rows.push_back(pad(paragraph(
+                "Remove cached local copies? Remote originals are not affected. "
+                "Saved edits that have not been synced may be lost.")));
+            break;
+        case PendingOperation::ErrorDetails: {
+            title = "Last Error";
+            std::istringstream lines(error_details_);
+            std::string line;
+            const int max_rows = std::clamp(modal_height - 10, 1, 12);
+            for (int row = 0; row < max_rows && std::getline(lines, line); ++row) {
+                rows.push_back(pad(text(TrimForDisplay(line, line_width))));
+            }
+            rows.push_back(pad(text("Copy Error copies the full diagnostic.") | dim));
+            break;
+        }
+        default: break;
     }
-
-    const bool overwrite = pending_operation_ == PendingOperation::CopyToLocalOverwrite ||
-        pending_operation_ == PendingOperation::CopyToRemoteOverwrite;
-    return hbox({
-        RenderRemoteDialogInputFrame(theme, pending_input_label_, operation_input_) | size(WIDTH, EQUAL, overwrite ? 24 : 44),
-        text(" "),
-        vbox({
-            text(""),
-            text(""),
-            hbox({confirm_button_->Render(), text(" "), cancel_button_->Render()}),
-            filler(),
-        }),
-        text(" "),
-        overwrite ? vbox({text(pending_source_details_), text(pending_target_details_)}) : filler(),
-    });
+    if (PendingNeedsInput()) {
+        const auto target = Panel(pending_panel_).title + ": " + pending_path_;
+        const auto segments = utils::BuildUtf8WrapSegmentsLimited(
+            target, line_width, std::clamp(modal_height - 12, 1, 5));
+        for (const auto& segment : segments) {
+            const bool last_visible = &segment == &segments.back() && segment.end < target.size();
+            rows.push_back(pad(text(last_visible
+                ? TrimForDisplay(target.substr(segment.start), line_width)
+                : target.substr(segment.start, segment.end - segment.start))));
+        }
+        if (!pending_source_details_.empty()) {
+            rows.push_back(pad(paragraph(pending_source_details_)));
+            rows.push_back(pad(paragraph(pending_target_details_)));
+        }
+        rows.push_back(text(""));
+        rows.push_back(pad(text(pending_input_label_) | color(theme.modal_accent)));
+        rows.push_back(pad(operation_input_->Render() | xflex));
+    }
+    if (!pending_error_.empty()) {
+        rows.push_back(pad(paragraph(pending_error_) | color(theme.button_danger)));
+    }
+    rows.push_back(pad(hbox({
+        details ? copy_error_button_->Render() : confirm_button_->Render(),
+        text(" "), cancel_button_->Render(),
+    })));
+    return RenderFileOperationPopup(theme, text(" " + title + " "),
+        popup_close_button_->Render(), vbox(std::move(rows)), width, width);
 }
 
-int RemoteFilesModalContent::GetCustomFooterHeight() const {
-    return 3;
-}
-
-ftxui::Element RemoteFilesModalContent::RenderCustomFooter() {
+ftxui::Element RemoteFilesModalContent::RenderActions() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    return vbox({
-        text(" " + status_.substr(0, status_.find_first_of("\r\n"))) |
-            color(status_is_error_ ? Color::Red : theme.modal_text_color),
-        separator() | color(theme.modal_border),
-        hbox({
-            copy_to_remote_button_->Render(), text(" "),
-            copy_to_local_button_->Render(), text(" "),
-            mkdir_button_->Render(), text(" "),
-            open_button_->Render(), text(" "),
-            sync_opened_button_->Render(), text(" "),
-            copy_path_button_->Render(), text(" "),
-            rename_button_->Render(), text(" "),
-            delete_button_->Render(), text(" "),
-            clear_cache_button_->Render(),
-        }),
-    });
+    Elements buttons{open_button_->Render()};
+    if (remote_provider_) {
+        buttons.push_back(copy_to_remote_button_->Render());
+        buttons.push_back(copy_to_local_button_->Render());
+    }
+    buttons.push_back(more_button_->Render() | reflect(more_button_box_));
+    if (last_cached_remote_index_ >= 0) {
+        buttons.push_back(sync_opened_button_->Render());
+        const auto& cached = cached_remote_files_[static_cast<size_t>(last_cached_remote_index_)];
+        if (GetModalSizePreference().width >= 88) {
+            buttons.push_back(text(TrimForDisplay(cached.remote_name, 28)) | dim | color(theme.modal_text_color));
+        }
+    }
+    return flexbox(std::move(buttons), FlexboxConfig().SetGap(1, 0)) | xflex;
 }

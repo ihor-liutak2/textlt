@@ -62,6 +62,31 @@ public:
         std::vector<std::string> changed_files;
     };
 
+    struct StashEntry {
+        std::string ref;
+        std::string hash;
+        std::string message;
+        std::string branch;
+        std::string date;
+    };
+
+    struct StashOptions {
+        bool include_untracked = true;
+        bool keep_index = false;
+        bool staged_only = false;
+    };
+
+    struct StashCapabilities {
+        bool push = false;
+        bool staged_only = false;
+    };
+
+    enum class StashOutcome { Success, NoChanges, Conflicts, Failed };
+    struct StashResult {
+        CommandResult command;
+        StashOutcome outcome = StashOutcome::Failed;
+    };
+
     struct GitIdentity {
         std::string effective_name;
         std::string effective_email;
@@ -141,6 +166,14 @@ public:
         int limit = 50);
     CommitDetail GetCommitDetail(const std::string& full_hash);
 
+    CommandResult ListStashes(std::vector<StashEntry>& entries);
+    StashCapabilities GetStashCapabilities();
+    StashResult CreateStash(const std::string& message, const StashOptions& options);
+    StashResult RestoreStash(const StashEntry& stash, bool pop, bool restore_index);
+    CommandResult DropStash(const StashEntry& stash);
+    CommandResult StashFiles(const StashEntry& stash);
+    CommandResult StashDiff(const StashEntry& stash);
+
 private:
     struct Snapshot {
         std::filesystem::path working_directory;
@@ -160,7 +193,8 @@ private:
     static std::vector<CompareEntry> ParseCompareEntries(const std::string& output);
     static bool IsWorkingTreeRef(const std::string& ref);
 
-    CommandResult RunGitCommand(const std::vector<std::string>& args);
+    CommandResult ResolveStash(const StashEntry& stash, std::string& ref, bool removes_entry = false);
+    CommandResult RunGitCommand(const std::vector<std::string>& args, bool stable_locale = false);
     std::string GitCommandPrefix();
 
     void RefreshIfNeeded();

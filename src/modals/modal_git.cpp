@@ -75,6 +75,7 @@ ButtonSpec GitButtonSpec(std::string label) {
         caption.find("Rebase") != std::string::npos ||
         caption.find("Move") != std::string::npos ||
         caption.find("Delete") != std::string::npos ||
+        caption == "Drop" ||
         caption.find("Update") != std::string::npos ||
         caption.find("Rename") != std::string::npos ||
         caption == "Push" || caption == "Push tag" ||
@@ -102,19 +103,22 @@ GitModalContent::GitModalContent(
     OpenCompareCallback on_open_compare,
     WriteClipboardCallback write_clipboard,
     CloseCallback on_close,
-    RequestRedrawCallback request_redraw)
+    RequestRedrawCallback request_redraw,
+    StashWorkspaceCallbacks stash_workspace)
     : theme_(theme),
       git_manager_(git_manager),
       on_open_file_(std::move(on_open_file)),
       on_open_compare_(std::move(on_open_compare)),
       write_clipboard_(std::move(write_clipboard)),
       on_close_(std::move(on_close)),
-      request_redraw_(std::move(request_redraw)) {
+      request_redraw_(std::move(request_redraw)),
+      stash_workspace_(std::move(stash_workspace)) {
     status_tab_button_ = MakeTabButton("Status", static_cast<int>(Tab::Status));
     logs_tab_button_ = MakeTabButton("Logs", static_cast<int>(Tab::Logs));
     diff_tab_button_ = MakeTabButton("Diff", static_cast<int>(Tab::Diff));
     commit_tab_button_ = MakeTabButton("Commit", static_cast<int>(Tab::Commit));
     branches_tab_button_ = MakeTabButton("Branches", static_cast<int>(Tab::Branches));
+    stash_tab_button_ = MakeTabButton("Stash", static_cast<int>(Tab::Stash));
     remote_tab_button_ = MakeTabButton("Remote", static_cast<int>(Tab::Remote));
     tags_tab_button_ = MakeTabButton("Tags", static_cast<int>(Tab::Tags));
     server_tab_button_ = MakeTabButton("Server", static_cast<int>(Tab::Server));
@@ -126,9 +130,10 @@ GitModalContent::GitModalContent(
         diff_tab_button_,
         commit_tab_button_,
         branches_tab_button_,
+        stash_tab_button_,
+        server_tab_button_,
         remote_tab_button_,
         tags_tab_button_,
-        server_tab_button_,
         compare_tab_button_,
     });
 
@@ -639,15 +644,17 @@ GitModalContent::GitModalContent(
         }),
     });
 
+    BuildStashComponents();
     tab_body_container_ = ftxui::Container::Tab({
         status_tab_container_,
         logs_tab_container_,
         diff_tab_container_,
         commit_tab_container_,
         branches_tab_container_,
+        stash_tab_container_,
+        server_tab_container_,
         remote_tab_container_,
         tags_tab_container_,
-        server_tab_container_,
         compare_tab_container_,
     }, &selected_tab_);
 
@@ -659,7 +666,8 @@ GitModalContent::GitModalContent(
         primary_container,
         [this](ftxui::Event event) { return HandleEvent(std::move(event)); });
     container_ = ftxui::Container::Tab(
-        {primary_container, confirm_container_, branch_input_container_}, &confirm_layer_index_);
+        {primary_container, confirm_container_, branch_input_container_, new_stash_container_},
+        &confirm_layer_index_);
 }
 
 GitModalContent::~GitModalContent() {
@@ -809,6 +817,13 @@ void GitModalContent::FocusTabBody(int tab_index) {
         log_branch_component_->TakeFocus();
     } else if (tab_index == static_cast<int>(Tab::Branches) && branch_menu_) {
         branch_menu_->TakeFocus();
+    } else if (tab_index == static_cast<int>(Tab::Stash)) {
+        RefreshStashes();
+        if (stashes_.empty()) {
+            stash_footer_buttons_.front()->TakeFocus();
+        } else {
+            stash_menu_->TakeFocus();
+        }
     } else if (tab_index == static_cast<int>(Tab::Commit) && commit_file_menu_) {
         commit_file_menu_->TakeFocus();
     } else if (tab_index == static_cast<int>(Tab::Remote) && remote_filter_input_component_) {
@@ -841,6 +856,7 @@ void GitModalContent::OpenBranches() {
 void GitModalContent::OpenAtTab(int tab_index) {
     confirm_active_ = false;
     branch_input_active_ = false;
+    new_stash_active_ = false;
     branch_input_callback_ = nullptr;
     confirm_layer_index_ = 0;
     if (tab_buttons_ && tab_buttons_->ChildCount() > 0) {
@@ -873,6 +889,7 @@ void GitModalContent::OpenAtTab(int tab_index) {
 void GitModalContent::Close() {
     confirm_active_ = false;
     branch_input_active_ = false;
+    new_stash_active_ = false;
     branch_input_callback_ = nullptr;
     confirm_layer_index_ = 0;
 }
@@ -896,11 +913,13 @@ ftxui::Element GitModalContent::RenderHeaderRow() {
         text(" "),
         branches_tab_button_->Render(),
         text(" "),
+        stash_tab_button_->Render(),
+        text(" "),
+        server_tab_button_->Render(),
+        text(" "),
         remote_tab_button_->Render(),
         text(" "),
         tags_tab_button_->Render(),
-        text(" "),
-        server_tab_button_->Render(),
         text(" "),
         compare_tab_button_->Render(),
         filler(),
@@ -922,6 +941,8 @@ ftxui::Element GitModalContent::Render() {
         body = RenderCommitTab();
     } else if (selected_tab_ == static_cast<int>(Tab::Branches)) {
         body = RenderBranchesTab();
+    } else if (selected_tab_ == static_cast<int>(Tab::Stash)) {
+        body = RenderStashTab();
     } else if (selected_tab_ == static_cast<int>(Tab::Remote)) {
         body = RenderRemoteTab();
     } else if (selected_tab_ == static_cast<int>(Tab::Tags)) {
@@ -940,13 +961,14 @@ ftxui::Element GitModalContent::Render() {
         ftxui::bgcolor(theme.modal_background) |
         ftxui::color(theme.modal_foreground);
 
-    if (!confirm_active_ && !branch_input_active_ && !operation_running_) {
+    if (!confirm_active_ && !branch_input_active_ && !new_stash_active_ && !operation_running_) {
         return body;
     }
 
     ftxui::Element overlay = operation_running_
         ? RenderOperationOverlay()
-        : (branch_input_active_ ? RenderBranchInputOverlay() : RenderConfirmOverlay());
+        : (new_stash_active_ ? RenderNewStashOverlay() :
+           (branch_input_active_ ? RenderBranchInputOverlay() : RenderConfirmOverlay()));
     overlay = overlay |
         ftxui::borderEmpty |
         ftxui::borderStyled(ftxui::LIGHT, theme.modal_border) |
@@ -995,6 +1017,8 @@ ftxui::Element GitModalContent::RenderCustomFooter() {
         // Branch action buttons are rendered in the tab body (branches_tab_container_)
         // so they are proper clickable components. Footer keeps the copy action.
         add(copy_branch_output_button_);
+    } else if (tab == Tab::Stash) {
+        for (const auto& button : stash_footer_buttons_) add(button);
     } else if (tab == Tab::Remote) {
         add(refresh_remote_button_); add(checkout_remote_button_); add(delete_remote_button_);
     } else if (tab == Tab::Tags) {
@@ -1327,6 +1351,9 @@ bool GitModalContent::HandleEvent(ftxui::Event event) {
     if (operation_running_) {
         return true;
     }
+    if (new_stash_active_) {
+        return new_stash_container_->OnEvent(event);
+    }
     if (branch_input_active_) {
         return HandleBranchInputEvent(event);
     }
@@ -1415,7 +1442,8 @@ GitModal::GitModal(
     OpenFileCallback on_open_file,
     OpenCompareCallback on_open_compare,
     WriteClipboardCallback write_clipboard,
-    GitModalContent::RequestRedrawCallback request_redraw)
+    GitModalContent::RequestRedrawCallback request_redraw,
+    GitModalContent::StashWorkspaceCallbacks stash_workspace)
     : theme_(theme) {
     content_ = std::make_shared<GitModalContent>(
         theme_,
@@ -1424,7 +1452,8 @@ GitModal::GitModal(
         std::move(on_open_compare),
         std::move(write_clipboard),
         [this] { Close(); },
-        std::move(request_redraw));
+        std::move(request_redraw),
+        std::move(stash_workspace));
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
     modal_->SetBodyFrameScrolling(false);
 }

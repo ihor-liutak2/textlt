@@ -135,22 +135,12 @@ void FilesModalContent::RebuildComponents() {
     confirm_cancel_button_ = MakeTextButton("Cancel", [this] {
         CancelPendingOperation();
     }, ButtonRole::Cancel, ButtonVariant::AccentEdges);
-    ButtonSpec operation_close_spec = ButtonSpecFromLabel("■", ButtonRole::Cancel);
-    operation_close_spec.caption = "■";
-    operation_close_spec.variant = ButtonVariant::ColoredBrackets;
-    operation_close_spec.size = ButtonSize::Normal;
-    ftxui::ButtonOption operation_close_option = ftxui::ButtonOption::Simple();
-    operation_close_option.label = ButtonCaptionText(operation_close_spec);
-    operation_close_option.on_click = [this] {
-        CancelPendingOperation();
-        SetStatus("Operation canceled.");
-    };
-    operation_close_option.transform = [this, operation_close_spec](
-        const ftxui::EntryState& state) {
-        const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-        return RenderButton(theme, operation_close_spec, state.focused || state.active);
-    };
-    operation_close_button_ = ftxui::Button(operation_close_option);
+    operation_close_button_ = MakeFileOperationCloseButton(
+        [this] { return theme_; },
+        [this] {
+            CancelPendingOperation();
+            SetStatus("Operation canceled.");
+        });
 
     entry_list_component_ = ftxui::CatchEvent(
         // The bool-renderer overload is focusable. The plain Renderer overload

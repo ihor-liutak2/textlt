@@ -122,33 +122,29 @@ void RemoteFilesModalContent::RememberCachedRemoteFile(
 }
 
 
-std::string RemoteFilesModalContent::LastCachedLabel() const {
-    if (last_cached_remote_index_ < 0 ||
-        last_cached_remote_index_ >= static_cast<int>(cached_remote_files_.size())) {
-        return "Cached remote file: none";
+void RemoteFilesModalContent::SetStatus(std::string status, bool is_error, std::string details) {
+    if (is_error) {
+        error_details_ = details.empty() ? status : std::move(details);
+        if (pending_operation_ != PendingOperation::None) {
+            pending_error_ = std::move(status);
+            return;
+        }
     }
-
-    const CachedRemoteFile& cached = cached_remote_files_[static_cast<size_t>(last_cached_remote_index_)];
-    const std::string name = cached.remote_name.empty() ? cached.remote_path : cached.remote_name;
-    return "Cached remote file: " + TrimForDisplay(name, 28) +
-        "  remote: " + TrimForDisplay(cached.remote_path, 54);
+    if (notify_) notify_(is_error ? NotificationType::Error : NotificationType::Success, std::move(status));
 }
 
-void RemoteFilesModalContent::SetStatus(std::string status, bool is_error) {
-    status_ = std::move(status);
-    status_is_error_ = is_error;
-    if (is_error) {
-        error_footer_ = status_;
-    }
+void RemoteFilesModalContent::Warn(std::string message) {
+    if (notify_) notify_(NotificationType::Warning, std::move(message));
 }
 
 void RemoteFilesModalContent::SetPanelStatus(PanelSide side, std::string status, bool is_error) {
     PanelState& panel = Panel(side);
     panel.status = std::move(status);
     panel.status_is_error = is_error;
-    if (is_error) {
-        SetStatus(panel.status, true);
-    } else if (side == PanelSide::Remote) {
-        error_footer_.clear();
-    }
+}
+
+std::string RemoteFilesModalContent::ConnectionId() const {
+    if (selected_connection_ < 0 ||
+        selected_connection_ >= static_cast<int>(connections_.size())) return {};
+    return connections_[static_cast<size_t>(selected_connection_)].id;
 }

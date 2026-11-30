@@ -2205,7 +2205,8 @@ ftxui::Element NotesWorkspaceComponent::RenderEditor() {
         : hbox({back, separator(), title, separator(), group, filler(), pin, separator(), trash});
     Element status = hbox({text(" Created " + note->created_at + "  Updated " + note->updated_at) | dim, filler(), text(" " + save_status_ + " ") | color(theme.modal_accent)});
     Elements layout = {header};
-    if (!inline_toolbar) layout.push_back(toolbar | borderStyled(LIGHT, theme.gutter));
+    if (!inline_toolbar) layout.push_back(std::move(toolbar));
+    layout.push_back(separator() | color(theme.gutter));
     layout.push_back(std::move(view) | yflex);
     layout.push_back(status);
     return vbox(std::move(layout)) | flex | bgcolor(theme.background);

@@ -2,11 +2,10 @@ void RemoteFilesModalContent::CopyToRemote() {
     CancelPendingOperation();
     const RemoteEntry* entry = SelectedEntry(PanelSide::Local);
     if (!entry || IsParentEntry(*entry)) {
-        SetStatus("Select a local file or folder to upload.", true);
+        Warn("Select a local file or folder to upload.");
         return;
     }
     if (!EnsureRemoteProvider()) {
-        SetStatus("Remote provider is not available.", true);
         return;
     }
 
@@ -24,7 +23,6 @@ void RemoteFilesModalContent::CopyToRemoteConfirmed(
     const RemoteEntry& entry,
     const std::string& remote_target) {
     if (!EnsureRemoteProvider()) {
-        SetStatus("Remote provider is not available.", true);
         return;
     }
 
@@ -40,7 +38,7 @@ void RemoteFilesModalContent::CopyToRemoteConfirmed(
     }
 
     if (!success) {
-        SetStatus(error.empty() ? "Upload failed." : error, true);
+        SetStatus("Upload failed.", true, std::move(error));
         return;
     }
     LoadPanel(PanelSide::Remote, remote_panel_.path);
@@ -51,7 +49,7 @@ void RemoteFilesModalContent::CopyToLocal() {
     CancelPendingOperation();
     const RemoteEntry* entry = SelectedEntry(PanelSide::Remote);
     if (!entry || IsParentEntry(*entry)) {
-        SetStatus("Select a remote file or folder to download.", true);
+        Warn("Select a remote file or folder to download.");
         return;
     }
     if (!remote_provider_) {
@@ -94,7 +92,7 @@ void RemoteFilesModalContent::CopyToLocalConfirmed(
     }
 
     if (!success) {
-        SetStatus(error.empty() ? "Download failed." : error, true);
+        SetStatus("Download failed.", true, std::move(error));
         return;
     }
     LoadPanel(PanelSide::Local, local_panel_.path);
@@ -107,24 +105,19 @@ void RemoteFilesModalContent::StartOverwriteConfirmation(
     const std::string& target_path,
     const RemoteEntry& remote_entry) {
     const bool uploading = operation == PendingOperation::CopyToRemoteOverwrite;
+    StartOperation(operation, uploading ? PanelSide::Remote : PanelSide::Local, target_path);
     const auto local = LocalOverwriteMetadata(FileManager::PathFromUtf8(uploading ? entry.path : target_path));
     const auto local_details = "Local   " + OverwriteDetails(local);
     const auto remote_details = "Remote  " + OverwriteDetails(remote_entry);
     pending_source_details_ = "Source    " + (uploading ? local_details : remote_details);
     pending_target_details_ = "Existing  " + (uploading ? remote_details : local_details);
-    pending_operation_ = operation;
-    pending_panel_ = operation == PendingOperation::CopyToRemoteOverwrite
-        ? PanelSide::Remote
-        : PanelSide::Local;
     pending_copy_entry_ = entry;
-    pending_copy_target_path_ = target_path;
     pending_input_label_ = "Type OVERWRITE";
     pending_input_value_.clear();
     pending_input_cursor_ = 0;
     if (operation_input_) {
         operation_input_->TakeFocus();
     }
-    SetStatus("Target already exists: " + TrimForDisplay(target_path, 80) + ". Type OVERWRITE and Confirm to replace it.", true);
 }
 
 void RemoteFilesModalContent::CopyActiveToOtherPanel() {
@@ -138,7 +131,7 @@ void RemoteFilesModalContent::CopyActiveToOtherPanel() {
 void RemoteFilesModalContent::OpenSelectedFile() {
     const RemoteEntry* entry = SelectedEntry(active_panel_);
     if (!entry || IsParentEntry(*entry)) {
-        SetStatus("Select a file to open.", true);
+        Warn("Select a file to open.");
         return;
     }
     if (entry->type == RemoteEntryType::Directory) {
@@ -147,7 +140,7 @@ void RemoteFilesModalContent::OpenSelectedFile() {
     }
 
     std::filesystem::path local_path;
-    const RemoteEntry* remote_entry_to_cache = nullptr;
+    std::optional<RemoteEntry> remote_entry_to_cache;
     RemoteConnectionConfig remote_connection_to_cache;
 
     if (active_panel_ == PanelSide::Local) {
@@ -166,22 +159,22 @@ void RemoteFilesModalContent::OpenSelectedFile() {
         local_path = TempDownloadPath(entry->name);
         std::string error;
         if (!remote_provider_->Download(entry->path, FileManager::PathToUtf8(local_path), error)) {
-            SetStatus(error.empty() ? "Download failed." : error, true);
+            SetStatus("Download failed.", true, std::move(error));
             return;
         }
-        remote_entry_to_cache = entry;
+        remote_entry_to_cache = *entry;
         remote_connection_to_cache = connections_[static_cast<size_t>(selected_connection_)];
     }
 
     std::string error;
     if (!open_local_file_ || !open_local_file_(local_path, error)) {
-        SetStatus(error.empty() ? "Cannot open file." : error, true);
+        SetStatus("Cannot open file.", true, std::move(error));
         return;
     }
 
     if (remote_entry_to_cache) {
         RememberCachedRemoteFile(local_path, *remote_entry_to_cache, remote_connection_to_cache);
-        SetStatus("Opened remote file in local cache. Save keeps the local cached copy; press Sync Last to upload it manually.");
+        SetStatus("Opened a local copy. Use Sync Last to upload saved edits.");
         return;
     }
     SetStatus("Opened: " + local_path.filename().string());
@@ -209,31 +202,26 @@ bool RemoteFilesModalContent::UploadCachedLocalFile(
     std::error_code exists_error;
     if (!std::filesystem::is_regular_file(iter->local_path, exists_error)) {
         error = exists_error ? exists_error.message() : "Cached local file does not exist.";
-        SetStatus(error, true);
         return false;
     }
 
     if (!remote_provider_) {
         error = "Remote is disconnected. Press Connect before syncing.";
-        SetStatus(error, true);
         return false;
     }
     if (connections_.empty() || selected_connection_ < 0 ||
         selected_connection_ >= static_cast<int>(connections_.size()) ||
         connections_[static_cast<size_t>(selected_connection_)].id != iter->connection.id) {
         error = "Connect the same remote connection that was used to open this cached file.";
-        SetStatus(error, true);
         return false;
     }
 
     if (!remote_provider_->Upload(FileManager::PathToUtf8(iter->local_path), iter->remote_path, error)) {
-        SetStatus(error.empty() ? "Remote upload failed." : error, true);
         return false;
     }
 
     last_cached_remote_index_ = static_cast<int>(std::distance(cached_remote_files_.begin(), iter));
-    status = "manual sync uploaded remote file: " + iter->remote_name;
-    SetStatus(status);
+    status = "Synced: " + iter->remote_name;
 
     if (remote_provider_ && RemoteParentPath(iter->remote_path) == remote_panel_.path) {
         LoadPanel(PanelSide::Remote, remote_panel_.path);
@@ -244,7 +232,7 @@ bool RemoteFilesModalContent::UploadCachedLocalFile(
 void RemoteFilesModalContent::UploadLastOpenedRemoteFile() {
     if (last_cached_remote_index_ < 0 ||
         last_cached_remote_index_ >= static_cast<int>(cached_remote_files_.size())) {
-        SetStatus("Open a remote file first, edit/save the local cached copy, then press Sync Last.", true);
+        Warn("Open a remote file before using Sync Last.");
         return;
     }
 
@@ -253,7 +241,7 @@ void RemoteFilesModalContent::UploadLastOpenedRemoteFile() {
     std::string status;
     std::string error;
     if (!UploadCachedLocalFile(local_path, status, error)) {
-        SetStatus(error.empty() ? "Nothing to sync." : error, true);
+        SetStatus("Could not sync the saved copy.", true, std::move(error));
         return;
     }
     SetStatus(status);

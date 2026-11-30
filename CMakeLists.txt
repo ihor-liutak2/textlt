@@ -292,6 +292,7 @@ add_executable(textlt
   src/find_replace/find_replace_panel.cpp
   src/file_utils.cpp
   src/git_manager.cpp
+  src/git_manager_stash.cpp
   src/history_manager.cpp
   src/lexers/c_family_lexer.cpp
   src/lexers/config_script_lexer.cpp
@@ -309,6 +310,7 @@ add_executable(textlt
   src/modals/modal_ai_settings.cpp
   src/modals/modal_quick_ai.cpp
   src/modals/modal_git.cpp
+  src/modals/modal_git_stash.cpp
   src/modals/modal_git_settings.cpp
   src/modals/modal_git_status_diff_commit.cpp
   src/modals/modal_git_branches_server.cpp
@@ -947,15 +949,31 @@ add_test(NAME textlt_connect_workspace_layout_test COMMAND textlt_connect_worksp
 add_test(NAME textlt_telegram_provider_test COMMAND textlt_telegram_provider_test)
 add_test(NAME textlt_editor_context_menu_test COMMAND textlt_editor_context_menu_test)
 add_test(NAME textlt_open_files_bar_test COMMAND textlt_open_files_bar_test)
+add_executable(textlt_git_stash_test
+  tests/git_stash_test.cpp
+  src/git_manager.cpp
+  src/git_manager_stash.cpp
+)
+target_include_directories(textlt_git_stash_test PRIVATE src)
+target_link_libraries(textlt_git_stash_test PRIVATE Threads::Threads)
+add_test(NAME textlt_git_stash_test COMMAND textlt_git_stash_test)
 if(UNIX)
   # Python is an optional test-only dependency; it is never installed or
   # included in release packages.
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME textlt_git_stash_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/git_stash_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_git_stash_pty_test PROPERTIES TIMEOUT 60)
     add_test(NAME textlt_open_files_bar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/open_files_bar_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_open_files_bar_pty_test PROPERTIES TIMEOUT 60)
+    add_test(NAME textlt_remote_files_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_files_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_remote_files_pty_test PROPERTIES TIMEOUT 60)
     set(pty_scenarios
       editing
       read_only

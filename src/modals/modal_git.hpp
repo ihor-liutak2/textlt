@@ -20,6 +20,7 @@
 #include "git_manager.hpp"
 #include "modal_interface.hpp"
 #include "modal_window.hpp"
+#include "notification_manager.hpp"
 #include "theme.hpp"
 
 namespace textlt {
@@ -36,6 +37,11 @@ public:
     using WriteClipboardCallback = ClipboardController::WriteCallback;
     using CloseCallback = std::function<void()>;
     using RequestRedrawCallback = std::function<void()>;
+    struct StashWorkspaceCallbacks {
+        std::function<std::string(const std::filesystem::path&)> unsaved_document;
+        std::function<void(const std::filesystem::path&)> refresh_workspace;
+        std::function<void(NotificationType, std::string)> notify;
+    };
 
     GitModalContent(
         const Theme* theme,
@@ -44,7 +50,8 @@ public:
         OpenCompareCallback on_open_compare,
         WriteClipboardCallback write_clipboard,
         CloseCallback on_close,
-        RequestRedrawCallback request_redraw);
+        RequestRedrawCallback request_redraw,
+        StashWorkspaceCallbacks stash_workspace);
     ~GitModalContent() override;
 
     ftxui::Element Render() override;
@@ -76,10 +83,11 @@ private:
         Diff = 2,
         Commit = 3,
         Branches = 4,
-        Remote = 5,
-        Tags = 6,
-        Server = 7,
-        Compare = 8,
+        Stash = 5,
+        Server = 6,
+        Remote = 7,
+        Tags = 8,
+        Compare = 9,
     };
 
     ftxui::Component MakeTextButton(std::string label, std::function<void()> on_click);
@@ -92,6 +100,23 @@ private:
     void RefreshCompareRefs();
     void RefreshCompareFiles();
     void RefreshAll();
+
+    void BuildStashComponents();
+    void RefreshStashes(bool announce = false);
+    bool RefreshStashFiles();
+    const GitManager::StashEntry* SelectedStash() const;
+    void OpenNewStash();
+    void CloseNewStash();
+    void CreateStash();
+    void RestoreSelectedStash(bool pop);
+    void ConfirmDropStash();
+    void OpenStashDiff();
+    std::filesystem::path CheckStashWorktree();
+    void ReportStash(NotificationType type, std::string message);
+    void FinishStashWrite(const std::filesystem::path& root,
+        const GitManager::StashResult& result, const char* success, const char* failure);
+    ftxui::Element RenderStashTab();
+    ftxui::Element RenderNewStashOverlay();
 
     // Logs tab methods.
     void RefreshLogs();
@@ -231,6 +256,7 @@ private:
     WriteClipboardCallback write_clipboard_;
     CloseCallback on_close_;
     RequestRedrawCallback request_redraw_;
+    StashWorkspaceCallbacks stash_workspace_;
 
     std::thread operation_thread_;
     mutable std::mutex operation_mutex_;
@@ -294,6 +320,34 @@ private:
     std::vector<std::string> branches_;
     std::vector<std::string> branch_labels_;
     int selected_branch_ = 0;
+
+    std::vector<GitManager::StashEntry> stashes_;
+    std::vector<std::string> stash_labels_;
+    std::vector<std::string> stash_files_;
+    std::string stash_files_empty_;
+    std::string stash_output_;
+    std::filesystem::path stash_repo_root_;
+    int selected_stash_ = 0;
+    int selected_stash_file_ = 0;
+    bool stash_restore_index_ = false;
+    bool new_stash_active_ = false;
+    bool stash_staged_supported_ = false;
+    std::string stash_message_;
+    GitManager::StashOptions stash_options_;
+    ftxui::Component stash_tab_button_;
+    ftxui::Component stash_tab_container_;
+    ftxui::Component stash_menu_;
+    ftxui::Component stash_files_menu_;
+    ftxui::Component stash_restore_index_checkbox_;
+    std::vector<ftxui::Component> stash_footer_buttons_;
+    ftxui::Component new_stash_container_;
+    ftxui::Component stash_message_input_;
+    ftxui::Component stash_untracked_checkbox_;
+    ftxui::Component stash_keep_index_checkbox_;
+    ftxui::Component stash_staged_checkbox_;
+    ftxui::Component stash_create_button_;
+    ftxui::Component stash_cancel_button_;
+
     std::vector<std::string> remote_branches_;
     std::vector<std::string> filtered_remote_branches_;
     std::vector<std::string> remote_branch_labels_;
@@ -464,7 +518,8 @@ public:
         OpenFileCallback on_open_file,
         OpenCompareCallback on_open_compare,
         WriteClipboardCallback write_clipboard,
-        GitModalContent::RequestRedrawCallback request_redraw = {});
+        GitModalContent::RequestRedrawCallback request_redraw = {},
+        GitModalContent::StashWorkspaceCallbacks stash_workspace = {});
 
     ftxui::Component View() const;
     void Open();

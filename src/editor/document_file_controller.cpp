@@ -35,6 +35,16 @@ bool PathsEqual(const std::filesystem::path& left, const std::filesystem::path& 
     return PathComparisonKey(left) == PathComparisonKey(right);
 }
 
+bool IsUnderDirectory(const std::filesystem::path& path, const std::filesystem::path& directory) {
+    if (path.empty() || directory.empty()) return false;
+    auto component = path.begin();
+    for (const auto& parent_component : directory) {
+        if (component == path.end() || !PathsEqual(*component, parent_component)) return false;
+        ++component;
+    }
+    return component != path.end();
+}
+
 } // namespace
 
 DocumentFileController::DocumentFileController(
@@ -225,6 +235,66 @@ DocumentFileController::SaveAllResult DocumentFileController::SaveAllDirtySessio
 
     PersistOpenedSessions();
     return result;
+}
+
+std::string DocumentFileController::UnsavedDocumentUnder(const std::filesystem::path& directory) const {
+    const auto root = NormalizePath(directory);
+    for (const auto& document : workspace_.OpenSessions()) {
+        if (!document || document->temporary || DocumentWorkspace::IsMemoryOnlySession(document) ||
+            !document->is_dirty) continue;
+        if (IsUnderDirectory(NormalizeDocumentPath(document->path), root) ||
+            IsUnderDirectory(document->path.lexically_normal(), root)) {
+            return document->DisplayTitle();
+        }
+    }
+    return {};
+}
+
+std::string DocumentFileController::RefreshSessionsFromDisk(const std::filesystem::path& directory) {
+    const auto root = NormalizePath(directory);
+    std::string first_error;
+    for (size_t index = 0; index < workspace_.SessionCount(); ++index) {
+        const auto document = workspace_.SessionPtrAt(index);
+        if (!document || document->temporary || DocumentWorkspace::IsMemoryOnlySession(document) ||
+            document->is_dirty ||
+            !IsUnderDirectory(NormalizeDocumentPath(document->path), root)) {
+            continue;
+        }
+
+        std::shared_ptr<DocumentSession> disk;
+        std::string error;
+        std::error_code ec;
+        const auto state = std::filesystem::status(document->path, ec);
+        if (std::filesystem::is_regular_file(state)) {
+            disk = file_manager_.Open(document->path, error);
+        } else if (state.type() != std::filesystem::file_type::not_found &&
+                   ec != std::errc::not_a_directory) {
+            error = "Unable to reload " + document->DisplayTitle() + ".";
+        }
+        if (!error.empty()) {
+            if (first_error.empty()) first_error = std::move(error);
+            continue;
+        }
+        // A removed path stays open as an empty buffer so a later apply/pop
+        // can reload it without losing the editor tab or pane assignment.
+        if (disk && disk->lines == document->lines && disk->line_ending == document->line_ending) continue;
+        if (!disk && document->lines == std::vector<std::string>{""}) continue;
+        document->line_ending = disk ? disk->line_ending : LineEnding::LF;
+        document->buffer.SetLines(disk ? std::move(disk->lines) : std::vector<std::string>{""});
+        document->is_dirty = false;
+        document->history.Clear();
+        document->ClearSelection();
+        auto* active_cursor = document->ActiveCursorStatePointer();
+        for (size_t pane = 0; pane < workspace_.EditorPaneCount(); ++pane) {
+            if (workspace_.PaneSessionIndex(pane) != index) continue;
+            if (auto* viewport = workspace_.PaneViewport(pane)) {
+                document->SetActiveCursorState(&viewport->CursorState());
+                document->ClearSelection();
+            }
+        }
+        document->SetActiveCursorState(active_cursor);
+    }
+    return first_error;
 }
 
 void DocumentFileController::CloseAllSessions(size_t visible_pane_count) {

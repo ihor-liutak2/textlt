@@ -68,6 +68,7 @@ void GitManager::SetWorkingDirectory(const std::filesystem::path& directory) {
     }
 
     working_directory_ = directory;
+    cached_repository_root_.clear();
     Invalidate();
 }
 
@@ -876,13 +877,16 @@ bool GitManager::IsWorkingTreeRef(const std::string& ref) {
     return Trim(ref).empty() || Trim(ref) == "WORKTREE" || Trim(ref) == "Working tree";
 }
 
-GitManager::CommandResult GitManager::RunGitCommand(const std::vector<std::string>& args) {
+GitManager::CommandResult GitManager::RunGitCommand(
+    const std::vector<std::string>& args, bool stable_locale) {
     // Terminal input belongs to TextLT. Git can still use a credential helper
     // or askpass, but must not read usernames or passwords from our terminal.
 #ifdef _WIN32
     std::string command = "set \"GIT_TERMINAL_PROMPT=0\" && ";
+    if (stable_locale) command += "set \"LC_ALL=C\" && ";
 #else
     std::string command = "GIT_TERMINAL_PROMPT=0 ";
+    if (stable_locale) command += "LC_ALL=C ";
 #endif
     command += GitCommandPrefix();
     for (const std::string& arg : args) {

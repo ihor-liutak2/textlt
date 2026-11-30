@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <iterator>
 #include <locale>
+#include <optional>
 #include <stdexcept>
 #include <regex>
 #include <sstream>
@@ -20,6 +21,7 @@
 #include "ftxui/dom/node.hpp"
 #include "ftxui/screen/terminal.hpp"
 #include "editor_utils.hpp"
+#include "modals/file_operation_popup.hpp"
 #include "ui_button.hpp"
 #include "ui_horizontal_scroll.hpp"
 #include "ui_scrollbar.hpp"
@@ -31,7 +33,7 @@ namespace {
 constexpr int kNamePrefixWidth = 5;
 constexpr int kTypeWidth = 6;
 constexpr int kSizeWidth = 10;
-constexpr int kDetailsMinPanelWidth = 30;
+constexpr int kDetailsMinPanelWidth = 44;
 constexpr int kDoubleClickMinMs = 80;
 constexpr int kDoubleClickMaxMs = 500;
 

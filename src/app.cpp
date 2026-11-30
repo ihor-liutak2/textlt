@@ -406,13 +406,19 @@ TextltApp::TextltApp()
           [this](const std::filesystem::path& path, std::string& error) {
               const bool opened = OpenFile(Utf8FromPath(path), error);
               if (opened) {
-                  FocusEditor();
-                  screen_.PostEvent(ftxui::Event::Custom);
+                  CloseRemoteFilesModal();
               }
               return opened;
           },
           [this](const std::string& text) {
               return clipboard_controller_.WriteText(text);
+          },
+          [this](NotificationType type, std::string message) {
+              switch (type) {
+                  case NotificationType::Success: NotifySuccess(std::move(message)); break;
+                  case NotificationType::Warning: NotifyWarning(std::move(message)); break;
+                  case NotificationType::Error: NotifyError(std::move(message)); break;
+              }
           }),
       git_modal_(
           &current_theme_,
@@ -441,7 +447,26 @@ TextltApp::TextltApp()
           [this](const std::string& text) {
               return clipboard_controller_.WriteText(text);
           },
-          [this] { screen_.PostEvent(ftxui::Event::Custom); }),
+          [this] { screen_.PostEvent(ftxui::Event::Custom); },
+          {
+              [this](const std::filesystem::path& root) {
+                  return document_file_controller_.UnsavedDocumentUnder(root);
+              },
+              [this](const std::filesystem::path& root) {
+                  const auto error = document_file_controller_.RefreshSessionsFromDisk(root);
+                  BindEditorComponentsToWorkspace();
+                  UpdateFileMenuLabels();
+                  if (const auto sidebar = std::static_pointer_cast<SidebarPanel>(sidebar_panel_)) {
+                      sidebar->Refresh();
+                  }
+                  if (!error.empty()) NotifyWarning(error);
+              },
+              [this](NotificationType type, std::string message) {
+                  if (type == NotificationType::Success) NotifySuccess(std::move(message));
+                  else if (type == NotificationType::Warning) NotifyWarning(std::move(message));
+                  else NotifyError(std::move(message));
+              },
+          }),
       tts_modal_(
           &current_theme_,
           &cloud_tts_pipeline_,

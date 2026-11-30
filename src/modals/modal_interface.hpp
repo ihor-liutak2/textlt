@@ -27,6 +27,9 @@ public:
     // This component will receive focus and events when the modal is active.
     virtual ftxui::Component GetMainComponent() = 0;
 
+    // Route input only to the content while it owns a blocking overlay.
+    virtual bool HasExclusiveInput() const { return false; }
+
     // Returns the title of the modal window.
     virtual std::string GetTitle() = 0;
 

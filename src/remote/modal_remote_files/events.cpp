@@ -136,6 +136,22 @@ bool RemoteFilesModalContent::HandlePanelEvent(
 }
 
 bool RemoteFilesModalContent::HandleGlobalContentEvent(ftxui::Event event) {
+    if (pending_operation_ != PendingOperation::None) {
+        if (event == ftxui::Event::Escape) {
+            CancelPendingOperation();
+        } else {
+            popup_container_->OnEvent(std::move(event));
+        }
+        return true;
+    }
+    if (more_menu_->IsOpen()) {
+        more_menu_->OnEvent(std::move(event));
+        if (!more_menu_->IsOpen() && pending_operation_ == PendingOperation::None) {
+            layer_index_ = 0;
+            more_button_->TakeFocus();
+        }
+        return true;
+    }
     if (event == ftxui::Event::F5) {
         CopyActiveToOtherPanel();
         return true;
@@ -152,11 +168,46 @@ bool RemoteFilesModalContent::HandleGlobalContentEvent(ftxui::Event event) {
         StartDelete();
         return true;
     }
-    if (event == ftxui::Event::Escape && pending_operation_ != PendingOperation::None) {
-        CancelPendingOperation();
-        return true;
-    }
     return false;
+}
+
+bool RemoteFilesModalContent::HasExclusiveInput() const {
+    return pending_operation_ != PendingOperation::None || more_menu_->IsOpen();
+}
+
+void RemoteFilesModalContent::OpenMoreMenu() {
+    local_panel_.scrollbar_drag.reset();
+    remote_panel_.scrollbar_drag.reset();
+    const RemoteEntry* entry = SelectedEntry(active_panel_);
+    const bool can_change_entry = entry && !IsParentEntry(*entry);
+    std::vector<ContextMenuComponent::Item> items{
+        {"mkdir", "New Folder  F7", Provider(active_panel_) != nullptr},
+        {"rename", "Rename      F6", can_change_entry},
+        {"delete", "Delete      F8", can_change_entry},
+        {"copy-path", "Copy Path", !Panel(active_panel_).path.empty()},
+        {"cache", "Clear Cache", !cached_remote_files_.empty()},
+        {"error", "Last Error", !error_details_.empty()},
+    };
+    const int menu_x = more_button_box_.x_min - body_box_.x_min;
+    const int menu_y = more_button_box_.y_min - body_box_.y_min - static_cast<int>(items.size()) - 2;
+    more_menu_->Open(menu_x, menu_y, std::move(items));
+    layer_index_ = 2;
+    more_menu_->TakeFocus();
+}
+
+void RemoteFilesModalContent::ExecuteMoreAction(const std::string& action) {
+    layer_index_ = 0;
+    if (action == "mkdir") StartMakeDirectory();
+    else if (action == "rename") StartRename();
+    else if (action == "delete") StartDelete();
+    else if (action == "copy-path") CopySelectedPath();
+    else if (action == "cache") {
+        StartOperation(PendingOperation::ClearCache, active_panel_, {});
+        cancel_button_->TakeFocus();
+    } else if (action == "error") {
+        StartOperation(PendingOperation::ErrorDetails, active_panel_, {});
+        copy_error_button_->TakeFocus();
+    }
 }
 
 int RemoteFilesModalContent::EntryIndexAtMouse(

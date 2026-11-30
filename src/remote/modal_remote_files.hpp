@@ -15,8 +15,10 @@
 #include "ftxui/screen/box.hpp"
 
 #include "file_manager.hpp"
+#include "context_menu_component.hpp"
 #include "modals/modal_interface.hpp"
 #include "modals/modal_window.hpp"
+#include "notification_manager.hpp"
 #include "remote/remote_config_store.hpp"
 #include "remote/remote_entry.hpp"
 #include "remote/remote_dropbox_provider.hpp"
@@ -34,7 +36,7 @@ public:
     using StartDirectoryProvider = std::function<std::filesystem::path()>;
     using OpenLocalFileCallback = std::function<bool(const std::filesystem::path&, std::string&)>;
     using CopyTextCallback = ClipboardController::WriteCallback;
-    using CloseCallback = std::function<void()>;
+    using NotificationCallback = std::function<void(NotificationType, std::string)>;
 
     RemoteFilesModalContent(
         const Theme* theme,
@@ -43,18 +45,16 @@ public:
         StartDirectoryProvider start_directory_provider,
         OpenLocalFileCallback open_local_file,
         CopyTextCallback copy_text,
-        CloseCallback on_close);
+        NotificationCallback notify);
 
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return container_; }
+    bool HasExclusiveInput() const override;
     std::string GetTitle() override { return "Remote Files"; }
     ModalSizePreference GetModalSizePreference() const override;
     ModalFrameStyle GetModalFrameStyle() const override {
         return ModalFrameStyle::TitleInBorder;
     }
-    bool HasCustomFooter() const override { return true; }
-    int GetCustomFooterHeight() const override;
-    ftxui::Element RenderCustomFooter() override;
 
     void Open(std::string preferred_connection_id = {}, bool connect_immediately = false);
     void Close();
@@ -72,6 +72,8 @@ private:
         Delete,
         CopyToRemoteOverwrite,
         CopyToLocalOverwrite,
+        ClearCache,
+        ErrorDetails,
     };
 
     class PanelComponent;
@@ -110,8 +112,10 @@ private:
         ButtonSize size = ButtonSize::Normal);
     ftxui::Component MakePathInput(PanelSide side);
     ftxui::Element RenderPanel(PanelSide side);
-    ftxui::Element RenderEntryRow(PanelSide side, size_t index, bool show_details);
-    ftxui::Element RenderOperationRow();
+    ftxui::Element RenderEntryRow(PanelSide side, size_t index, bool show_details, int name_width);
+    ftxui::Element RenderOperationPopup();
+    ftxui::Element RenderActions();
+    ftxui::Element RenderPathRow(PanelSide side);
     bool HandlePanelEvent(PanelSide side, ftxui::Event event, PanelComponent& component);
     bool HandleScrollbarMouse(PanelSide side, ftxui::Event& event, PanelComponent& component);
     bool HandleGlobalContentEvent(ftxui::Event event);
@@ -121,7 +125,7 @@ private:
     bool EnsureRemoteProvider();
     void ConnectRemote();
     void DisconnectRemote();
-    void LoadPanel(PanelSide side, const std::string& path);
+    bool LoadPanel(PanelSide side, const std::string& path);
     void LoadLocalPathFromInput();
     void LoadRemotePathFromInput();
     void RefreshAll();
@@ -141,14 +145,17 @@ private:
     void UploadLastOpenedRemoteFile();
     void ClearCachedRemoteFiles();
     void CopySelectedPath();
-    void NextConnection();
-    void PreviousConnection();
+    void OpenMoreMenu();
+    void ExecuteMoreAction(const std::string& action);
 
     void StartRename();
     void StartMakeDirectory();
     void StartDelete();
+    void StartOperation(PendingOperation operation, PanelSide side, std::string path);
     void ConfirmPendingOperation();
     void CancelPendingOperation();
+    bool PendingNeedsInput() const;
+    std::string ConnectionId() const;
 
     RemoteEntry* SelectedEntry(PanelSide side);
     const RemoteEntry* SelectedEntry(PanelSide side) const;
@@ -167,8 +174,8 @@ private:
         const std::filesystem::path& local_path,
         const RemoteEntry& remote_entry,
         const RemoteConnectionConfig& config);
-    std::string LastCachedLabel() const;
-    void SetStatus(std::string status, bool is_error = false);
+    void SetStatus(std::string status, bool is_error = false, std::string details = {});
+    void Warn(std::string message);
     void SetPanelStatus(PanelSide side, std::string status, bool is_error = false);
 
     const Theme* theme_ = nullptr;
@@ -177,7 +184,7 @@ private:
     StartDirectoryProvider start_directory_provider_;
     OpenLocalFileCallback open_local_file_;
     CopyTextCallback copy_text_;
-    CloseCallback on_close_;
+    NotificationCallback notify_;
 
     RemoteLocalProvider local_provider_;
     std::unique_ptr<IRemoteProvider> remote_provider_;
@@ -191,13 +198,15 @@ private:
 
     PendingOperation pending_operation_ = PendingOperation::None;
     PanelSide pending_panel_ = PanelSide::Local;
+    std::string pending_path_;
+    std::string pending_connection_id_;
+    std::string pending_error_;
     std::string pending_input_label_;
     std::string pending_input_value_;
     int pending_input_cursor_ = 0;
     RemoteEntry pending_copy_entry_;
     std::string pending_source_details_;
     std::string pending_target_details_;
-    std::string pending_copy_target_path_;
 
     struct CachedRemoteFile {
         std::filesystem::path local_path;
@@ -209,25 +218,15 @@ private:
     std::vector<CachedRemoteFile> cached_remote_files_;
     int last_cached_remote_index_ = -1;
 
-    std::string status_ = "Ready.";
-    bool status_is_error_ = false;
-    std::string error_footer_;
+    std::string error_details_;
 
-    ftxui::Component prev_connection_button_;
-    ftxui::Component next_connection_button_;
     ftxui::Component refresh_button_;
-    ftxui::Component connect_button_;
-    ftxui::Component disconnect_button_;
+    ftxui::Component connection_button_;
     ftxui::Component copy_to_remote_button_;
     ftxui::Component copy_to_local_button_;
     ftxui::Component open_button_;
     ftxui::Component sync_opened_button_;
-    ftxui::Component clear_cache_button_;
-    ftxui::Component copy_path_button_;
-    ftxui::Component mkdir_button_;
-    ftxui::Component rename_button_;
-    ftxui::Component delete_button_;
-    ftxui::Component close_button_;
+    ftxui::Component more_button_;
     ftxui::Component copy_error_button_;
     ftxui::Component local_path_input_;
     ftxui::Component remote_path_input_;
@@ -236,7 +235,13 @@ private:
     ftxui::Component operation_input_;
     ftxui::Component confirm_button_;
     ftxui::Component cancel_button_;
-    ftxui::Component container_inner_;
+    ftxui::Component popup_close_button_;
+    ftxui::Component popup_container_;
+    ftxui::Component browser_container_;
+    std::shared_ptr<ContextMenuComponent> more_menu_;
+    ftxui::Box body_box_;
+    ftxui::Box more_button_box_;
+    int layer_index_ = 0;
     ftxui::Component container_;
 };
 
@@ -245,6 +250,7 @@ public:
     using StartDirectoryProvider = RemoteFilesModalContent::StartDirectoryProvider;
     using OpenLocalFileCallback = RemoteFilesModalContent::OpenLocalFileCallback;
     using CopyTextCallback = RemoteFilesModalContent::CopyTextCallback;
+    using NotificationCallback = RemoteFilesModalContent::NotificationCallback;
 
     RemoteFilesModal(
         const Theme* theme,
@@ -252,7 +258,8 @@ public:
         FileManager* file_manager,
         StartDirectoryProvider start_directory_provider,
         OpenLocalFileCallback open_local_file,
-        CopyTextCallback copy_text);
+        CopyTextCallback copy_text,
+        NotificationCallback notify = {});
 
     ftxui::Component View() const;
     void Open();

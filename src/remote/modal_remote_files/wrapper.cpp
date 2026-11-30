@@ -4,7 +4,8 @@ RemoteFilesModal::RemoteFilesModal(
     FileManager* file_manager,
     StartDirectoryProvider start_directory_provider,
     OpenLocalFileCallback open_local_file,
-    CopyTextCallback copy_text)
+    CopyTextCallback copy_text,
+    NotificationCallback notify)
     : theme_(theme) {
     content_ = std::make_shared<RemoteFilesModalContent>(
         theme_,
@@ -13,9 +14,10 @@ RemoteFilesModal::RemoteFilesModal(
         std::move(start_directory_provider),
         std::move(open_local_file),
         std::move(copy_text),
-        [this] { Close(); });
+        std::move(notify));
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
     modal_->SetBodyFrameScrolling(false);
+    modal_->SetFooterVisible(false);
 }
 
 ftxui::Component RemoteFilesModal::View() const {

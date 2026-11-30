@@ -116,11 +116,6 @@ ftxui::Element FilesModalContent::RenderConfirmOverlay() {
     const auto horizontal_padding = [](Element element) {
         return hbox({text(" "), std::move(element), text(" ")});
     };
-    Element title = hbox({
-        text(" Confirm " + PendingOperationActionLabel() + " ") | bold,
-        filler(),
-        operation_close_button_->Render(),
-    }) | size(WIDTH, GREATER_THAN, 44);
     Elements rows = {
         horizontal_padding(
             paragraph(pending_operation_message_) | color(theme.modal_input_fg)),
@@ -170,12 +165,8 @@ ftxui::Element FilesModalContent::RenderConfirmOverlay() {
         text(" "),
         confirm_cancel_button_->Render(),
     })));
-    return window(title, vbox(std::move(rows))) |
-        size(WIDTH, GREATER_THAN, 44) |
-        size(WIDTH, LESS_THAN, 100) |
-        bgcolor(theme.modal_input_bg) |
-        color(theme.modal_input_fg) |
-        clear_under;
+    return RenderFileOperationPopup(theme, text(" Confirm " + PendingOperationActionLabel() + " "),
+        operation_close_button_->Render(), vbox(std::move(rows)), 44, 100);
 }
 
 ftxui::Element FilesModalContent::RenderEntryList() {
@@ -330,14 +321,7 @@ ftxui::Element FilesModalContent::Render() {
     if (!HasPendingOperation()) {
         return body;
     }
-    return dbox({
-        body,
-        vbox({
-            filler(),
-            hbox({filler(), RenderConfirmOverlay(), filler()}),
-            filler(),
-        }),
-    });
+    return CenterFileOperationPopup(std::move(body), RenderConfirmOverlay());
 }
 
 std::string FilesModalContent::ModeTitle() const {

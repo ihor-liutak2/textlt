@@ -1,6 +1,7 @@
 #include "editor/clipboard_controller.hpp"
 
 #include "modal_files.hpp"
+#include "file_operation_popup.hpp"
 
 #include <algorithm>
 #include <cctype>

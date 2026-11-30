@@ -5,58 +5,50 @@ RemoteFilesModalContent::RemoteFilesModalContent(
     StartDirectoryProvider start_directory_provider,
     OpenLocalFileCallback open_local_file,
     CopyTextCallback copy_text,
-    CloseCallback on_close)
+    NotificationCallback notify)
     : theme_(theme),
       config_store_(config_store),
       file_manager_(file_manager),
       start_directory_provider_(std::move(start_directory_provider)),
       open_local_file_(std::move(open_local_file)),
       copy_text_(std::move(copy_text)),
-      on_close_(std::move(on_close)),
+      notify_(std::move(notify)),
       local_provider_(file_manager) {
     local_panel_.title = "Local";
     remote_panel_.title = "Remote";
 
-    MakeTextButton(prev_connection_button_, "Prev Conn", [this] { PreviousConnection(); },
-        ButtonRole::Navigation, ButtonVariant::AccentEdges, "‹");
-    MakeTextButton(next_connection_button_, "Next Conn", [this] { NextConnection(); },
-        ButtonRole::Navigation, ButtonVariant::AccentEdges, "›");
     MakeTextButton(refresh_button_, "Refresh", [this] { RefreshAll(); },
         ButtonRole::Cancel, ButtonVariant::AccentEdges, "⟳");
-    MakeTextButton(connect_button_, "Connect", [this] { ConnectRemote(); },
-        ButtonRole::Primary, ButtonVariant::AccentEdges);
-    MakeTextButton(disconnect_button_, "Disconnect", [this] { DisconnectRemote(); },
-        ButtonRole::Cancel, ButtonVariant::AccentEdges);
-    MakeTextButton(copy_to_remote_button_, "Copy", [this] { CopyToRemote(); },
+    auto connection_option = ftxui::ButtonOption::Simple();
+    connection_option.label = "Connect";
+    connection_option.on_click = [this] {
+        if (remote_provider_) DisconnectRemote();
+        else ConnectRemote();
+    };
+    connection_option.transform = [this](const ftxui::EntryState& state) {
+        const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+        const auto spec = ButtonSpecFromLabel(remote_provider_ ? "Disconnect" : "Connect",
+            remote_provider_ ? ButtonRole::Cancel : ButtonRole::Primary,
+            ButtonVariant::AccentEdges);
+        return RenderModalFlatButton(theme, spec, state.focused);
+    };
+    connection_button_ = ftxui::Button(connection_option);
+    MakeTextButton(copy_to_remote_button_, "Upload", [this] { CopyToRemote(); },
         ButtonRole::Cancel, ButtonVariant::AccentEdges, "→");
-    MakeTextButton(copy_to_local_button_, "Copy", [this] { CopyToLocal(); },
+    MakeTextButton(copy_to_local_button_, "Download", [this] { CopyToLocal(); },
         ButtonRole::Cancel, ButtonVariant::AccentEdges, "←");
     MakeTextButton(open_button_, "Open", [this] { OpenSelectedFile(); },
         ButtonRole::Primary, ButtonVariant::AccentEdges);
     MakeTextButton(sync_opened_button_, "Sync Last", [this] { UploadLastOpenedRemoteFile(); },
         ButtonRole::Cancel, ButtonVariant::AccentEdges, "↑");
-    MakeTextButton(clear_cache_button_, "Clear Cache", [this] { ClearCachedRemoteFiles(); },
-        ButtonRole::Danger, ButtonVariant::AccentEdges, "!");
-    MakeTextButton(copy_path_button_, "Copy Path", [this] { CopySelectedPath(); },
-        ButtonRole::Cancel, ButtonVariant::AccentEdges, "⧉");
-    MakeTextButton(mkdir_button_, "Mkdir", [this] { StartMakeDirectory(); },
-        ButtonRole::Primary, ButtonVariant::AccentEdges, "+");
-    MakeTextButton(rename_button_, "Rename", [this] { StartRename(); },
-        ButtonRole::Cancel, ButtonVariant::AccentEdges);
-    MakeTextButton(delete_button_, "Delete", [this] { StartDelete(); },
-        ButtonRole::Danger, ButtonVariant::AccentEdges, "!");
-    MakeTextButton(close_button_, "Close", [this] {
-        if (on_close_) {
-            on_close_();
-        }
-    }, ButtonRole::Cancel, ButtonVariant::AccentEdges);
+    MakeTextButton(more_button_, "More", [this] { OpenMoreMenu(); }, ButtonRole::Navigation);
     MakeTextButton(copy_error_button_, "Copy Error", [this] {
-        if (error_footer_.empty()) {
-            SetStatus("No error to copy.");
-            return;
+        if (copy_text_ && copy_text_(error_details_)) {
+            pending_error_.clear();
+            SetStatus("Error copied to clipboard.");
+        } else {
+            pending_error_ = ClipboardController::kWriteFailed;
         }
-        const bool written = copy_text_ && copy_text_(error_footer_);
-        SetStatus(written ? "Error copied to clipboard." : ClipboardController::kWriteFailed, !written);
     }, ButtonRole::Cancel, ButtonVariant::AccentEdges, "⧉");
 
     local_path_input_ = MakePathInput(PanelSide::Local);
@@ -73,20 +65,40 @@ RemoteFilesModalContent::RemoteFilesModalContent(
     operation_option.on_enter = [this] { ConfirmPendingOperation(); };
     operation_option.transform = [this](ftxui::InputState state) {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-        return RemoteDialogInputTransform(theme, std::move(state));
+        return state.element | ftxui::bgcolor(theme.modal_background) |
+            ftxui::color(theme.modal_text_color);
     };
     operation_input_ = ClipboardController::MakeInput(&pending_input_value_, "name", operation_option);
-    MakeTextButton(confirm_button_, "Confirm", [this] { ConfirmPendingOperation(); },
-        ButtonRole::Primary, ButtonVariant::AccentEdges);
+    auto confirm_option = ftxui::ButtonOption::Simple();
+    confirm_option.label = "Confirm";
+    confirm_option.on_click = [this] { ConfirmPendingOperation(); };
+    confirm_option.transform = [this](const ftxui::EntryState& state) {
+        const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+        std::string label = "Confirm";
+        ButtonRole role = ButtonRole::Primary;
+        switch (pending_operation_) {
+            case PendingOperation::Rename: label = "Rename"; break;
+            case PendingOperation::MakeDirectory: label = "Create Folder"; break;
+            case PendingOperation::Delete: label = "Delete"; role = ButtonRole::Danger; break;
+            case PendingOperation::CopyToRemoteOverwrite:
+            case PendingOperation::CopyToLocalOverwrite: label = "Overwrite"; role = ButtonRole::Danger; break;
+            case PendingOperation::ClearCache: label = "Clear Cache"; role = ButtonRole::Danger; break;
+            default: break;
+        }
+        return RenderModalFlatButton(theme,
+            ButtonSpecFromLabel(label, role, ButtonVariant::AccentEdges), state.focused);
+    };
+    confirm_button_ = ftxui::Button(confirm_option);
     MakeTextButton(cancel_button_, "Cancel", [this] { CancelPendingOperation(); },
         ButtonRole::Cancel, ButtonVariant::AccentEdges);
+    popup_close_button_ = MakeFileOperationCloseButton(
+        [this] { return theme_; },
+        [this] { CancelPendingOperation(); });
 
-    container_inner_ = ftxui::Container::Vertical({
+    browser_container_ = ftxui::Container::Vertical({
         ftxui::Container::Horizontal({
             refresh_button_,
-            copy_error_button_,
-            connect_button_,
-            disconnect_button_,
+            ftxui::Maybe(connection_button_, [this] { return !connections_.empty(); }),
         }),
         ftxui::Container::Horizontal({
             local_path_input_,
@@ -96,25 +108,28 @@ RemoteFilesModalContent::RemoteFilesModalContent(
             local_list_component_,
             remote_list_component_,
         }),
-        ftxui::Maybe(ftxui::Container::Horizontal({
-            operation_input_,
-            confirm_button_,
-            cancel_button_,
-        }), [this] { return pending_operation_ != PendingOperation::None; }),
         ftxui::Container::Horizontal({
-            copy_to_remote_button_,
-            copy_to_local_button_,
-            mkdir_button_,
             open_button_,
-            sync_opened_button_,
-            copy_path_button_,
-            rename_button_,
-            delete_button_,
-            clear_cache_button_,
+            ftxui::Maybe(copy_to_remote_button_, [this] { return bool(remote_provider_); }),
+            ftxui::Maybe(copy_to_local_button_, [this] { return bool(remote_provider_); }),
+            more_button_,
+            ftxui::Maybe(sync_opened_button_, [this] { return last_cached_remote_index_ >= 0; }),
         }),
     });
+    popup_container_ = ftxui::Container::Vertical({
+        popup_close_button_,
+        ftxui::Maybe(operation_input_, [this] { return PendingNeedsInput(); }),
+        ftxui::Container::Horizontal({
+            ftxui::Maybe(confirm_button_, [this] { return pending_operation_ != PendingOperation::ErrorDetails; }),
+            ftxui::Maybe(copy_error_button_, [this] { return pending_operation_ == PendingOperation::ErrorDetails; }),
+            cancel_button_,
+        }),
+    });
+    more_menu_ = ftxui::Make<ContextMenuComponent>(
+        theme_ ? *theme_ : FallbackTheme(),
+        [this](const std::string& action) { ExecuteMoreAction(action); }, true);
     container_ = ftxui::CatchEvent(
-        container_inner_,
+        ftxui::Container::Tab({browser_container_, popup_container_, more_menu_}, &layer_index_),
         [this](ftxui::Event event) { return HandleGlobalContentEvent(std::move(event)); });
 }
 
@@ -188,9 +203,6 @@ void RemoteFilesModalContent::Open(
     if (local_list_component_) {
         local_list_component_->TakeFocus();
     }
-    if (!connections_.empty() && !local_panel_.status_is_error) {
-        SetStatus("Remote is disconnected. Press Connect to open the active connection.");
-    }
     if (connect_immediately && !connections_.empty()) {
         ConnectRemote();
     }
@@ -198,6 +210,7 @@ void RemoteFilesModalContent::Open(
 
 void RemoteFilesModalContent::Close() {
     CancelPendingOperation();
+    more_menu_->Close();
     local_panel_.scrollbar_drag.reset();
     remote_panel_.scrollbar_drag.reset();
     local_panel_.entries.clear();
@@ -205,5 +218,5 @@ void RemoteFilesModalContent::Close() {
     local_panel_.entry_labels.clear();
     remote_panel_.entry_labels.clear();
     remote_provider_.reset();
-    SetStatus("Ready.");
+    error_details_.clear();
 }

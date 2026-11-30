@@ -1,7 +1,7 @@
 void RemoteFilesModalContent::ReloadConnections() {
     std::string error;
     if (config_store_ && !config_store_->Load(error)) {
-        SetStatus(error, true);
+        SetStatus("Could not load remote connections.", true, std::move(error));
     }
 
     connections_.clear();
@@ -23,7 +23,7 @@ void RemoteFilesModalContent::ReloadConnections() {
         remote_panel_.path = "/";
         remote_panel_.path_input = "/";
         SetPanelStatus(PanelSide::Remote,
-            "No active remote connection. Open Remote Connections and set one active.", true);
+            "Set an active profile in Remote Connections.");
         return;
     }
     selected_connection_ = 0;
@@ -37,34 +37,30 @@ void RemoteFilesModalContent::ReloadConnections() {
         : connections_.front().remote_root;
     remote_panel_.path_input = remote_panel_.path;
     remote_panel_.path_cursor = static_cast<int>(remote_panel_.path_input.size());
-    SetPanelStatus(PanelSide::Remote, "Disconnected. Press Connect.");
+    SetPanelStatus(PanelSide::Remote, "Select Connect to browse remote files.");
 }
 
 bool RemoteFilesModalContent::EnsureRemoteProvider() {
     if (connections_.empty()) {
         remote_provider_.reset();
-        SetPanelStatus(PanelSide::Remote, "No remote connection configured.", true);
+        Warn("Set an active profile in Remote Connections.");
         return false;
     }
 
     if (!remote_provider_) {
-        SetPanelStatus(PanelSide::Remote, "Disconnected. Press Connect.", true);
-        SetStatus("Remote is disconnected. Press Connect.", true);
+        Warn("Connect before using remote files.");
         return false;
     }
     return true;
 }
 
 void RemoteFilesModalContent::ConnectRemote() {
-    error_footer_.clear();
     if (connections_.empty()) {
         remote_provider_.reset();
-        SetPanelStatus(PanelSide::Remote, "No remote connection configured.", true);
-        SetStatus("No active remote connection to connect.", true);
+        Warn("Set an active profile in Remote Connections.");
         return;
     }
     if (remote_provider_) {
-        SetStatus("Remote connection is already connected.");
         return;
     }
 
@@ -85,46 +81,45 @@ void RemoteFilesModalContent::ConnectRemote() {
     std::string error;
     if (!provider || !provider->Connect(config, error)) {
         remote_provider_.reset();
-        SetPanelStatus(PanelSide::Remote, error.empty() ? "Cannot connect remote provider." : error, true);
-        SetStatus(error.empty() ? "Cannot connect remote provider." : error, true);
+        SetPanelStatus(PanelSide::Remote, "Connection failed. Retry with Connect.", true);
+        SetStatus("Could not connect to " + CurrentConnectionLabel(connections_, selected_connection_) + ".",
+            true, std::move(error));
         return;
     }
     remote_provider_ = std::move(provider);
-    SetPanelStatus(PanelSide::Remote, "Connected active: " + CurrentConnectionLabel(connections_, selected_connection_));
-    SetStatus("Connected: " + CurrentConnectionLabel(connections_, selected_connection_));
-    LoadPanel(PanelSide::Remote, config.remote_root.empty() ? "/" : config.remote_root);
+    if (LoadPanel(PanelSide::Remote, config.remote_root.empty() ? "/" : config.remote_root)) {
+        SetStatus("Connected: " + CurrentConnectionLabel(connections_, selected_connection_));
+    }
 }
 
 void RemoteFilesModalContent::DisconnectRemote() {
-    error_footer_.clear();
+    if (!remote_provider_) return;
     CancelPendingOperation();
-    if (!remote_provider_) {
-        SetStatus("Remote connection is already disconnected.");
-        SetPanelStatus(PanelSide::Remote, "Disconnected. Press Connect.");
-        return;
-    }
     remote_provider_.reset();
     remote_panel_.entries.clear();
     remote_panel_.entry_labels.clear();
     remote_panel_.boxes.clear();
     remote_panel_.selected = 0;
-    SetPanelStatus(PanelSide::Remote, "Disconnected. Press Connect.");
+    SetPanelStatus(PanelSide::Remote, "Select Connect to browse remote files.");
     SetStatus("Remote connection disconnected.");
 }
 
-void RemoteFilesModalContent::LoadPanel(PanelSide side, const std::string& path) {
+bool RemoteFilesModalContent::LoadPanel(PanelSide side, const std::string& path) {
     PanelState& panel = Panel(side);
     IRemoteProvider* provider = Provider(side);
     if (!provider) {
         SetPanelStatus(side, "Provider is not available.", true);
-        return;
+        return false;
     }
 
     std::vector<RemoteEntry> listed;
     std::string error;
     if (!provider->List(path, listed, error)) {
-        SetPanelStatus(side, error.empty() ? "Cannot list directory." : error, true);
-        return;
+        const std::string summary = side == PanelSide::Local
+            ? "Could not list local folder." : "Could not list remote folder.";
+        SetPanelStatus(side, summary, true);
+        SetStatus(summary, true, std::move(error));
+        return false;
     }
 
     panel.path = side == PanelSide::Local ? path : NormalizeRemoteDirectory(path);
@@ -159,7 +154,8 @@ void RemoteFilesModalContent::LoadPanel(PanelSide side, const std::string& path)
     panel.scroll_offset = 0;
     panel.name_scroll_offset = 0;
     panel.scrollbar_drag.reset();
-    SetPanelStatus(side, panel.entries.empty() ? "Directory is empty." : "Ready.");
+    SetPanelStatus(side, listed.empty() ? "Folder is empty." : "");
+    return true;
 }
 
 void RemoteFilesModalContent::LoadLocalPathFromInput() {
@@ -173,15 +169,9 @@ void RemoteFilesModalContent::LoadRemotePathFromInput() {
 }
 
 void RemoteFilesModalContent::RefreshAll() {
-    error_footer_.clear();
-    LoadPanel(PanelSide::Local, local_panel_.path);
-    if (remote_provider_) {
-        LoadPanel(PanelSide::Remote, remote_panel_.path);
-        SetStatus("Refreshed panels.");
-    } else {
-        SetPanelStatus(PanelSide::Remote, "Disconnected. Press Connect.");
-        SetStatus("Refreshed local panel. Remote is disconnected.");
-    }
+    const bool local_ok = LoadPanel(PanelSide::Local, local_panel_.path);
+    const bool remote_ok = !remote_provider_ || LoadPanel(PanelSide::Remote, remote_panel_.path);
+    if (local_ok && remote_ok) SetStatus(remote_provider_ ? "Refreshed both panes." : "Refreshed local files.");
 }
 
 void RemoteFilesModalContent::RefreshActive() {
@@ -242,12 +232,4 @@ void RemoteFilesModalContent::GoParent(PanelSide side) {
     if (!parent.empty() && parent != panel.path) {
         LoadPanel(side, parent);
     }
-}
-
-void RemoteFilesModalContent::NextConnection() {
-    SetStatus("Remote Files uses only the active connection. Change it in Remote Connections.");
-}
-
-void RemoteFilesModalContent::PreviousConnection() {
-    SetStatus("Remote Files uses only the active connection. Change it in Remote Connections.");
 }
