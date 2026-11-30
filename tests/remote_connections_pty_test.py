@@ -129,7 +129,8 @@ def run(binary):
             term.wait_for("Saved profiles")
             assert "draft" not in profiles.read_text()
 
-            term.click(" Set Default ")
+            # The diagnostics-copied notification can briefly cover the footer.
+            term.click_at(term.wait_for(" Set Default "))
             term.wait_for("Default profile: Sandbox Dropbox")
             more(term, "Delete Profile")
             term.wait_for("Another saved profile will become the default.")

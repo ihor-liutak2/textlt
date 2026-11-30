@@ -30,16 +30,17 @@ public:
 
     virtual bool IsAvailable() const = 0;
     virtual bool SupportsReplace() const = 0;
+    virtual const char* ScopeLabel() const = 0;
     virtual std::string UnavailableMessage() const = 0;
     virtual std::uint64_t Version() const = 0;
 
-    // Returns at most `limit` results and sets `truncated` when more matches
-    // exist. Implementations also refresh their own match highlighting.
+    // Returns at most `limit` previews and the exact number of matches.
+    // Implementations retain all ranges for highlighting and replacement.
     virtual std::vector<FindResult> Find(
         const std::string& query,
         const FindOptions& options,
         std::size_t limit,
-        bool& truncated) = 0;
+        std::size_t& total) = 0;
 
     // Moves the target cursor/selection to the indexed match. The index refers
     // to the vector returned by the latest Find() call.
@@ -51,12 +52,10 @@ public:
         const std::string& replacement,
         std::string& error) = 0;
 
-    virtual bool ReplaceAll(
-        const std::string& query,
-        const std::string& replacement,
-        const FindOptions& options,
-        std::size_t& count,
-        std::string& error) = 0;
+    // Applies the ranges from the latest Find() call, not a new query.
+    // Rejects the operation if the caller's reviewed count no longer matches.
+    virtual bool ReplaceAll(const std::string& replacement,
+        std::size_t expected_count, std::string& error) = 0;
 
     virtual void ClearHighlights() = 0;
 };

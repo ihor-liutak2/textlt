@@ -301,18 +301,24 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
         return app_.RunMenuShortcut(event) || HandleFunctionKeyEvent(event);
     }
 
+    if (!event.is_mouse() && event != ftxui::Event::Custom) {
+        const auto command = app_.shortcut_registry_.MatchAction(ShortcutContext::Menu, event);
+        if (command == "edit.find" || command == "edit.replace") return app_.RunCommand(command);
+    }
+
     if (app_.find_panel_open_ && app_.find_replace_panel_) {
-        if (event == ftxui::Event::Escape) {
-            app_.CloseFindPanel();
-            return true;
+        if (event == ftxui::Event::Escape || event == ftxui::Event::F3) {
+            return app_.find_replace_panel_->OnEvent(event);
         }
         if (event.is_mouse()) {
             // Event::mouse() is non-const, so inspect a copy of this event.
             ftxui::Event mouse_event = event;
             const auto& mouse = mouse_event.mouse();
             if (app_.find_replace_panel_->Contains(mouse.x, mouse.y)) {
-                app_.find_panel_focus_ = true;
-                app_.find_replace_panel_->SetFocused(true);
+                if (IsPrimaryMousePress(event)) {
+                    app_.find_panel_focus_ = true;
+                    app_.find_replace_panel_->SetFocused(true);
+                }
                 app_.find_replace_panel_->OnEvent(mouse_event);
                 if (event != ftxui::Event::Custom) {
                     app_.screen_.PostEvent(ftxui::Event::Custom);

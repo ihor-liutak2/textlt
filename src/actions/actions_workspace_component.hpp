@@ -98,13 +98,12 @@ public:
     };
     uint64_t Revision() const;
     std::vector<ActionSearchResult> SearchActions(const std::string& query,
-        bool match_case, bool whole_word, size_t limit, bool& truncated);
+        bool match_case, bool whole_word, size_t limit);
+    size_t ActionSearchMatchCount() const { return action_search_matches_.size(); }
     void ActivateActionSearchResult(size_t index);
     bool ReplaceActionSearchResult(size_t index,
         const std::string& replacement, std::string& error);
-    bool ReplaceAllActionsText(const std::string& query,
-        const std::string& replacement, bool match_case, bool whole_word,
-        size_t& count, std::string& error);
+    bool ReplaceAllActionsText(const std::string& replacement, std::string& error);
     void ClearActionSearchHighlights();
 
 private:

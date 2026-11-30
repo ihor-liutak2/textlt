@@ -6,25 +6,10 @@
             return;
         }
 
-        const std::string needle = search_match_case_ ? query : ToLowerCopy(query);
+        const LiteralMatcher matcher(query, search_match_case_, search_whole_word_);
         for (size_t y = 0; y < session_->lines.size(); ++y) {
-            const std::string& line = session_->lines[y];
-            const std::string searchable_line =
-            search_match_case_ ? line : ToLowerCopy(line);
-            size_t position = searchable_line.find(needle);
-
-            while (position != std::string::npos) {
-                const bool has_word_before =
-                position > 0 && utils::IsWordCharacter(line[position - 1]);
-                const size_t after_match = position + query.size();
-                const bool has_word_after =
-                after_match < line.size() && utils::IsWordCharacter(line[after_match]);
-
-                if (!search_whole_word_ || (!has_word_before && !has_word_after)) {
-                    search_matches_.push_back({position, y, query.size()});
-                }
-
-                position = searchable_line.find(needle, position + query.size());
+            for (const auto [start, length] : matcher.Find(session_->lines[y])) {
+                search_matches_.push_back({start, y, length});
             }
         }
 
@@ -148,8 +133,7 @@
 
     std::vector<EditorComponent::SearchResult> EditorComponent::FindAll(
         const std::string& query, bool match_case, bool whole_word,
-        size_t limit, bool& truncated) {
-        truncated = false;
+        size_t limit) {
         std::vector<SearchResult> results;
         search_matches_.clear();
         current_search_match_ = 0;
@@ -158,36 +142,12 @@
             return results;
         }
 
-        const std::string needle =
-            match_case ? query : ToLowerCopy(query);
+        const LiteralMatcher matcher(query, match_case, whole_word);
         for (size_t y = 0; y < session_->lines.size(); ++y) {
             const std::string& line = session_->lines[y];
-            const std::string searchable_line =
-                match_case ? line : ToLowerCopy(line);
-            size_t position = searchable_line.find(needle);
-            while (position != std::string::npos) {
-                const bool has_word_before = position > 0 &&
-                    utils::IsWordCharacter(line[position - 1]);
-                const size_t after_match = position + needle.size();
-                const bool has_word_after = after_match < line.size() &&
-                    utils::IsWordCharacter(line[after_match]);
-                if (!whole_word || (!has_word_before && !has_word_after)) {
-                    search_matches_.push_back({position, y, needle.size()});
-                    if (results.size() < limit) {
-                        SearchResult result;
-                        result.row = y;
-                        result.column = position;
-                        result.length = needle.size();
-                        result.preview = line;
-                        result.preview_match_start = position;
-                        result.preview_match_length = needle.size();
-                        results.push_back(std::move(result));
-                    } else {
-                        truncated = true;
-                    }
-                }
-                position = searchable_line.find(
-                    needle, position + std::max<size_t>(1, needle.size()));
+            for (const auto [start, length] : matcher.Find(line)) {
+                search_matches_.push_back({start, y, length});
+                if (results.size() < limit) results.push_back({y, start, length, line, start, length});
             }
         }
         return results;
@@ -233,13 +193,8 @@
         return true;
     }
 
-    size_t EditorComponent::ReplaceAllSearchMatches(const std::string& query,
-        const std::string& replacement, bool match_case, bool whole_word) {
-        if (!session_ || session_->read_only || query.empty()) return 0;
-        bool truncated = false;
-        FindAll(query, match_case, whole_word, 1, truncated);
-        if (search_matches_.empty()) return 0;
-        const size_t count = search_matches_.size();
+    void EditorComponent::ReplaceAllSearchMatches(const std::string& replacement) {
+        if (!session_ || session_->read_only || search_matches_.empty()) return;
         SaveSnapshot();
         for (size_t index = search_matches_.size(); index-- > 0;) {
             const SearchMatch& match = search_matches_[index];
@@ -255,5 +210,4 @@
         search_matches_.clear();
         current_search_match_ = 0;
         UpdateScroll();
-        return count;
     }

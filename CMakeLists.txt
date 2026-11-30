@@ -238,6 +238,7 @@ add_executable(textlt
   src/app_notes_actions.cpp
   src/app_actions_actions.cpp
   src/app_find_replace.cpp
+  src/find_replace/literal_matcher.cpp
   src/app_editor_context_menu.cpp
   src/shortcut_key.cpp
   src/shortcut_registry.cpp
@@ -597,6 +598,7 @@ add_executable(textlt_actions_workspace_test
   src/actions/action_serializer.cpp
   src/actions/action_repository.cpp
   src/actions/actions_workspace_component.cpp
+  src/find_replace/literal_matcher.cpp
   src/actions/action_snapshot.cpp
   src/actions/actions_context_menu.cpp
   src/sidebar_component.cpp
@@ -620,6 +622,7 @@ add_executable(textlt_notes_workspace_actions_test
   src/notes/note_session.cpp
   src/notes/notes_context_menu.cpp
   src/notes/notes_workspace_component.cpp
+  src/find_replace/literal_matcher.cpp
   src/editor/clipboard_input.cpp
   src/editor_utils.cpp
   src/theme.cpp
@@ -822,6 +825,11 @@ add_executable(textlt_notification_manager_test
   tests/notification_manager_test.cpp
   src/notification_manager.cpp
 )
+add_executable(textlt_literal_matcher_test
+  tests/literal_matcher_test.cpp
+  src/find_replace/literal_matcher.cpp
+)
+target_include_directories(textlt_literal_matcher_test PRIVATE src)
 target_include_directories(textlt_notification_manager_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
@@ -962,6 +970,10 @@ if(UNIX)
   # included in release packages.
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME textlt_find_replace_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/find_replace_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_find_replace_pty_test PROPERTIES TIMEOUT 30)
     add_test(NAME textlt_git_stash_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/git_stash_pty_test.py $<TARGET_FILE:textlt>)
@@ -1046,6 +1058,7 @@ add_test(NAME textlt_piper_manager_test COMMAND textlt_piper_manager_test)
 add_test(NAME textlt_tts_audio_player_test COMMAND textlt_tts_audio_player_test)
 add_test(NAME textlt_ui_button_test COMMAND textlt_ui_button_test)
 add_test(NAME textlt_notification_manager_test COMMAND textlt_notification_manager_test)
+add_test(NAME textlt_literal_matcher_test COMMAND textlt_literal_matcher_test)
 add_test(NAME textlt_notification_overlay_test COMMAND textlt_notification_overlay_test)
 set_tests_properties(textlt_notification_overlay_test PROPERTIES TIMEOUT 5)
 add_test(NAME textlt_remote_path_test COMMAND textlt_remote_path_test)

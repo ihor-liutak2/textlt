@@ -39,15 +39,15 @@ std::uint64_t EditorFindTarget::Version() const {
 }
 
 std::vector<FindResult> EditorFindTarget::Find(const std::string& query,
-    const FindOptions& options, std::size_t limit, bool& truncated) {
+    const FindOptions& options, std::size_t limit, std::size_t& total) {
     std::vector<FindResult> results;
     auto* editor = Editor();
     if (!editor || !editor->GetSession()) {
-        truncated = false;
+        total = 0;
         return results;
     }
     for (const auto& match : editor->FindAll(query, options.match_case,
-             options.whole_word, limit, truncated)) {
+             options.whole_word, limit)) {
         FindResult result;
         result.key = std::to_string(match.row) + ":" +
             std::to_string(match.column) + ":" + std::to_string(match.length);
@@ -57,6 +57,7 @@ std::vector<FindResult> EditorFindTarget::Find(const std::string& query,
         result.preview_match_length = match.preview_match_length;
         results.push_back(std::move(result));
     }
+    total = editor->SearchMatchCount();
     return results;
 }
 
@@ -74,11 +75,10 @@ bool EditorFindTarget::ReplaceAt(std::size_t index,
     return editor->ReplaceSearchResult(index, replacement, error);
 }
 
-bool EditorFindTarget::ReplaceAll(const std::string& query,
-    const std::string& replacement, const FindOptions& options,
-    std::size_t& count, std::string& error) {
+bool EditorFindTarget::ReplaceAll(const std::string& replacement,
+    std::size_t expected_count, std::string& error) {
     auto* editor = Editor();
-    if (!editor) {
+    if (!editor || !editor->GetSession()) {
         error = "No active document";
         return false;
     }
@@ -86,8 +86,11 @@ bool EditorFindTarget::ReplaceAll(const std::string& query,
         error = "Document is read-only";
         return false;
     }
-    count = editor->ReplaceAllSearchMatches(query, replacement,
-        options.match_case, options.whole_word);
+    if (editor->SearchMatchCount() != expected_count) {
+        error = "Search changed. Review the matches again.";
+        return false;
+    }
+    editor->ReplaceAllSearchMatches(replacement);
     return true;
 }
 

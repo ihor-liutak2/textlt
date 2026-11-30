@@ -37,7 +37,7 @@ in a native C++17 app for Linux, Windows, and macOS.</p>
   - Single-click cursor repositioning and side-panel file manager navigation.
 - **Smart Code Commenting:** Context-aware line/block comment toggling via `Ctrl + /` that dynamically inserts language-specific prefixes (`//`, `#`, `--`) aligned cleanly before the first non-whitespace character.
 - **Native Viewport Scroller & Scrollbar:** Custom right-aligned vertical TUI Scrollbar indicating precise location markers. Viewport bounds are dynamically calculated, reserving space for status indicators and input panel obstructions.
-- **Split Find & Replace Panels:** Dedicated bottom overlay UI regions for real-time text matching (`Ctrl+F`) and variable replacement (`Ctrl+R`) with color-blended highlighting.
+- **Find & Replace Sidebar:** Search the current document, note, or Actions page (`Ctrl+F`), or open replacement controls (`Ctrl+R`). Review the exact match count before applying Replace All.
 - **Modern Layout Foundations:** Soft Tabs framework supporting configurable space injections (`2` or `4`), dynamic line jumping (`Ctrl+G`), and transaction-safe atomic Undo/Redo historical snapshots.
 
 ---

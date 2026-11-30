@@ -1369,15 +1369,12 @@ int main() {
     Check(copied == "hotfix content");
     Check(ActionsWorkspaceModalTestAccess::RenderText(workspace, 100, 60).find(
         "hotfix content") != std::string::npos);
-    bool search_truncated = false;
-    auto tab_matches = workspace.SearchActions("Release", true, false, 10,
-        search_truncated);
-    Check(!search_truncated && tab_matches.size() == 1);
+    auto tab_matches = workspace.SearchActions("Release", true, false, 10);
+    Check(workspace.ActionSearchMatchCount() == 1 && tab_matches.size() == 1);
     Check(tab_matches.front().field == ActionField::Caption);
     Check(tab_matches.front().tab_index == 1);
     Check(tab_matches.front().label.find("tab 2") != std::string::npos);
-    tab_matches = workspace.SearchActions("release content", true, false, 10,
-        search_truncated);
+    tab_matches = workspace.SearchActions("release content", true, false, 10);
     Check(tab_matches.size() == 1);
     Check(tab_matches.front().field == ActionField::Content);
     Check(tab_matches.front().tab_index == 1);
@@ -1398,6 +1395,23 @@ int main() {
     workspace.NewGroup();
     Check(ActionsWorkspaceModalTestAccess::NewGroupDialogOpen(workspace));
     Check(workspace.OnEvent(ftxui::Event::Escape));
+
+    const auto find_path = root / "find-replace.json";
+    ActionsDocument find_document;
+    find_document.groups.push_back({"find-group", "Find group", std::nullopt, false, {
+        {"find-page", "Find page", {ActionItem::WithTabs("find-item", "Example", {
+            {"One", "Straße", false}, {"Two", "STRASSE", false},
+        })}},
+    }});
+    Check(ActionSerializer::Save(find_path, find_document, error));
+    ActionsWorkspaceComponent find_workspace(nullptr, {}, {}, {}, find_path);
+    find_workspace.SelectPage("find-group", "find-page");
+    const auto find_results = find_workspace.SearchActions("strasse", false, true, 1);
+    Check(find_results.size() == 1 && find_workspace.ActionSearchMatchCount() == 2);
+    Check(find_workspace.ReplaceAllActionsText("road", error));
+    Check(ActionSerializer::Load(find_path, find_document, error));
+    const auto& replaced_tabs = find_document.groups[0].pages[0].items[0].tabs;
+    Check(replaced_tabs[0].content == "road" && replaced_tabs[1].content == "road");
 
     const auto auto_pages_path = root / "automatic-pages.json";
     ActionsDocument auto_pages;

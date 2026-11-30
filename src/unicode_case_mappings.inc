@@ -2,7 +2,7 @@
 // Generated from Python str.upper() and str.lower() for each Unicode code point.
 // Consecutive entries with the same offset are grouped into ranges with stride 1 or 2.
 
-constexpr CaseRange kUpperRanges[] = {
+inline constexpr CaseRange kUpperRanges[] = {
     {0x0061, 0x007A, 1, -32},
     {0x00B5, 0x00B5, 1, 743},
     {0x00E0, 0x00F6, 1, -32},
@@ -204,7 +204,7 @@ constexpr CaseRange kUpperRanges[] = {
     {0x1E922, 0x1E943, 1, -34},
 };
 
-constexpr SpecialCase kUpperSpecialCases[] = {
+inline constexpr SpecialCase kUpperSpecialCases[] = {
     {0x00DF, "\x53\x53"},
     {0x0149, "\xCA\xBC\x4E"},
     {0x01F0, "\x4A\xCC\x8C"},
@@ -309,7 +309,7 @@ constexpr SpecialCase kUpperSpecialCases[] = {
     {0xFB17, "\xD5\x84\xD4\xBD"},
 };
 
-constexpr CaseRange kLowerRanges[] = {
+inline constexpr CaseRange kLowerRanges[] = {
     {0x0041, 0x005A, 1, 32},
     {0x00C0, 0x00D6, 1, 32},
     {0x00D8, 0x00DE, 1, 32},
@@ -498,6 +498,6 @@ constexpr CaseRange kLowerRanges[] = {
     {0x1E900, 0x1E921, 1, 34},
 };
 
-constexpr SpecialCase kLowerSpecialCases[] = {
+inline constexpr SpecialCase kLowerSpecialCases[] = {
     {0x0130, "\x69\xCC\x87"},
 };

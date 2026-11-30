@@ -94,12 +94,11 @@ namespace textlt {
             size_t preview_match_length = 0;
         };
         std::vector<SearchResult> FindAll(const std::string& query,
-            bool match_case, bool whole_word, size_t limit, bool& truncated);
+            bool match_case, bool whole_word, size_t limit);
         void ActivateSearchResult(size_t index);
         bool ReplaceSearchResult(size_t index, const std::string& replacement,
             std::string& error);
-        size_t ReplaceAllSearchMatches(const std::string& query,
-            const std::string& replacement, bool match_case, bool whole_word);
+        void ReplaceAllSearchMatches(const std::string& replacement);
         void SetSearchOptions(bool match_case, bool whole_word);
         std::optional<std::pair<size_t, size_t>> FindMatchingBracket() const;
 

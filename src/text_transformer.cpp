@@ -1,4 +1,5 @@
 #include "text_transformer.hpp"
+#include "unicode_case.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -40,82 +41,7 @@ std::pair<Position, Position> OrderedSelection(Position anchor,
     return {anchor, cursor};
 }
 
-bool DecodeUtf8At(const std::string& value,
-                  size_t offset,
-                  std::uint32_t& codepoint,
-                  size_t& length) {
-    if (offset >= value.size()) {
-        return false;
-    }
-
-    const unsigned char first = static_cast<unsigned char>(value[offset]);
-    if (first < 0x80) {
-        codepoint = first;
-        length = 1;
-        return true;
-    }
-
-    size_t expected = 0;
-    if ((first & 0xE0) == 0xC0) {
-        codepoint = first & 0x1F;
-        expected = 2;
-    } else if ((first & 0xF0) == 0xE0) {
-        codepoint = first & 0x0F;
-        expected = 3;
-    } else if ((first & 0xF8) == 0xF0) {
-        codepoint = first & 0x07;
-        expected = 4;
-    } else {
-        codepoint = first;
-        length = 1;
-        return false;
-    }
-
-    if (offset + expected > value.size()) {
-        codepoint = first;
-        length = 1;
-        return false;
-    }
-
-    for (size_t index = 1; index < expected; ++index) {
-        const unsigned char next = static_cast<unsigned char>(value[offset + index]);
-        if ((next & 0xC0) != 0x80) {
-            codepoint = first;
-            length = 1;
-            return false;
-        }
-        codepoint = (codepoint << 6) | (next & 0x3F);
-    }
-
-    constexpr std::uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
-    if (codepoint < minimum[expected] || codepoint > 0x10FFFF ||
-        (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
-        length = 1;
-        return false;
-    }
-    length = expected;
-    return true;
-}
-
-std::string EncodeUtf8(std::uint32_t codepoint) {
-    std::string output;
-    if (codepoint <= 0x7F) {
-        output.push_back(static_cast<char>(codepoint));
-    } else if (codepoint <= 0x7FF) {
-        output.push_back(static_cast<char>(0xC0 | ((codepoint >> 6) & 0x1F)));
-        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-    } else if (codepoint <= 0xFFFF) {
-        output.push_back(static_cast<char>(0xE0 | ((codepoint >> 12) & 0x0F)));
-        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-    } else {
-        output.push_back(static_cast<char>(0xF0 | ((codepoint >> 18) & 0x07)));
-        output.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
-        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-    }
-    return output;
-}
+using unicode::DecodeUtf8At;
 
 bool IsAsciiLower(std::uint32_t codepoint) {
     return codepoint >= 'a' && codepoint <= 'z';
@@ -146,48 +72,12 @@ bool IsUnicodeWordCharacter(std::uint32_t codepoint) {
            IsCyrillicLower(codepoint) || IsCyrillicUpper(codepoint);
 }
 
-struct CaseRange {
-    std::uint32_t first;
-    std::uint32_t last;
-    std::uint32_t stride;
-    int offset;
-};
-
-struct SpecialCase {
-    std::uint32_t codepoint;
-    std::string_view replacement;
-};
-
-#include "unicode_case_mappings.inc"
-
-template <size_t RangeCount, size_t SpecialCount>
-bool AppendCaseMapping(std::string& output, std::uint32_t codepoint,
-                       const CaseRange (&ranges)[RangeCount],
-                       const SpecialCase (&special)[SpecialCount]) {
-    const auto range = std::lower_bound(std::begin(ranges), std::end(ranges), codepoint,
-        [](const CaseRange& entry, std::uint32_t value) { return entry.last < value; });
-    if (range != std::end(ranges) && codepoint >= range->first &&
-        (codepoint - range->first) % range->stride == 0) {
-        const auto mapped = static_cast<std::uint32_t>(
-            static_cast<int>(codepoint) + range->offset);
-        output += EncodeUtf8(mapped);
-        return true;
-    }
-
-    const auto entry = std::lower_bound(std::begin(special), std::end(special), codepoint,
-        [](const SpecialCase& item, std::uint32_t value) { return item.codepoint < value; });
-    if (entry == std::end(special) || entry->codepoint != codepoint) return false;
-    output += entry->replacement;
-    return true;
-}
-
 bool AppendChangedCase(std::string& output, std::uint32_t codepoint, CaseMode mode) {
-    if (mode != CaseMode::Upper &&
-        AppendCaseMapping(output, codepoint, kLowerRanges, kLowerSpecialCases)) {
+    if (mode != CaseMode::Upper && unicode::AppendLower(output, codepoint)) {
         return true;
     }
     return mode != CaseMode::Lower &&
-        AppendCaseMapping(output, codepoint, kUpperRanges, kUpperSpecialCases);
+        unicode::AppendUpper(output, codepoint);
 }
 
 size_t CodepointStartAtOrBefore(const std::string& value, size_t offset) {

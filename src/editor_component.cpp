@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "editor_utils.hpp"
+#include "find_replace/literal_matcher.hpp"
 #include "syntax_highlighter.hpp"
 #include "text_transformer.hpp"
 

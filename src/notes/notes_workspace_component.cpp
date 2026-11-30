@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "editor_utils.hpp"
+#include "find_replace/literal_matcher.hpp"
 #include "ftxui/component/event.hpp"
 #include "ftxui/component/mouse.hpp"
 #include "ftxui/screen/string.hpp"
@@ -274,44 +275,29 @@ uint64_t NotesWorkspaceComponent::NoteRevision() const {
 
 std::vector<NotesWorkspaceComponent::NoteSearchResult>
 NotesWorkspaceComponent::SearchNote(const std::string& query,
-    bool match_case, bool whole_word, size_t limit, bool& truncated) {
-    truncated = false;
+    bool match_case, bool whole_word, size_t limit) {
     note_search_matches_.clear();
     note_search_active_ = 0;
     std::vector<NoteSearchResult> results;
     auto* note = session_.Note();
     if (!editing_ || !note || query.empty()) return results;
 
-    const std::string needle = match_case ? query : Lower(query);
+    const LiteralMatcher matcher(query, match_case, whole_word);
     for (size_t block_index = 0; block_index < note->blocks.size(); ++block_index) {
         const NoteBlock& block = note->blocks[block_index];
         const std::string text = BlockText(block);
-        if (text.empty()) continue;
-        const std::string searchable = match_case ? text : Lower(text);
-        size_t position = searchable.find(needle);
-        while (position != std::string::npos) {
-            const bool word_before = position > 0 &&
-                textlt::utils::IsWordCharacter(text[position - 1]);
-            const size_t after = position + needle.size();
-            const bool word_after = after < text.size() &&
-                textlt::utils::IsWordCharacter(text[after]);
-            if (!whole_word || (!word_before && !word_after)) {
-                NoteSearchResult match;
-                match.block = block_index;
-                match.byte = position;
-                match.length = needle.size();
+        for (const auto [start, length] : matcher.Find(text)) {
+            NoteSearchResult match;
+            match.block = block_index;
+            match.byte = start;
+            match.length = length;
+            note_search_matches_.push_back(match);
+            if (results.size() < limit) {
                 match.preview = text;
-                match.preview_match_start = position;
-                match.preview_match_length = needle.size();
-                note_search_matches_.push_back(match);
-                if (results.size() < limit) {
-                    results.push_back(std::move(match));
-                } else {
-                    truncated = true;
-                }
+                match.preview_match_start = start;
+                match.preview_match_length = length;
+                results.push_back(std::move(match));
             }
-            position = searchable.find(
-                needle, position + std::max<size_t>(1, needle.size()));
         }
     }
     return results;
@@ -351,25 +337,19 @@ bool NotesWorkspaceComponent::ReplaceNoteSearchResult(size_t index,
     }
     note_search_matches_.clear();
     note_search_active_ = 0;
-    TouchAndSave();
+    if (!Save(error)) {
+        error = "Note edited but not saved: " + error;
+        return false;
+    }
     return true;
 }
 
-bool NotesWorkspaceComponent::ReplaceAllNoteText(const std::string& query,
-    const std::string& replacement, bool match_case, bool whole_word,
-    size_t& count, std::string& error) {
-    count = 0;
+bool NotesWorkspaceComponent::ReplaceAllNoteText(
+    const std::string& replacement, std::string& error) {
     if (!editing_ || !session_.Note()) {
         error = "Open a note in edit mode to replace text";
         return false;
     }
-    if (query.empty()) {
-        error = "Enter text to replace";
-        return false;
-    }
-    bool truncated = false;
-    SearchNote(query, match_case, whole_word,
-        static_cast<size_t>(-1), truncated);
     if (note_search_matches_.empty()) return true;
     std::vector<NoteTextRange> ranges;
     ranges.reserve(note_search_matches_.size());
@@ -380,10 +360,12 @@ bool NotesWorkspaceComponent::ReplaceAllNoteText(const std::string& query,
         error = "Could not replace matches";
         return false;
     }
-    count = ranges.size();
     note_search_matches_.clear();
     note_search_active_ = 0;
-    TouchAndSave();
+    if (!Save(error)) {
+        error = "Note edited but not saved: " + error;
+        return false;
+    }
     return true;
 }
 

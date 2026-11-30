@@ -114,13 +114,12 @@ public:
     uint64_t NoteRevision() const;
     const NoteDocument* EditingNote() const { return editing_ ? session_.Note() : nullptr; }
     std::vector<NoteSearchResult> SearchNote(const std::string& query,
-        bool match_case, bool whole_word, size_t limit, bool& truncated);
+        bool match_case, bool whole_word, size_t limit);
+    size_t NoteSearchMatchCount() const { return note_search_matches_.size(); }
     void ActivateNoteSearchResult(size_t index);
     bool ReplaceNoteSearchResult(size_t index, const std::string& replacement,
         std::string& error);
-    bool ReplaceAllNoteText(const std::string& query,
-        const std::string& replacement, bool match_case, bool whole_word,
-        size_t& count, std::string& error);
+    bool ReplaceAllNoteText(const std::string& replacement, std::string& error);
     void ClearNoteSearchHighlights();
 
 private:

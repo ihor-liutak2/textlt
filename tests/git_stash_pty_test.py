@@ -25,7 +25,8 @@ def create(term, message):
     term.click(" New ")
     term.wait_for("[x] Include untracked files")
     term.send(message)
-    term.click(" Create ")
+    # Earlier stash notifications can cover this button until they expire.
+    term.click_at(term.wait_for(" Create "))
     term.wait_for("Stash created.")
 
 

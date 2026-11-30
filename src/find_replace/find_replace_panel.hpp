@@ -53,8 +53,8 @@ public:
 
 private:
     enum class Field {
-        FindTab,
-        ReplaceTab,
+        Close,
+        ToggleReplace,
         MatchCase,
         WholeWord,
         Query,
@@ -64,19 +64,26 @@ private:
         ReplaceInput,
         Replace,
         ReplaceAll,
+        ConfirmReplaceAll,
+        CancelReplaceAll,
         Results,
     };
 
     std::vector<Field> FocusOrder() const;
+    bool IsEnabled(Field field) const;
     void CycleFocus(int direction);
     void FocusField(Field field);
     void OnQueryChanged();
     void OnReplacementChanged();
     void EnsureSelectedVisible();
+    void UpdateResultViewport();
     void MoveSelection(int delta, bool activate = true);
     void ActivateSelected();
     void ReplaceSelected();
-    void ReplaceAll();
+    void BeginReplaceAll();
+    void ConfirmReplaceAll();
+    void CancelReplaceAll();
+    bool HasCurrentSnapshot() const;
     void ClearQuery();
     void ToggleMatchCase();
     void ToggleWholeWord();
@@ -86,9 +93,9 @@ private:
     bool HandleFieldKey(ftxui::Event event, std::string& value, std::size_t& cursor,
         bool& select_all, bool query_field);
     bool HandleKey(ftxui::Event event);
-    void CycleTab();
+    void ToggleReplace();
 
-    ftxui::Element RenderTabs();
+    ftxui::Element RenderHeader();
     ftxui::Element RenderOptions();
     ftxui::Element RenderQueryField();
     ftxui::Element RenderReplacementField(const char* placeholder);
@@ -113,11 +120,13 @@ private:
     std::size_t query_cursor_ = 0;
     bool query_select_all_ = false;
     std::string replacement_;
+    std::string feedback_;
     std::size_t replacement_cursor_ = 0;
     bool replacement_select_all_ = false;
 
     std::vector<FindResult> results_;
-    bool truncated_ = false;
+    std::size_t total_matches_ = 0;
+    bool confirming_replace_all_ = false;
     std::size_t selected_ = 0;
     bool activated_ = false;
     std::size_t result_scroll_ = 0;
@@ -129,8 +138,8 @@ private:
 
     // Hitboxes.
     ftxui::Box panel_box_;
-    ftxui::Box find_tab_box_;
-    ftxui::Box replace_tab_box_;
+    ftxui::Box close_box_;
+    ftxui::Box toggle_replace_box_;
     ftxui::Box match_case_box_;
     ftxui::Box whole_word_box_;
     ftxui::Box query_box_;
@@ -140,6 +149,8 @@ private:
     ftxui::Box replacement_box_;
     ftxui::Box replace_box_;
     ftxui::Box replace_all_box_;
+    ftxui::Box confirm_replace_all_box_;
+    ftxui::Box cancel_replace_all_box_;
     ftxui::Box results_view_box_;
     std::vector<ftxui::Box> result_row_boxes_;
     std::size_t result_slice_start_ = 0;

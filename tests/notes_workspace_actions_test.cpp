@@ -655,6 +655,23 @@ void TestNoteNotifications(const std::filesystem::path& root) {
     unblock_writes();
 }
 
+void TestFindReplace(const std::filesystem::path& root) {
+    using namespace textlt::notes;
+    NotesWorkspaceComponent workspace(nullptr, {}, {}, root);
+    workspace.NewNote();
+    auto& session = NotesWorkspaceActionsTestAccess::Session(workspace);
+    Expect(session.Insert("Straße STRASSE"), "Insert Unicode search fixture");
+    const auto results = workspace.SearchNote("strasse", false, true, 1);
+    Expect(results.size() == 1 && workspace.NoteSearchMatchCount() == 2,
+        "Notes should count matches beyond the preview limit");
+    std::string error;
+    Expect(workspace.ReplaceAllNoteText("road", error) &&
+        BlockText(session.Note()->blocks.front()) == "road road" && !session.Dirty(),
+        "Notes should replace and save every cached match");
+    Expect(session.Undo() && BlockText(session.Note()->blocks.front()) == "Straße STRASSE",
+        "Notes should undo a bulk replacement in one step");
+}
+
 } // namespace
 
 int main() {
@@ -667,6 +684,7 @@ int main() {
     fs::remove_all(root, cleanup_error);
     TestNotesContextMenu(root / "context-menu");
     TestNoteNotifications(root / "notifications");
+    TestFindReplace(root / "find-replace");
 
     NotesWorkspaceComponent component(
         nullptr, [](const std::string&) {},

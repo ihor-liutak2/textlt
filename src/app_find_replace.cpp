@@ -64,7 +64,7 @@ void TextltApp::OpenFindPanel(bool replace_tab, std::optional<std::string> query
     if (!target || !target->IsAvailable()) {
         active_action_ = target ? target->UnavailableMessage()
                                 : "Find is unavailable";
-        screen_.PostEvent(ftxui::Event::Custom);
+        NotifyWarning(active_action_);
         return;
     }
 
@@ -72,15 +72,6 @@ void TextltApp::OpenFindPanel(bool replace_tab, std::optional<std::string> query
     find_panel_focus_ = true;
     sidebar_has_focus_ = false;
     SyncFindPanelTarget();
-
-    target = find_replace_panel_->Target();
-    if (!target || !target->IsAvailable()) {
-        find_panel_open_ = false;
-        active_action_ = target ? target->UnavailableMessage()
-                                : "Find is unavailable";
-        screen_.PostEvent(ftxui::Event::Custom);
-        return;
-    }
 
     find_replace_panel_->Open(replace_tab ? FindReplaceTab::Replace
                                           : FindReplaceTab::Find, std::move(query));

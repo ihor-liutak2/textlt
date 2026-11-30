@@ -30,15 +30,15 @@ std::uint64_t ActionsFindTarget::Version() const {
 }
 
 std::vector<FindResult> ActionsFindTarget::Find(const std::string& query,
-    const FindOptions& options, std::size_t limit, bool& truncated) {
+    const FindOptions& options, std::size_t limit, std::size_t& total) {
     std::vector<FindResult> results;
     auto* actions = Actions();
     if (!actions || !actions->HasSelectedPage()) {
-        truncated = false;
+        total = 0;
         return results;
     }
     for (const auto& match : actions->SearchActions(query, options.match_case,
-             options.whole_word, limit, truncated)) {
+             options.whole_word, limit)) {
         FindResult result;
         result.key = match.item_id + ":" +
             std::to_string(static_cast<int>(match.field)) + ":" +
@@ -49,6 +49,7 @@ std::vector<FindResult> ActionsFindTarget::Find(const std::string& query,
         result.preview_match_length = match.preview_match_length;
         results.push_back(std::move(result));
     }
+    total = actions->ActionSearchMatchCount();
     return results;
 }
 
@@ -66,16 +67,18 @@ bool ActionsFindTarget::ReplaceAt(std::size_t index,
     return actions->ReplaceActionSearchResult(index, replacement, error);
 }
 
-bool ActionsFindTarget::ReplaceAll(const std::string& query,
-    const std::string& replacement, const FindOptions& options,
-    std::size_t& count, std::string& error) {
+bool ActionsFindTarget::ReplaceAll(const std::string& replacement,
+    std::size_t expected_count, std::string& error) {
     auto* actions = Actions();
     if (!actions) {
         error = UnavailableMessage();
         return false;
     }
-    return actions->ReplaceAllActionsText(query, replacement, options.match_case,
-        options.whole_word, count, error);
+    if (actions->ActionSearchMatchCount() != expected_count) {
+        error = "Search changed. Review the matches again.";
+        return false;
+    }
+    return actions->ReplaceAllActionsText(replacement, error);
 }
 
 void ActionsFindTarget::ClearHighlights() {

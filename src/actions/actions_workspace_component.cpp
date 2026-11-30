@@ -6,6 +6,7 @@
 #include <cctype>
 #include <exception>
 
+#include "find_replace/literal_matcher.hpp"
 #include "ftxui/component/animation.hpp"
 #include "ftxui/component/component.hpp"
 #include "ftxui/component/component_options.hpp"
@@ -125,19 +126,6 @@ ftxui::Element ExtendHeaderBackground(ftxui::Element scrollbar,
     const std::shared_ptr<std::vector<int>>& header_rows, ftxui::Color color) {
     return std::make_shared<HeaderBackgroundNode>(
         std::move(scrollbar), header_rows, color);
-}
-
-bool IsWordCharacter(char character) {
-    const unsigned char value = static_cast<unsigned char>(character);
-    return std::isalnum(value) != 0 || character == '_';
-}
-
-std::string LowerCopy(std::string value) {
-    std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char character) {
-            return static_cast<char>(std::tolower(character));
-        });
-    return value;
 }
 
 std::pair<size_t, size_t> LineBounds(const std::string& text, size_t offset) {
@@ -669,41 +657,33 @@ uint64_t ActionsWorkspaceComponent::Revision() const {
 
 std::vector<ActionsWorkspaceComponent::ActionSearchResult>
 ActionsWorkspaceComponent::SearchActions(const std::string& query,
-    bool match_case, bool whole_word, size_t limit, bool& truncated) {
-    truncated = false;
+    bool match_case, bool whole_word, size_t limit) {
     action_search_matches_.clear();
     action_search_active_ = 0;
     std::vector<ActionSearchResult> results;
     const ActionPage* page = SelectedPage();
     if (!page || query.empty()) return results;
 
-    const std::string needle = match_case ? query : LowerCopy(query);
+    const LiteralMatcher matcher(query, match_case, whole_word);
     auto scan = [&](const ActionItem& item, const std::string& text,
                     ActionField field, int tab_index,
                     const std::string& title_prefix) {
-        if (text.empty()) return;
-        const std::string searchable = match_case ? text : LowerCopy(text);
-        size_t position = searchable.find(needle);
-        while (position != std::string::npos) {
-            const bool word_before = position > 0 &&
-                IsWordCharacter(text[position - 1]);
-            const size_t after = position + needle.size();
-            const bool word_after = after < text.size() &&
-                IsWordCharacter(text[after]);
-            if (!whole_word || (!word_before && !word_after)) {
-                ActionSearchResult match;
-                match.item_id = item.id;
-                match.field = field;
-                match.tab_index = tab_index;
-                match.byte = position;
-                match.length = needle.size();
+        for (const auto [start, length] : matcher.Find(text)) {
+            ActionSearchResult match;
+            match.item_id = item.id;
+            match.field = field;
+            match.tab_index = tab_index;
+            match.byte = start;
+            match.length = length;
+            action_search_matches_.push_back(match);
+            if (results.size() < limit) {
                 match.label = title_prefix;
                 if (field == ActionField::Content) {
-                    const auto bounds = LineBounds(text, position);
+                    const auto bounds = LineBounds(text, start);
                     match.preview = text.substr(
                         bounds.first, bounds.second - bounds.first);
-                    match.preview_match_start = position - bounds.first;
-                    match.preview_match_length = needle.size();
+                    match.preview_match_start = start - bounds.first;
+                    match.preview_match_length = length;
                     if (tab_index >= 0 &&
                         static_cast<size_t>(tab_index) < item.tabs.size() &&
                         item.tabs[static_cast<size_t>(tab_index)].hide_text) {
@@ -713,18 +693,11 @@ ActionsWorkspaceComponent::SearchActions(const std::string& query,
                     }
                 } else {
                     match.preview = text;
-                    match.preview_match_start = position;
-                    match.preview_match_length = needle.size();
+                    match.preview_match_start = start;
+                    match.preview_match_length = length;
                 }
-                action_search_matches_.push_back(match);
-                if (results.size() < limit) {
-                    results.push_back(std::move(match));
-                } else {
-                    truncated = true;
-                }
+                results.push_back(std::move(match));
             }
-            position = searchable.find(
-                needle, position + std::max<size_t>(1, needle.size()));
         }
     };
 
@@ -791,16 +764,7 @@ bool ActionsWorkspaceComponent::ReplaceActionSearchResult(size_t index,
 }
 
 bool ActionsWorkspaceComponent::ReplaceAllActionsText(
-    const std::string& query, const std::string& replacement, bool match_case,
-    bool whole_word, size_t& count, std::string& error) {
-    count = 0;
-    if (query.empty()) {
-        error = "Enter text to replace";
-        return false;
-    }
-    bool truncated = false;
-    SearchActions(query, match_case, whole_word,
-        static_cast<size_t>(-1), truncated);
+    const std::string& replacement, std::string& error) {
     if (action_search_matches_.empty()) return true;
     std::vector<ActionTextEdit> edits;
     edits.reserve(action_search_matches_.size());
@@ -822,9 +786,8 @@ bool ActionsWorkspaceComponent::ReplaceAllActionsText(
     NormalizeSelection();
     action_search_matches_.clear();
     action_search_active_ = 0;
-    count = applied;
     if (groups_changed_) groups_changed_();
-    Notify("Replaced " + std::to_string(count) + " action matches");
+    Notify("Replaced " + std::to_string(applied) + " action matches");
     return true;
 }
 

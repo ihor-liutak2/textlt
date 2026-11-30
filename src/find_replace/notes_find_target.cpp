@@ -36,15 +36,15 @@ std::uint64_t NotesFindTarget::Version() const {
 }
 
 std::vector<FindResult> NotesFindTarget::Find(const std::string& query,
-    const FindOptions& options, std::size_t limit, bool& truncated) {
+    const FindOptions& options, std::size_t limit, std::size_t& total) {
     std::vector<FindResult> results;
     auto* notes = Notes();
     if (!notes || !notes->IsEditing()) {
-        truncated = false;
+        total = 0;
         return results;
     }
     for (const auto& match : notes->SearchNote(query, options.match_case,
-             options.whole_word, limit, truncated)) {
+             options.whole_word, limit)) {
         FindResult result;
         result.key = std::to_string(match.block) + ":" +
             std::to_string(match.byte) + ":" + std::to_string(match.length);
@@ -54,6 +54,7 @@ std::vector<FindResult> NotesFindTarget::Find(const std::string& query,
         result.preview_match_length = match.preview_match_length;
         results.push_back(std::move(result));
     }
+    total = notes->NoteSearchMatchCount();
     return results;
 }
 
@@ -71,16 +72,18 @@ bool NotesFindTarget::ReplaceAt(std::size_t index,
     return notes->ReplaceNoteSearchResult(index, replacement, error);
 }
 
-bool NotesFindTarget::ReplaceAll(const std::string& query,
-    const std::string& replacement, const FindOptions& options,
-    std::size_t& count, std::string& error) {
+bool NotesFindTarget::ReplaceAll(const std::string& replacement,
+    std::size_t expected_count, std::string& error) {
     auto* notes = Notes();
     if (!notes) {
         error = UnavailableMessage();
         return false;
     }
-    return notes->ReplaceAllNoteText(query, replacement, options.match_case,
-        options.whole_word, count, error);
+    if (notes->NoteSearchMatchCount() != expected_count) {
+        error = "Search changed. Review the matches again.";
+        return false;
+    }
+    return notes->ReplaceAllNoteText(replacement, error);
 }
 
 void NotesFindTarget::ClearHighlights() {

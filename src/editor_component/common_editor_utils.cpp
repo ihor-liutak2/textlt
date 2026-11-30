@@ -63,15 +63,6 @@
             return !std::isalnum(previous) && previous != '_';
         }
 
-        // Returns a lowercase copy of the provided string
-        std::string ToLowerCopy(std::string value) {
-            for (char& character : value) {
-                character = static_cast<char>(
-                    std::tolower(static_cast<unsigned char>(character)));
-            }
-            return value;
-        }
-
         bool IsBracketIgnoredStyle(SyntaxHighlighter::Style style) {
             return style == SyntaxHighlighter::Style::String ||
                 style == SyntaxHighlighter::Style::Comment;

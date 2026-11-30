@@ -27,6 +27,12 @@ bool IsPrimaryPress(ftxui::Event event) {
         event.mouse().motion == ftxui::Mouse::Pressed;
 }
 
+bool ContainsPoint(const ftxui::Box& box, int x, int y) {
+    return box.x_min <= box.x_max && box.y_min <= box.y_max && box.Contain(x, y);
+}
+
+constexpr ftxui::Box kNoHitbox{0, -1, 0, -1};
+
 bool IsWheel(ftxui::Event event) {
     return event.is_mouse() &&
         (event.mouse().button == ftxui::Mouse::WheelUp ||
@@ -151,6 +157,7 @@ FindReplacePanel::FindReplacePanel(const Theme* theme, StatusCallback status,
 
 void FindReplacePanel::SetTarget(FindTarget* target) {
     if (target_ == target) return;
+    if (open_ && target_) target_->ClearHighlights();
     target_ = target;
     have_snapshot_ = false;
     activated_ = false;
@@ -180,7 +187,8 @@ void FindReplacePanel::Close() {
     focused_ = false;
     if (target_) target_->ClearHighlights();
     results_.clear();
-    truncated_ = false;
+    total_matches_ = 0;
+    confirming_replace_all_ = false;
     selected_ = 0;
     result_scroll_ = 0;
     activated_ = false;
@@ -194,15 +202,15 @@ void FindReplacePanel::SetFocused(bool focused) {
 }
 
 bool FindReplacePanel::Contains(int x, int y) const {
-    return panel_box_.x_min <= panel_box_.x_max &&
-        panel_box_.y_min <= panel_box_.y_max &&
-        panel_box_.Contain(x, y);
+    return ContainsPoint(panel_box_, x, y);
 }
 
 void FindReplacePanel::Refresh() {
+    CancelReplaceAll();
+    feedback_.clear();
     const std::size_t previous_selection = selected_;
     results_.clear();
-    truncated_ = false;
+    total_matches_ = 0;
     selected_ = 0;
     result_scroll_ = 0;
     activated_ = false;
@@ -218,7 +226,7 @@ void FindReplacePanel::Refresh() {
         target_->ClearHighlights();
         return;
     }
-    results_ = target_->Find(query_, options_, kFindResultLimit, truncated_);
+    results_ = target_->Find(query_, options_, kFindResultLimit, total_matches_);
     if (results_.empty()) {
         selected_ = 0;
         return;
@@ -229,15 +237,18 @@ void FindReplacePanel::Refresh() {
 
 void FindReplacePanel::Tick() {
     if (!open_ || !target_) return;
-    const bool available = target_->IsAvailable();
-    const std::uint64_t version = target_->Version();
-    if (!have_snapshot_ || available != known_available_ || version != known_version_) {
-        Refresh();
-    }
+    if (!HasCurrentSnapshot()) Refresh();
+}
+
+bool FindReplacePanel::HasCurrentSnapshot() const {
+    return have_snapshot_ && target_ && target_->IsAvailable() == known_available_ &&
+        target_->Version() == known_version_;
 }
 
 void FindReplacePanel::Report(const std::string& message) {
+    feedback_ = message;
     if (status_) status_(message);
+    RequestRedraw();
 }
 
 void FindReplacePanel::RequestRedraw() {
@@ -246,11 +257,11 @@ void FindReplacePanel::RequestRedraw() {
 
 std::vector<FindReplacePanel::Field> FindReplacePanel::FocusOrder() const {
     std::vector<Field> order = {
-        Field::FindTab,
-        Field::ReplaceTab,
+        Field::ToggleReplace,
+        Field::Close,
+        Field::Query,
         Field::MatchCase,
         Field::WholeWord,
-        Field::Query,
         Field::Clear,
         Field::Previous,
         Field::Next,
@@ -259,26 +270,47 @@ std::vector<FindReplacePanel::Field> FindReplacePanel::FocusOrder() const {
         order.push_back(Field::ReplaceInput);
         order.push_back(Field::Replace);
         order.push_back(Field::ReplaceAll);
+        order.push_back(Field::CancelReplaceAll);
+        order.push_back(Field::ConfirmReplaceAll);
     }
     order.push_back(Field::Results);
+    order.erase(std::remove_if(order.begin(), order.end(),
+        [this](Field field) { return !IsEnabled(field); }), order.end());
     return order;
+}
+
+bool FindReplacePanel::IsEnabled(Field field) const {
+    switch (field) {
+        case Field::Clear: return !query_.empty();
+        case Field::Previous:
+        case Field::Next:
+        case Field::Results: return !results_.empty();
+        case Field::ReplaceInput:
+            return tab_ == FindReplaceTab::Replace && target_ && target_->SupportsReplace();
+        case Field::Replace:
+        case Field::ReplaceAll:
+            return IsEnabled(Field::ReplaceInput) && !results_.empty() &&
+                !confirming_replace_all_;
+        case Field::ConfirmReplaceAll:
+        case Field::CancelReplaceAll:
+            return tab_ == FindReplaceTab::Replace && confirming_replace_all_;
+        default: return true;
+    }
 }
 
 void FindReplacePanel::CycleFocus(int direction) {
     const std::vector<Field> order = FocusOrder();
     if (order.empty()) return;
     const auto found = std::find(order.begin(), order.end(), focus_);
-    int index = found == order.end() ? 0 : static_cast<int>(found - order.begin());
+    int index = found == order.end() ? (direction > 0 ? -1 : 0)
+        : static_cast<int>(found - order.begin());
     index = (index + direction + static_cast<int>(order.size())) %
         static_cast<int>(order.size());
     FocusField(order[static_cast<std::size_t>(index)]);
 }
 
 void FindReplacePanel::FocusField(Field field) {
-    focus_ = field;
-    if (field == Field::ReplaceInput && tab_ != FindReplaceTab::Replace) {
-        tab_ = FindReplaceTab::Replace;
-    }
+    if (IsEnabled(field)) focus_ = field;
 }
 
 void FindReplacePanel::OnQueryChanged() {
@@ -292,11 +324,14 @@ void FindReplacePanel::OnQueryChanged() {
 }
 
 void FindReplacePanel::OnReplacementChanged() {
+    CancelReplaceAll();
+    feedback_.clear();
     replacement_cursor_ = std::min(replacement_cursor_, replacement_.size());
     RequestRedraw();
 }
 
 void FindReplacePanel::EnsureSelectedVisible() {
+    UpdateResultViewport();
     if (results_.empty()) {
         selected_ = 0;
         result_scroll_ = 0;
@@ -311,6 +346,16 @@ void FindReplacePanel::EnsureSelectedVisible() {
     }
     const std::size_t max_scroll =
         results_.size() > page ? results_.size() - page : 0;
+    result_scroll_ = std::min(result_scroll_, max_scroll);
+}
+
+void FindReplacePanel::UpdateResultViewport() {
+    const int height = results_view_box_.y_max - results_view_box_.y_min + 1;
+    if (height > 0) {
+        result_visible_rows_ = static_cast<std::size_t>(std::max(1, height / kResultRowHeight));
+    }
+    const auto max_scroll = results_.size() > result_visible_rows_
+        ? results_.size() - result_visible_rows_ : 0;
     result_scroll_ = std::min(result_scroll_, max_scroll);
 }
 
@@ -357,56 +402,62 @@ void FindReplacePanel::ToggleWholeWord() {
 }
 
 void FindReplacePanel::ReplaceSelected() {
-    if (!target_) return;
-    if (!target_->IsAvailable()) {
-        Report(target_->UnavailableMessage());
-        return;
-    }
-    if (!target_->SupportsReplace()) {
-        Report("Replace is unavailable for this target");
-        return;
-    }
-    if (results_.empty()) {
-        Report("No match to replace");
+    if (!IsEnabled(Field::Replace)) return;
+    if (!HasCurrentSnapshot()) {
+        Refresh();
+        Report("Search changed. Review the matches again.");
         return;
     }
     const std::size_t index = std::min(selected_, results_.size() - 1);
     std::string error;
     if (!target_->ReplaceAt(index, replacement_, error)) {
+        Refresh();
         Report(error.empty() ? "Could not replace match" : error);
         return;
     }
     Refresh();
     activated_ = false;
     Report("Replaced 1 match");
+}
+
+void FindReplacePanel::BeginReplaceAll() {
+    if (!IsEnabled(Field::ReplaceAll)) return;
+    if (!HasCurrentSnapshot()) {
+        Refresh();
+        Report("Search changed. Review the matches again.");
+        return;
+    }
+    confirming_replace_all_ = true;
+    feedback_.clear();
+    focus_ = Field::CancelReplaceAll;
     RequestRedraw();
 }
 
-void FindReplacePanel::ReplaceAll() {
-    if (!target_) return;
-    if (!target_->IsAvailable()) {
-        Report(target_->UnavailableMessage());
+void FindReplacePanel::ConfirmReplaceAll() {
+    if (!IsEnabled(Field::ConfirmReplaceAll)) return;
+    CancelReplaceAll();
+    if (!HasCurrentSnapshot() || !IsEnabled(Field::ReplaceAll)) {
+        Refresh();
+        Report("Search changed. Review the matches again.");
         return;
     }
-    if (!target_->SupportsReplace()) {
-        Report("Replace is unavailable for this target");
-        return;
-    }
-    if (query_.empty()) {
-        Report("Enter text to replace");
-        return;
-    }
-    std::size_t count = 0;
+    const std::size_t count = total_matches_;
     std::string error;
-    if (!target_->ReplaceAll(query_, replacement_, options_, count, error)) {
+    if (!target_->ReplaceAll(replacement_, count, error)) {
+        Refresh();
         Report(error.empty() ? "Could not replace matches" : error);
         return;
     }
     Refresh();
-    activated_ = false;
-    Report(count == 0 ? "No matches to replace"
-                      : "Replaced " + std::to_string(count) + " matches");
-    RequestRedraw();
+    Report("Replaced " + std::to_string(count) + (count == 1 ? " match" : " matches"));
+}
+
+void FindReplacePanel::CancelReplaceAll() {
+    if (!confirming_replace_all_) return;
+    confirming_replace_all_ = false;
+    if (focus_ == Field::ConfirmReplaceAll || focus_ == Field::CancelReplaceAll) {
+        focus_ = Field::ReplaceAll;
+    }
 }
 
 bool FindReplacePanel::HandleFieldKey(ftxui::Event event, std::string& value,
@@ -490,7 +541,12 @@ bool FindReplacePanel::HandleFieldKey(ftxui::Event event, std::string& value,
 bool FindReplacePanel::HandleKey(ftxui::Event event) {
     if (event == ftxui::Event::F1) return false;
     if (event == ftxui::Event::Escape) {
-        if (close_) close_();
+        if (confirming_replace_all_) {
+            CancelReplaceAll();
+            RequestRedraw();
+        } else if (close_) {
+            close_();
+        }
         return true;
     }
     if (event == ftxui::Event::Tab) {
@@ -510,7 +566,7 @@ bool FindReplacePanel::HandleKey(ftxui::Event event) {
     }
 
     const bool query_field = focus_ == Field::Query;
-    const bool replacement_field = focus_ == Field::ReplaceInput;
+    const bool replacement_field = focus_ == Field::ReplaceInput && IsEnabled(focus_);
     if (query_field) {
         if (event == ftxui::Event::ArrowDown || event == ftxui::Event::Return) {
             if (!results_.empty()) {
@@ -541,12 +597,13 @@ bool FindReplacePanel::HandleKey(ftxui::Event event) {
         MoveSelection(event == ftxui::Event::ArrowUp ? -1 : 1);
         return true;
     }
-    if (event == ftxui::Event::Return || event.is_character()) {
-        const bool space = event.input() == " ";
+    if ((event == ftxui::Event::Return || event.input() == " ") && IsEnabled(focus_)) {
         switch (focus_) {
-            case Field::FindTab:
-            case Field::ReplaceTab:
-                CycleTab();
+            case Field::Close:
+                if (close_) close_();
+                return true;
+            case Field::ToggleReplace:
+                ToggleReplace();
                 return true;
             case Field::MatchCase:
                 ToggleMatchCase();
@@ -567,38 +624,39 @@ bool FindReplacePanel::HandleKey(ftxui::Event event) {
                 ReplaceSelected();
                 return true;
             case Field::ReplaceAll:
-                ReplaceAll();
+                BeginReplaceAll();
+                return true;
+            case Field::ConfirmReplaceAll:
+                ConfirmReplaceAll();
+                return true;
+            case Field::CancelReplaceAll:
+                CancelReplaceAll();
+                RequestRedraw();
                 return true;
             case Field::Results:
                 ActivateSelected();
                 return true;
             default:
-                if (space) return true;
                 break;
-        }
-    }
-    if (event == ftxui::Event::ArrowLeft || event == ftxui::Event::ArrowRight) {
-        if (focus_ == Field::FindTab || focus_ == Field::ReplaceTab) {
-            CycleTab();
-            return true;
         }
     }
     return true;
 }
 
-void FindReplacePanel::CycleTab() {
+void FindReplacePanel::ToggleReplace() {
+    CancelReplaceAll();
+    feedback_.clear();
     tab_ = tab_ == FindReplaceTab::Find
         ? FindReplaceTab::Replace : FindReplaceTab::Find;
-    if (tab_ == FindReplaceTab::Find && focus_ == Field::ReplaceInput) {
-        focus_ = Field::Query;
-    }
     RequestRedraw();
 }
 
 void FindReplacePanel::HandleMouse(ftxui::Event event) {
     const auto& mouse = event.mouse();
+    const auto hit = [&](const ftxui::Box& box) { return ContainsPoint(box, mouse.x, mouse.y); };
     if (IsWheel(event)) {
-        if (results_view_box_.Contain(mouse.x, mouse.y)) {
+        if (hit(results_view_box_)) {
+            UpdateResultViewport();
             const int delta = mouse.button == ftxui::Mouse::WheelUp ? -3 : 3;
             int next = static_cast<int>(result_scroll_) + delta;
             const std::size_t page = std::max<std::size_t>(1, result_visible_rows_);
@@ -612,29 +670,26 @@ void FindReplacePanel::HandleMouse(ftxui::Event event) {
     }
     if (!IsPrimaryPress(event)) return;
 
-    if (find_tab_box_.Contain(mouse.x, mouse.y)) {
-        tab_ = FindReplaceTab::Find;
-        focus_ = Field::FindTab;
-        RequestRedraw();
+    if (hit(close_box_)) {
+        if (close_) close_();
         return;
     }
-    if (replace_tab_box_.Contain(mouse.x, mouse.y)) {
-        tab_ = FindReplaceTab::Replace;
-        focus_ = Field::ReplaceTab;
-        RequestRedraw();
+    if (hit(toggle_replace_box_)) {
+        FocusField(Field::ToggleReplace);
+        ToggleReplace();
         return;
     }
-    if (match_case_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(match_case_box_)) {
         focus_ = Field::MatchCase;
         ToggleMatchCase();
         return;
     }
-    if (whole_word_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(whole_word_box_)) {
         focus_ = Field::WholeWord;
         ToggleWholeWord();
         return;
     }
-    if (query_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(query_box_)) {
         const auto now = std::chrono::steady_clock::now();
         const bool double_click = last_clicked_field_ == Field::Query &&
             now - last_field_click_ <= std::chrono::milliseconds(kDoubleClickMs);
@@ -651,22 +706,21 @@ void FindReplacePanel::HandleMouse(ftxui::Event event) {
         RequestRedraw();
         return;
     }
-    if (clear_box_.Contain(mouse.x, mouse.y)) {
-        focus_ = Field::Clear;
+    if (hit(clear_box_) && IsEnabled(Field::Clear)) {
         ClearQuery();
         return;
     }
-    if (previous_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(previous_box_) && IsEnabled(Field::Previous)) {
         focus_ = Field::Previous;
         MoveSelection(-1);
         return;
     }
-    if (next_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(next_box_) && IsEnabled(Field::Next)) {
         focus_ = Field::Next;
         MoveSelection(1);
         return;
     }
-    if (replacement_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(replacement_box_) && IsEnabled(Field::ReplaceInput)) {
         const auto now = std::chrono::steady_clock::now();
         const bool double_click = last_clicked_field_ == Field::ReplaceInput &&
             now - last_field_click_ <= std::chrono::milliseconds(kDoubleClickMs);
@@ -683,18 +737,27 @@ void FindReplacePanel::HandleMouse(ftxui::Event event) {
         RequestRedraw();
         return;
     }
-    if (replace_box_.Contain(mouse.x, mouse.y)) {
+    if (hit(replace_box_) && IsEnabled(Field::Replace)) {
         focus_ = Field::Replace;
         ReplaceSelected();
         return;
     }
-    if (replace_all_box_.Contain(mouse.x, mouse.y)) {
-        focus_ = Field::ReplaceAll;
-        ReplaceAll();
+    if (hit(replace_all_box_) && IsEnabled(Field::ReplaceAll)) {
+        BeginReplaceAll();
         return;
     }
+    if (hit(cancel_replace_all_box_) && IsEnabled(Field::CancelReplaceAll)) {
+        CancelReplaceAll();
+        RequestRedraw();
+        return;
+    }
+    if (hit(confirm_replace_all_box_) && IsEnabled(Field::ConfirmReplaceAll)) {
+        ConfirmReplaceAll();
+        return;
+    }
+    if (!hit(results_view_box_)) return;
     for (std::size_t i = 0; i < result_row_boxes_.size(); ++i) {
-        if (result_row_boxes_[i].Contain(mouse.x, mouse.y)) {
+        if (hit(result_row_boxes_[i])) {
             selected_ = result_slice_start_ + i;
             EnsureSelectedVisible();
             focus_ = Field::Results;
@@ -708,33 +771,22 @@ bool FindReplacePanel::OnEvent(ftxui::Event event) {
     if (!open_) return false;
     if (event.is_mouse()) {
         if (!Contains(event.mouse().x, event.mouse().y)) return false;
-        focused_ = true;
+        if (IsPrimaryPress(event)) focused_ = true;
         HandleMouse(std::move(event));
         return true;
     }
     return HandleKey(std::move(event));
 }
 
-ftxui::Element FindReplacePanel::RenderTabs() {
+ftxui::Element FindReplacePanel::RenderHeader() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    auto tab = [&](const char* label, FindReplaceTab value, ftxui::Box& box) {
-        const bool selected = tab_ == value;
-        Element element = text(std::string(" ") + label + " ") |
-            color(selected ? theme.button_selected_fg : theme.modal_text_color);
-        if (selected) {
-            element = element | bgcolor(theme.button_selected_bg) | bold;
-        }
-        if (focused_ && focus_ == (value == FindReplaceTab::Find
-                ? Field::FindTab : Field::ReplaceTab)) {
-            element = element | bold;
-        }
-        return element | reflect(box);
-    };
     return hbox({
-        tab("Find", FindReplaceTab::Find, find_tab_box_),
-        text(" "),
-        tab("Replace", FindReplaceTab::Replace, replace_tab_box_),
+        text(" Find") | bold | color(theme.modal_accent),
+        filler(),
+        RenderButton(tab_ == FindReplaceTab::Replace ? "− Replace" : "+ Replace",
+            Field::ToggleReplace) | reflect(toggle_replace_box_),
+        RenderButton("×", Field::Close) | reflect(close_box_),
     });
 }
 
@@ -757,13 +809,11 @@ ftxui::Element FindReplacePanel::RenderOption(const std::string& label,
 
 ftxui::Element FindReplacePanel::RenderOptions() {
     using namespace ftxui;
-    return vbox({
-        hbox({RenderOption("Match Case", options_.match_case, Field::MatchCase) |
-                  reflect(match_case_box_),
-              filler()}),
-        hbox({RenderOption("Whole Word", options_.whole_word, Field::WholeWord) |
-                  reflect(whole_word_box_),
-              filler()}),
+    return hbox({
+        RenderOption("Match case", options_.match_case, Field::MatchCase) |
+            reflect(match_case_box_),
+        RenderOption("Whole word", options_.whole_word, Field::WholeWord) |
+            reflect(whole_word_box_),
     });
 }
 
@@ -789,7 +839,7 @@ ftxui::Element FindReplacePanel::RenderButton(const std::string& label,
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     Element element = text(" " + label + " ") |
         color(enabled ? theme.modal_text_color : theme.button_disabled_fg);
-    if (focused_ && focus_ == field) {
+    if (enabled && focused_ && focus_ == field) {
         element = element | bgcolor(theme.button_focused_bg) |
             color(theme.button_focused_fg) | bold;
     }
@@ -811,12 +861,11 @@ ftxui::Element FindReplacePanel::RenderResults() {
     } else if (results_.empty()) {
         rows.push_back(text(" No matches") | dim | color(theme.gutter));
     } else {
-        EnsureSelectedVisible();
         const std::size_t page = std::max<std::size_t>(1, result_visible_rows_);
         const std::size_t start = std::min(result_scroll_, results_.size() - 1);
-        const std::size_t end = std::min(results_.size(), start + page + 2);
+        const std::size_t end = std::min(results_.size(), start + page + 1);
         result_slice_start_ = start;
-        result_row_boxes_.assign(end - start, {});
+        result_row_boxes_.assign(end - start, kNoHitbox);
         for (std::size_t index = start; index < end; ++index) {
             const FindResult& result = results_[index];
             const bool selected = index == selected_;
@@ -854,50 +903,64 @@ ftxui::Element FindReplacePanel::Render() {
 
     const bool replace_tab = tab_ == FindReplaceTab::Replace;
     const bool target_available = target_ && target_->IsAvailable();
-    const bool replace_enabled = target_available && target_->SupportsReplace();
+    UpdateResultViewport();
+    replacement_box_ = replace_box_ = replace_all_box_ =
+        confirm_replace_all_box_ = cancel_replace_all_box_ = kNoHitbox;
 
     std::string count_label;
     if (!query_.empty() && target_available) {
-        count_label = std::to_string(results_.size());
-        if (truncated_) count_label += "+";
-        count_label += results_.size() == 1 ? " match" : " matches";
+        count_label = std::to_string(total_matches_);
+        count_label += total_matches_ == 1 ? " match" : " matches";
     }
 
     Elements layout;
-    layout.push_back(RenderTabs());
-    layout.push_back(separator() | color(theme.gutter));
-    layout.push_back(RenderOptions());
-    layout.push_back(separator() | color(theme.gutter));
-    layout.push_back(text(" Find") | bold | color(theme.modal_accent));
+    layout.push_back(RenderHeader());
+    if (target_) layout.push_back(text(std::string(" ") + target_->ScopeLabel()) |
+        color(theme.modal_text_color) | dim);
     layout.push_back(RenderQueryField());
+    layout.push_back(RenderOptions());
     layout.push_back(hbox({
-        RenderButton("Clear", Field::Clear) | reflect(clear_box_),
-        text(" "),
-        RenderButton("Prev", Field::Previous) | reflect(previous_box_),
-        text(" "),
-        RenderButton("Next", Field::Next) | reflect(next_box_),
         filler(),
+        RenderButton("Clear", Field::Clear, IsEnabled(Field::Clear)) | reflect(clear_box_),
+        RenderButton("Prev", Field::Previous, IsEnabled(Field::Previous)) | reflect(previous_box_),
+        RenderButton("Next", Field::Next, IsEnabled(Field::Next)) | reflect(next_box_),
     }));
 
     if (replace_tab) {
-        layout.push_back(separator() | color(theme.gutter));
-        layout.push_back(text(" Replace") | bold | color(theme.modal_accent));
-        layout.push_back(RenderReplacementField("Replacement"));
-        layout.push_back(hbox({
-            RenderButton("Replace", Field::Replace, replace_enabled) |
-                reflect(replace_box_),
-            text(" "),
-            RenderButton("All", Field::ReplaceAll, replace_enabled) |
-                reflect(replace_all_box_),
-            filler(),
-        }));
+        if (target_available && !IsEnabled(Field::ReplaceInput)) {
+            layout.push_back(text(" Read-only: find only") | color(theme.gutter));
+        } else if (IsEnabled(Field::ReplaceInput)) {
+            layout.push_back(RenderReplacementField("Replacement"));
+            if (confirming_replace_all_) {
+                layout.push_back(text(std::string(replacement_.empty() ? " Delete " : " Replace ") +
+                    count_label + "?") | bold | color(theme.modal_accent));
+                layout.push_back(hbox({
+                    RenderButton("Cancel", Field::CancelReplaceAll) | reflect(cancel_replace_all_box_),
+                    RenderButton("Apply", Field::ConfirmReplaceAll) | reflect(confirm_replace_all_box_),
+                    filler(),
+                }));
+            } else {
+                layout.push_back(hbox({
+                    RenderButton("Replace", Field::Replace, IsEnabled(Field::Replace)) |
+                        reflect(replace_box_),
+                    RenderButton("Replace All", Field::ReplaceAll, IsEnabled(Field::ReplaceAll)) |
+                        reflect(replace_all_box_),
+                    filler(),
+                }));
+            }
+        }
     }
 
     layout.push_back(separator() | color(theme.gutter));
-    layout.push_back(hbox({
-        text(" " + count_label) | dim | color(theme.gutter) | xflex,
-        truncated_ ? text("100+ ") | color(theme.syntax_keyword) : text(""),
-    }));
+    if (!count_label.empty()) layout.push_back(text(" " + count_label) | dim | color(theme.gutter));
+    if (total_matches_ > results_.size()) {
+        layout.push_back(text(" Showing first " + std::to_string(results_.size())) |
+            color(theme.modal_text_color) | dim);
+    }
+    if (!feedback_.empty()) {
+        layout.push_back(paragraph(" " + feedback_) | color(theme.modal_text_color) |
+            size(HEIGHT, LESS_THAN, 3));
+    }
     layout.push_back(RenderResults() | yflex);
 
     return vbox(std::move(layout)) | bgcolor(theme.background) |
