@@ -345,18 +345,23 @@ bool TextltApp::ConfirmFilesModalAction(
             notes_workspace_component_);
         if (!workspace) {
             error = "Notes workspace is not available.";
-            return false;
+        } else {
+            try {
+                std::vector<notes::NoteBlock> blocks;
+                if (notes::ReadMarkdownNote(path, blocks, error)) {
+                    success = workspace->ImportNote(
+                        Utf8FromPath(path.stem()), std::move(blocks), error);
+                }
+            } catch (const std::exception& exception) {
+                error = exception.what();
+            }
         }
-        std::vector<notes::NoteBlock> blocks;
-        if (!notes::ReadMarkdownNote(path, blocks, error)) return false;
-        try {
-            success = workspace->ImportNote(
-                Utf8FromPath(path.stem()), std::move(blocks), error);
-        } catch (const std::exception& exception) {
-            error = std::string("Markdown import failed: ") + exception.what();
-            return false;
+        if (success) {
+            active_action_ = "Imported " + Utf8FromPath(path.filename()) + " into Notes";
+            NotifySuccess(active_action_);
+        } else {
+            NotifyError(error.empty() ? "Markdown import failed." : "Markdown import failed: " + error);
         }
-        if (success) active_action_ = "Imported " + Utf8FromPath(path.filename()) + " into Notes";
     } else if (mode == FilesModalMode::OpenFolder) {
         success = OpenWorkspaceFolder(path, error);
     } else if (mode == FilesModalMode::SelectDirectory) {

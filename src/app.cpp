@@ -591,6 +591,9 @@ TextltApp::TextltApp()
     menu_bar_->RefreshShortcutLabels();
     InitializeProjects();
 
+    const auto notify = [this](NotificationType type, std::string message) {
+        notifications_.Add(type, std::move(message));
+    };
     notes_workspace_component_ = ftxui::Make<notes::NotesWorkspaceComponent>(
         &current_theme_,
         [this](const std::string& message) {
@@ -600,6 +603,7 @@ TextltApp::TextltApp()
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); });
     auto notes_component = std::static_pointer_cast<notes::NotesWorkspaceComponent>(
         notes_workspace_component_);
+    notes_component->SetOperationNotificationCallback(notify);
     notes_component->SetClipboardReader([this](ClipboardController::PasteCallback deliver) {
         clipboard_controller_.ReadText(std::move(deliver));
     });
@@ -615,9 +619,6 @@ TextltApp::TextltApp()
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
         [this] { RefreshActionsSidebar(); });
     auto actions_component = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_);
-    const auto notify = [this](NotificationType type, std::string message) {
-        notifications_.Add(type, std::move(message));
-    };
     actions_component->SetOperationNotificationCallback(notify);
     actions_component->SetClipboardReader([this](ClipboardController::PasteCallback deliver) {
         clipboard_controller_.ReadText(std::move(deliver));

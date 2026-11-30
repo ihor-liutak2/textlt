@@ -262,6 +262,11 @@ bool NotesWorkspaceComponent::DetachProjectGroup(
 
 void NotesWorkspaceComponent::Notify(const std::string& message) { save_status_ = message; if (on_status_) on_status_(message); }
 
+void NotesWorkspaceComponent::Notify(NotificationType type, const std::string& message) {
+    Notify(message);
+    if (notify_operation_) notify_operation_(type, message);
+}
+
 uint64_t NotesWorkspaceComponent::NoteRevision() const {
     const auto* note = session_.Note();
     return note ? note->revision : 0;
@@ -528,7 +533,7 @@ void NotesWorkspaceComponent::StartRenameSection() {
     const SidebarEntry& entry = sidebar_entries_[selected_sidebar_];
     if (entry.kind != SidebarEntryKind::Section) return;
     if (entry.project) {
-        Notify("Project groups cannot be renamed; keep the group as General first.");
+        Notify(NotificationType::Warning, "Project groups cannot be renamed; keep the group as General first.");
         return;
     }
     editing_section_id_ = entry.id;
@@ -552,12 +557,12 @@ void NotesWorkspaceComponent::DeleteSelectedSection() {
     const SidebarEntry entry = sidebar_entries_[selected_sidebar_];
     if (entry.kind != SidebarEntryKind::Section) return;
     if (entry.project) {
-        Notify("Project groups cannot be deleted; keep the group as General first.");
+        Notify(NotificationType::Warning, "Project groups cannot be deleted; keep the group as General first.");
         return;
     }
     std::string error;
     if (!repository_.DeleteSection(entry.id, error)) {
-        Notify("Group delete failed: " + error);
+        Notify(NotificationType::Error, "Group delete failed: " + error);
         return;
     }
     selected_section_id_.clear();
@@ -565,7 +570,7 @@ void NotesWorkspaceComponent::DeleteSelectedSection() {
     selected_sidebar_ = 0;
     RebuildSidebar();
     RebuildVisibleNotes();
-    Notify("Group deleted; its notes remain in Home");
+    Notify(NotificationType::Success, "Group deleted; its notes remain in Home");
 }
 
 void NotesWorkspaceComponent::OpenProjectNotes() {
@@ -652,10 +657,10 @@ void NotesWorkspaceComponent::DeleteSelectedNote() {
     NoteDocument& note = repository_.Notes()[visible_notes_[selected_card_]];
     std::string error;
     if (!repository_.MoveToTrash(note, error)) {
-        Notify("Note delete failed: " + error);
+        Notify(NotificationType::Error, "Note delete failed: " + error);
         return;
     }
-    Notify("Note moved to Trash");
+    Notify(NotificationType::Success, "Note moved to Trash");
     RebuildSidebar();
     RebuildVisibleNotes();
 }
@@ -665,8 +670,8 @@ void NotesWorkspaceComponent::RestoreSelectedNote() {
         selected_card_ < 0 || selected_card_ >= static_cast<int>(visible_notes_.size())) return;
     NoteDocument& note = repository_.Notes()[visible_notes_[selected_card_]];
     std::string error;
-    if (!repository_.Restore(note, error)) Notify("Note restore failed: " + error);
-    else Notify("Note restored");
+    if (!repository_.Restore(note, error)) Notify(NotificationType::Error, "Note restore failed: " + error);
+    else Notify(NotificationType::Success, "Note restored");
     RebuildSidebar();
     RebuildVisibleNotes();
 }
@@ -683,8 +688,8 @@ void NotesWorkspaceComponent::PermanentlyDeleteSelectedNote() {
         selected_card_ < 0 || selected_card_ >= static_cast<int>(visible_notes_.size())) return;
     const std::string id = repository_.Notes()[visible_notes_[selected_card_]].id;
     std::string error;
-    if (!repository_.PermanentlyDelete(id, error)) Notify("Permanent delete failed: " + error);
-    else Notify("Note permanently deleted");
+    if (!repository_.PermanentlyDelete(id, error)) Notify(NotificationType::Error, "Permanent delete failed: " + error);
+    else Notify(NotificationType::Success, "Note permanently deleted");
     RebuildSidebar();
     RebuildVisibleNotes();
 }
@@ -697,8 +702,8 @@ void NotesWorkspaceComponent::EmptyTrash() {
         return;
     }
     std::string error;
-    if (!repository_.EmptyTrash(error)) Notify("Empty Trash failed: " + error);
-    else Notify("Trash emptied");
+    if (!repository_.EmptyTrash(error)) Notify(NotificationType::Error, "Empty Trash failed: " + error);
+    else Notify(NotificationType::Success, "Trash emptied");
     RebuildSidebar();
     RebuildVisibleNotes();
 }
@@ -749,8 +754,8 @@ void NotesWorkspaceComponent::SelectGroupFromPicker(size_t index) {
     note.updated_at = UtcNow();
     ++note.revision;
     std::string error;
-    if (!repository_.Save(note, error)) Notify("Move failed: " + error);
-    else Notify("Group: " + SectionName(note));
+    if (!repository_.Save(note, error)) Notify(NotificationType::Error, "Move failed: " + error);
+    else Notify(NotificationType::Success, "Note moved to " + SectionName(note));
     group_picker_open_ = false;
     RebuildSidebar();
 }
@@ -772,16 +777,16 @@ void NotesWorkspaceComponent::FinishCreateSection() {
     std::string error;
     if (editing_section_id_) {
         if (!repository_.RenameSection(*editing_section_id_, group_name_input_, error)) {
-            Notify("Group rename failed: " + error);
+            Notify(NotificationType::Error, "Group rename failed: " + error);
         } else {
             selected_section_id_ = *editing_section_id_;
-            Notify("Group renamed: " + group_name_input_);
+            Notify(NotificationType::Success, "Group renamed: " + group_name_input_);
         }
     } else {
         NoteSection& section = repository_.CreateSection(group_name_input_);
         selected_section_id_ = section.id;
-        if (!repository_.SaveSections(error)) Notify("Group save failed: " + error);
-        else Notify("Group created: " + section.name);
+        if (!repository_.SaveSections(error)) Notify(NotificationType::Error, "Group save failed: " + error);
+        else Notify(NotificationType::Success, "Group created: " + section.name);
     }
     trash_selected_ = false;
     editing_section_id_.reset();
@@ -794,9 +799,15 @@ void NotesWorkspaceComponent::NewNote() {
     TakeFocus();
     NoteDocument note = MakeNewNote(repository_.DeviceId());
     if (!selected_section_id_.empty() && !trash_selected_) note.section_id = selected_section_id_;
-    repository_.Notes().insert(repository_.Notes().begin(), std::move(note)); active_note_id_ = repository_.Notes().front().id;
-    editing_ = true; session_.SetNote(&repository_.Notes().front()); ResetEditorViewport(); focus_ = FocusArea::Body;
-    std::string error; if (!repository_.Save(repository_.Notes().front(), error)) Notify("Note save failed: " + error); else Notify("New note");
+    repository_.Notes().insert(repository_.Notes().begin(), std::move(note));
+    OpenNote(0);
+    std::string error;
+    if (!repository_.Save(repository_.Notes().front(), error)) {
+        draft_save_failure_reported_ = true;
+        Notify(NotificationType::Error, "Note save failed: " + error);
+    } else {
+        Notify(NotificationType::Success, "Note created");
+    }
     RebuildSidebar(); RebuildVisibleNotes();
 }
 
@@ -815,7 +826,8 @@ const NoteDocument* NotesWorkspaceComponent::SelectedNote() const {
 
 bool NotesWorkspaceComponent::ImportNoteTo(std::string title, std::vector<NoteBlock> blocks,
                                            const std::string& section_id, std::string& error) {
-    if (!Save(error)) return false;
+    // Markdown and Connect each report their full import result to the user.
+    if (!SaveDraft(error, false)) return false;
     const auto& sections = repository_.Sections();
     if (!section_id.empty() && std::none_of(sections.begin(), sections.end(), [&](const auto& section) {
             return section.id == section_id && !section.deleted_at;
@@ -872,6 +884,7 @@ void NotesWorkspaceComponent::OpenNote(size_t note_index) {
     active_note_id_ = repository_.Notes()[note_index].id;
     editing_ = true;
     session_.SetNote(&repository_.Notes()[note_index]);
+    draft_save_failure_reported_ = false;
     note_search_matches_.clear();
     note_search_active_ = 0;
     ResetEditorViewport();
@@ -881,9 +894,28 @@ void NotesWorkspaceComponent::OpenNote(size_t note_index) {
 void NotesWorkspaceComponent::OpenSelectedNote() { if (!visible_notes_.empty()) OpenNote(visible_notes_[selected_card_]); }
 
 bool NotesWorkspaceComponent::Save(std::string& error) {
+    return SaveDraft(error, true);
+}
+
+bool NotesWorkspaceComponent::SaveDraft(std::string& error, bool notify_failure) {
     if (!session_.Note() || !session_.Dirty()) return true;
-    if (!repository_.Save(*session_.Note(), error)) { Notify("Save failed: " + error); return false; }
-    session_.MarkSaved(); last_saved_ = std::chrono::steady_clock::now(); save_status_ = "Saved"; RebuildSidebar(); RebuildVisibleNotes(); return true;
+    if (!repository_.Save(*session_.Note(), error)) {
+        const std::string message = "Note save failed: " + error;
+        if (notify_failure && !draft_save_failure_reported_) {
+            draft_save_failure_reported_ = true;
+            Notify(NotificationType::Error, message);
+        } else {
+            Notify(message);
+        }
+        return false;
+    }
+    draft_save_failure_reported_ = false;
+    session_.MarkSaved();
+    last_saved_ = std::chrono::steady_clock::now();
+    save_status_ = "Saved";
+    RebuildSidebar();
+    RebuildVisibleNotes();
+    return true;
 }
 
 void NotesWorkspaceComponent::TouchAndSave() { std::string error; Save(error); }
@@ -895,7 +927,9 @@ void NotesWorkspaceComponent::TogglePin() {
     auto& note = *session_.Note();
     note.pinned = !note.pinned;
     if (note.pinned) note.pinned_at = UtcNow(); else note.pinned_at.reset(); note.updated_at = UtcNow(); ++note.revision;
-    std::string error; if (!repository_.Save(note, error)) Notify("Pin save failed: " + error); else Notify(note.pinned ? "Note pinned" : "Note unpinned");
+    std::string error;
+    if (!repository_.Save(note, error)) Notify(NotificationType::Error, "Pin save failed: " + error);
+    else Notify(NotificationType::Success, note.pinned ? "Note pinned" : "Note unpinned");
 }
 
 void NotesWorkspaceComponent::MoveActiveNoteToNextSection() {
@@ -914,13 +948,24 @@ void NotesWorkspaceComponent::MoveActiveNoteToNextSection() {
         if (found == sections.end() || ++found == sections.end()) note.section_id.reset();
         else note.section_id = (*found)->id;
     }
-    note.updated_at = UtcNow(); ++note.revision; std::string error; if (!repository_.Save(note, error)) Notify("Move failed: " + error); else Notify("Group: " + SectionName(note)); RebuildSidebar();
+    note.updated_at = UtcNow();
+    ++note.revision;
+    std::string error;
+    if (!repository_.Save(note, error)) Notify(NotificationType::Error, "Move failed: " + error);
+    else Notify(NotificationType::Success, "Note moved to " + SectionName(note));
+    RebuildSidebar();
 }
 
 void NotesWorkspaceComponent::DeleteOrRestoreActiveNote() {
     auto index = ActiveNoteIndex(); if (!index) return; std::string error; auto& note = repository_.Notes()[*index];
     const bool restoring = note.deleted_at.has_value(); const bool ok = restoring ? repository_.Restore(note, error) : repository_.MoveToTrash(note, error);
-    if (!ok) Notify("Note update failed: " + error); else { Notify(restoring ? "Note restored" : "Note moved to Trash"); CloseEditor(); }
+    if (!ok) {
+        Notify(NotificationType::Error, "Note update failed: " + error);
+    } else {
+        session_.MarkSaved();
+        CloseEditor();
+        Notify(NotificationType::Success, restoring ? "Note restored" : "Note moved to Trash");
+    }
 }
 
 bool NotesWorkspaceComponent::HandleTextFieldEvent(std::string& value, size_t& cursor, ftxui::Event event, std::function<void()> on_change) {
@@ -1405,7 +1450,7 @@ void NotesWorkspaceComponent::CommitTitleEditor() {
         ++note->revision;
         std::string error;
         if (!repository_.Save(*note, error)) {
-            Notify("Title save failed: " + error);
+            Notify(NotificationType::Error, "Title save failed: " + error);
         } else {
             RebuildSidebar();
             RebuildVisibleNotes();

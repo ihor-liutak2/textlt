@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -586,6 +587,74 @@ void TestNotesContextMenu(const std::filesystem::path& root) {
         session.Selection().second.block == session.Note()->blocks.size() - 1, "Menu Select All uses the Notes session");
 }
 
+void TestNoteNotifications(const std::filesystem::path& root) {
+    using textlt::NotificationType;
+    using namespace textlt::notes;
+    using Access = NotesWorkspaceActionsTestAccess;
+
+    std::vector<std::pair<NotificationType, std::string>> notifications;
+    NotesWorkspaceComponent workspace(nullptr, {}, {}, root);
+    workspace.SetOperationNotificationCallback([&](NotificationType type, std::string message) {
+        notifications.emplace_back(type, std::move(message));
+    });
+    const auto expect_one = [&](NotificationType type, const std::string& message) {
+        Expect(notifications.size() == 1 && notifications.front() == std::make_pair(type, message),
+            "Expected exactly one notification: " + message);
+        Expect(workspace.StatusText() == message, "Notification should preserve inline status");
+        notifications.clear();
+    };
+
+    workspace.NewNote();
+    expect_one(NotificationType::Success, "Note created");
+    workspace.DeleteSelection();
+    Expect(notifications.empty(), "Opening a confirmation should not notify");
+    Expect(workspace.OnEvent(ftxui::Event::Escape), "Escape should cancel note deletion");
+    Expect(notifications.empty() && !Access::FirstNoteDeleted(workspace),
+        "Canceled note deletion should not notify or change the note");
+    Access::DeleteNote(workspace);
+    expect_one(NotificationType::Success, "Note moved to Trash");
+    Access::SelectTrash(workspace);
+    workspace.RestoreSelection();
+    expect_one(NotificationType::Success, "Note restored");
+
+    std::string error;
+    Expect(workspace.ImportNoteTo("Imported", MakeNewNote("test-device").blocks, {}, error) &&
+        notifications.empty(),
+        "Shared import should leave its notification to the caller");
+    Expect(Access::Session(workspace).Insert("draft"), "Editing should dirty the draft");
+
+    // A file where the items directory should be causes deterministic save failures.
+    const auto items = root / "items";
+    const auto backup = root / "items-backup";
+    const auto block_writes = [&] {
+        std::filesystem::rename(items, backup);
+        std::ofstream(items).put('x');
+    };
+    const auto unblock_writes = [&] {
+        std::filesystem::remove(items);
+        std::filesystem::rename(backup, items);
+    };
+
+    block_writes();
+    Expect(!workspace.ImportNoteTo("Blocked import", {}, {}, error) && notifications.empty(),
+        "Shared import should leave a draft save failure notification to the caller");
+    Expect(!workspace.Save(error) && !workspace.Save(error), "Blocked draft writes should fail");
+    Expect(notifications.size() == 1 && notifications.front().first == NotificationType::Error &&
+        workspace.StatusText() == notifications.front().second,
+        "Repeated save failures should notify once and remain visible inline");
+    notifications.clear();
+    unblock_writes();
+    Expect(workspace.Save(error) && notifications.empty() && workspace.StatusText() == "Saved",
+        "Successful autosave should clear the failure without a notification");
+
+    Expect(Access::Session(workspace).Insert(" again"), "Editing should dirty the draft again");
+    block_writes();
+    Expect(!workspace.Save(error) && notifications.size() == 1 &&
+        notifications.front().first == NotificationType::Error,
+        "A new failure after recovery should notify again");
+    unblock_writes();
+}
+
 } // namespace
 
 int main() {
@@ -597,6 +666,7 @@ int main() {
     std::error_code cleanup_error;
     fs::remove_all(root, cleanup_error);
     TestNotesContextMenu(root / "context-menu");
+    TestNoteNotifications(root / "notifications");
 
     NotesWorkspaceComponent component(
         nullptr, [](const std::string&) {},

@@ -16,6 +16,7 @@
 #include "notes/note_repository.hpp"
 #include "notes/note_session.hpp"
 #include "notes/notes_context_menu.hpp"
+#include "notification_manager.hpp"
 #include "theme.hpp"
 
 namespace textlt::notes {
@@ -53,6 +54,9 @@ public:
     bool HandleContextMenuEvent(ftxui::Event event);
     void SetClipboardReader(ClipboardController::ReadCallback reader) {
         read_clipboard_ = std::move(reader);
+    }
+    void SetOperationNotificationCallback(NotificationCallback notify) {
+        notify_operation_ = std::move(notify);
     }
     bool IsTrashSelected() const { return trash_selected_ && !editing_; }
     void SetSidebarVisible(bool visible);
@@ -174,7 +178,9 @@ private:
     void MoveActiveNoteToNextSection();
     void DeleteOrRestoreActiveNote();
     void TouchAndSave();
+    bool SaveDraft(std::string& error, bool notify_failure);
     void Notify(const std::string& message);
+    void Notify(NotificationType type, const std::string& message);
     bool HandleOverviewEvent(ftxui::Event event);
     bool HandleEditorEvent(ftxui::Event event);
     void ExecuteContextCommand(NotesContextMenu::Command command);
@@ -212,6 +218,7 @@ private:
 
     const Theme* theme_ = nullptr;
     StatusCallback on_status_;
+    NotificationCallback notify_operation_;
     ClipboardWriteCallback write_clipboard_;
     ClipboardController::ReadCallback read_clipboard_;
     NoteRepository repository_;
@@ -260,6 +267,7 @@ private:
     size_t group_name_cursor_ = 0;
     std::string load_warning_;
     std::string save_status_ = "Ready";
+    bool draft_save_failure_reported_ = false;
     std::chrono::steady_clock::time_point last_saved_{};
     ConfirmAction confirm_action_ = ConfirmAction::None;
     std::string confirm_title_;
