@@ -7,21 +7,21 @@ namespace textlt {
 
 GitManager::CommandResult GitManager::ListStashes(std::vector<StashEntry>& entries) {
     entries.clear();
+    // A percent-based --format string can be expanded by cmd.exe before Git
+    // sees it. Use a built-in format, with stable English field names.
     auto result = RunGitCommand({
-        "--no-pager", "-c", "color.ui=false", "stash", "list", "--format=%gd%x09%H%x09%ci%x09%gs"});
+        "--no-pager", "stash", "list", "--pretty=fuller", "--date=iso",
+        "--no-color", "--no-decorate", "--no-abbrev-commit", "--no-show-signature"}, true);
     if (!result.success()) return result;
 
-    std::istringstream lines(result.output);
-    for (std::string line; std::getline(lines, line);) {
-        std::istringstream fields(line);
-        StashEntry entry;
-        if (!std::getline(fields, entry.ref, '\t') ||
-            !std::getline(fields, entry.hash, '\t') ||
-            !std::getline(fields, entry.date, '\t') ||
-            !std::getline(fields, entry.message) ||
-            entry.ref.compare(0, 7, "stash@{") != 0 || entry.hash.empty()) {
-            continue;
-        }
+    StashEntry entry;
+    bool has_message = false;
+    const auto append_entry = [&] {
+        if (entry.hash.empty()) return true;
+        if (entry.date.empty() || !has_message) return false;
+        // The unfiltered reflog is newest first. --date=iso makes Git display
+        // timestamp selectors (which can repeat), so use the entry's position.
+        entry.ref = "stash@{" + std::to_string(entries.size()) + "}";
         // Git records the original branch in the reflog subject, not a separate field.
         const size_t prefix = entry.message.compare(0, 3, "On ") == 0 ? 3 :
             (entry.message.compare(0, 7, "WIP on ") == 0 ? 7 : 0);
@@ -32,6 +32,32 @@ GitManager::CommandResult GitManager::ListStashes(std::vector<StashEntry>& entri
             entry.message.erase(0, colon + 2);
         }
         entries.push_back(std::move(entry));
+        entry = {};
+        has_message = false;
+        return true;
+    };
+
+    bool valid = true;
+    std::istringstream lines(result.output);
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("commit ", 0) == 0) {
+            if (!append_entry()) {
+                valid = false;
+                break;
+            }
+            entry.hash = Trim(line.substr(7));
+        } else if (line.rfind("Reflog message: ", 0) == 0) {
+            entry.message = line.substr(16);
+            has_message = true;
+        } else if (line.rfind("CommitDate:", 0) == 0) {
+            entry.date = Trim(line.substr(11));
+        }
+    }
+    if (!valid || !append_entry() || (entries.empty() && !Trim(result.output).empty())) {
+        entries.clear();
+        result.exit_code = -1;
+        result.output += "\nCould not parse Git stash list metadata.";
     }
     return result;
 }

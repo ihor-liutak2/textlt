@@ -18,7 +18,10 @@ void Require(bool condition, const std::string& message) {
 }
 
 void Git(const char* command) {
-    Require(std::system((std::string("git ") + command).c_str()) == 0, command);
+    std::cerr << "[git stash] git " << command << '\n';
+    const int status = std::system((std::string("git ") + command).c_str());
+    Require(status == 0, std::string("git ") + command + " failed (status " +
+        std::to_string(status) + ")");
 }
 
 void Write(const fs::path& path, const char* content) {
@@ -51,12 +54,31 @@ struct TestRepository {
 std::vector<GitManager::StashEntry> List(GitManager& git) {
     std::vector<GitManager::StashEntry> entries;
     const auto result = git.ListStashes(entries);
-    Require(result.success(), result.output);
+    std::cerr << "[git stash] List exit=" << result.exit_code << ", parsed=" << entries.size()
+              << "\nGit output:\n" << result.output << '\n';
+    for (const auto& entry : entries) {
+        std::cerr << "  " << entry.ref << " " << entry.hash << " | " << entry.date
+                  << " | " << entry.branch << " | " << entry.message << '\n';
+    }
+    Require(result.success(), "Could not list stashes (see Git output above)");
     return entries;
 }
 
+const char* OutcomeName(Outcome outcome) {
+    switch (outcome) {
+        case Outcome::Success: return "success";
+        case Outcome::NoChanges: return "no changes";
+        case Outcome::Conflicts: return "conflicts";
+        case Outcome::Failed: return "failed";
+    }
+    return "unknown";
+}
+
 void Expect(const GitManager::StashResult& result, Outcome expected) {
-    Require(result.outcome == expected, "Unexpected stash result: " + result.command.output);
+    std::cerr << "[git stash] Expected " << OutcomeName(expected) << ", got "
+              << OutcomeName(result.outcome) << " (exit " << result.command.exit_code << ")\n"
+              << result.command.output << '\n';
+    Require(result.outcome == expected, "Unexpected stash result (see Git output above)");
 }
 
 void Run() {
@@ -77,6 +99,8 @@ void Run() {
     setenv("GIT_CONFIG_GLOBAL", (repo.root / "global-config").c_str(), 1);
     setenv("GIT_CONFIG_NOSYSTEM", "1", 1);
 #endif
+    std::cerr << "[git stash] Temporary repository: " << repo.root << '\n';
+    Git("--version");
     Git("init -q");
     Git("symbolic-ref HEAD refs/heads/test-stash");
     Git("config user.name Stash-Test");
@@ -92,7 +116,10 @@ void Run() {
     GitManager git;
     git.SetWorkingDirectory(repo.root);
     git.RefreshNow();
-    Require(git.GetStashCapabilities().push, "Installed Git does not support stash push");
+    const auto capabilities = git.GetStashCapabilities();
+    std::cerr << "[git stash] Capabilities: push=" << capabilities.push
+              << ", staged_only=" << capabilities.staged_only << '\n';
+    Require(capabilities.push, "Installed Git does not support stash push");
     Write("private.ignored", "do not stash\n");
     Expect(git.CreateStash("", {}), Outcome::NoChanges);
     Require(List(git).empty(), "Clean working tree created a stash");
@@ -105,7 +132,7 @@ void Run() {
     Require(Read("a.txt") == "base a\n" && Read("b.txt") == "base b\n", "Tracked files weren't stashed");
     Require(!fs::exists("new untracked.txt") && fs::exists("private.ignored"), "Incorrect untracked handling");
     const auto list = List(git);
-    Require(list.size() == 1, "Expected one stash");
+    Require(list.size() == 1, "Expected one stash, parsed " + std::to_string(list.size()));
     const auto first = list.front();
     Require(first.ref == "stash@{0}" && first.branch == "test-stash" &&
         first.message == "test's changes & more" && !first.date.empty() && !first.hash.empty(),
@@ -140,7 +167,7 @@ void Run() {
         !fs::exists("new untracked.txt"), "Keep-index didn't preserve just the staged changes");
     Expect(git.CreateStash("invalid", {true, false, true}), Outcome::Failed);
     Expect(git.CreateStash("invalid", {false, true, true}), Outcome::Failed);
-    if (git.GetStashCapabilities().staged_only) {
+    if (capabilities.staged_only) {
         Write("b.txt", "not staged\n");
         Write("loose.txt", "not staged\n");
         Expect(git.CreateStash("only staged", {false, false, true}), Outcome::Success);
@@ -180,6 +207,7 @@ void Run() {
     Git("init -q");
     git.SetWorkingDirectory(repo.root / "other");
     Require(List(git).empty(), "List used the cached root from a prior repository");
+    std::cerr << "[git stash] All checks passed\n";
 }
 } // namespace
 
