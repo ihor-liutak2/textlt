@@ -28,15 +28,36 @@ void GitModalContent::RefreshAll() {
 
 void GitModalContent::RunAndRefresh(
     const std::string& action,
-    const GitManager::CommandResult& result) {
+    const GitManager::CommandResult& result,
+    OperationFeedback feedback) {
     RefreshAll();
     if (result.success()) {
-        status_ = action + " completed.";
+        const auto message = action + " completed.";
+        if (feedback == OperationFeedback::ErrorsOnly) status_ = message;
+        else ReportOperation(NotificationType::Success, message);
         return;
     }
 
     const std::string output = TrimForDisplay(result.output, 140);
-    status_ = action + " failed" + (output.empty() ? "." : ": " + output);
+    const bool conflicts = feedback == OperationFeedback::ConflictAware &&
+        std::any_of(status_entries_.begin(), status_entries_.end(), [](const auto& entry) {
+            const char x = entry.index_status;
+            const char y = entry.worktree_status;
+            return x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D');
+        });
+    if (conflicts) {
+        ReportOperation(NotificationType::Warning,
+            action + " has conflicts. Resolve them before continuing.", output);
+    } else {
+        ReportOperation(NotificationType::Error, action + " failed.", output);
+    }
+}
+
+void GitModalContent::ReportOperation(
+    NotificationType type, std::string summary, std::string details) {
+    status_ = summary;
+    if (!details.empty()) status_ += " " + details;
+    if (notify_) notify_(type, "Git: " + summary);
 }
 
 bool GitModalContent::HasUncommittedChanges() const {

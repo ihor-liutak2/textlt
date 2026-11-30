@@ -298,7 +298,9 @@ ftxui::Element TextltApp::Render() {
     if (unsaved_changes_dialog_.IsOpen()) {
         layers.push_back(unsaved_changes_dialog_.View()->Render() | clear_under | center);
     }
-    layers.push_back(notification_overlay_.Render(current_theme_));
+    layers.push_back(git_modal_.IsOpen()
+        ? notification_overlay_.Render(current_theme_, git_modal_.NotificationBottomInset(screen_.dimy()))
+        : notification_overlay_.Render(current_theme_));
 
     return dbox(std::move(layers));
 }

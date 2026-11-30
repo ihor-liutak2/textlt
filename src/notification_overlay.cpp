@@ -127,13 +127,14 @@ bool NotificationOverlay::DismissNewest() {
     return true;
 }
 
-ftxui::Element NotificationOverlay::Render(const Theme& theme) {
+ftxui::Element NotificationOverlay::Render(const Theme& theme, int bottom_inset) {
     using namespace ftxui;
     manager_.Tick();
     ScheduleNextExpiration();
     hit_targets_.clear();
 
     const int terminal_width = std::max(1, app_.dimx());
+    const int terminal_height = std::max(1, app_.dimy());
     const int right_margin = terminal_width >= 24 ? kRightMargin : 0;
     const int desired_width = std::min(terminal_width - right_margin,
         std::clamp(terminal_width * 3 / 4, kMinimumToastWidth, kMaximumToastWidth));
@@ -197,14 +198,13 @@ ftxui::Element NotificationOverlay::Render(const Theme& theme) {
     }
 
     Element stack = vbox(std::move(items));
-    // The status bar occupies the last application row. Leave one clear row
-    // above it, then anchor the stack to the lower-right without changing the
-    // dimensions of the base workspace.
+    // Anchor the stack without changing the dimensions of the base workspace.
+    // Callers can reserve more space than the default status-bar clearance.
     Element positioned = vbox({
         filler(),
         hbox({filler(), std::move(stack), text(std::string(right_margin, ' '))}),
-        text("") | size(HEIGHT, EQUAL, 2),
-    }) | size(WIDTH, EQUAL, terminal_width) | size(HEIGHT, EQUAL, std::max(1, app_.dimy()));
+        text("") | size(HEIGHT, EQUAL, std::clamp(bottom_inset, 0, terminal_height - 1)),
+    }) | size(WIDTH, EQUAL, terminal_width) | size(HEIGHT, EQUAL, terminal_height);
     return positioned;
 }
 

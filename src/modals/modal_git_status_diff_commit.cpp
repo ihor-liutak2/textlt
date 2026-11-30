@@ -114,7 +114,7 @@ void GitModalContent::ToggleSelectedFileStaged() {
     GitManager::CommandResult result = entry.IsStaged()
         ? git_manager_->UnstageFile(entry.path)
         : git_manager_->StageFile(entry.path);
-    RunAndRefresh(entry.IsStaged() ? "Unstage" : "Stage", result);
+    RunAndRefresh(entry.IsStaged() ? "Unstage" : "Stage", result, OperationFeedback::ErrorsOnly);
 }
 
 void GitModalContent::StageAllShownFiles() {
@@ -135,7 +135,7 @@ void GitModalContent::StageAllShownFiles() {
     }
 
     RefreshAll();
-    status_ = "Staged " + std::to_string(count) + " file(s).";
+    ReportOperation(NotificationType::Success, "Staged " + std::to_string(count) + " file(s).");
 }
 
 void GitModalContent::UnstageAllShownFiles() {
@@ -159,7 +159,8 @@ void GitModalContent::UnstageAllShownFiles() {
     }
 
     RefreshAll();
-    status_ = "Unstaged " + std::to_string(count) + " file(s).";
+    if (count == 0) status_ = "No staged files to unstage.";
+    else ReportOperation(NotificationType::Success, "Unstaged " + std::to_string(count) + " file(s).");
 }
 
 void GitModalContent::OpenSelectedFile() {

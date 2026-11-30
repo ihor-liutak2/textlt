@@ -104,7 +104,8 @@ GitModalContent::GitModalContent(
     WriteClipboardCallback write_clipboard,
     CloseCallback on_close,
     RequestRedrawCallback request_redraw,
-    StashWorkspaceCallbacks stash_workspace)
+    StashWorkspaceCallbacks stash_workspace,
+    NotificationCallback notify)
     : theme_(theme),
       git_manager_(git_manager),
       on_open_file_(std::move(on_open_file)),
@@ -112,7 +113,8 @@ GitModalContent::GitModalContent(
       write_clipboard_(std::move(write_clipboard)),
       on_close_(std::move(on_close)),
       request_redraw_(std::move(request_redraw)),
-      stash_workspace_(std::move(stash_workspace)) {
+      stash_workspace_(std::move(stash_workspace)),
+      notify_(std::move(notify)) {
     status_tab_button_ = MakeTabButton("Status", static_cast<int>(Tab::Status));
     logs_tab_button_ = MakeTabButton("Logs", static_cast<int>(Tab::Logs));
     diff_tab_button_ = MakeTabButton("Diff", static_cast<int>(Tab::Diff));
@@ -758,7 +760,8 @@ void GitModalContent::ApplyBackgroundOperationCompletion() {
         server_output_scroll_offset_ = 0;
         SplitOutputLines(server_output_, &server_output_lines_);
         if (background_operation_ == BackgroundOperation::CheckConnection) {
-            status_ = result.success() ? "Connection OK." : "Connection check failed.";
+            ReportOperation(result.success() ? NotificationType::Success : NotificationType::Error,
+                result.success() ? "Connection OK." : "Connection check failed.");
         } else {
             RunAndRefresh(operation_action_, result);
         }
@@ -1445,7 +1448,8 @@ GitModal::GitModal(
     OpenCompareCallback on_open_compare,
     WriteClipboardCallback write_clipboard,
     GitModalContent::RequestRedrawCallback request_redraw,
-    GitModalContent::StashWorkspaceCallbacks stash_workspace)
+    GitModalContent::StashWorkspaceCallbacks stash_workspace,
+    NotificationCallback notify)
     : theme_(theme) {
     content_ = std::make_shared<GitModalContent>(
         theme_,
@@ -1455,7 +1459,8 @@ GitModal::GitModal(
         std::move(write_clipboard),
         [this] { Close(); },
         std::move(request_redraw),
-        std::move(stash_workspace));
+        std::move(stash_workspace),
+        std::move(notify));
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
     modal_->SetBodyFrameScrolling(false);
 }
@@ -1489,6 +1494,13 @@ void GitModal::Close() {
 
 bool GitModal::IsOpen() const {
     return open_;
+}
+
+int GitModal::NotificationBottomInset(int terminal_height) const {
+    // Leave room for the centered modal's bottom border, separator and footer.
+    const int height = content_->GetModalSizePreference().height;
+    return std::max(0, (terminal_height - height + 1) / 2) +
+        content_->GetCustomFooterHeight() + 2;
 }
 
 bool GitModal::OnEvent(ftxui::Event event) {

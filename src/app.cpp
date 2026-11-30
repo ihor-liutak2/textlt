@@ -468,11 +468,9 @@ TextltApp::TextltApp()
                   }
                   if (!error.empty()) NotifyWarning(error);
               },
-              [this](NotificationType type, std::string message) {
-                  if (type == NotificationType::Success) NotifySuccess(std::move(message));
-                  else if (type == NotificationType::Warning) NotifyWarning(std::move(message));
-                  else NotifyError(std::move(message));
-              },
+          },
+          [this](NotificationType type, std::string message) {
+              notifications_.Add(type, std::move(message));
           }),
       tts_modal_(
           &current_theme_,

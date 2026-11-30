@@ -124,7 +124,7 @@ void GitModalContent::RefreshStashes(bool announce) {
     const bool files_loaded = RefreshStashFiles();
     if (!result.success()) {
         stash_output_ = result.output;
-        ReportStash(NotificationType::Error, "Could not list stashes.");
+        ReportOperation(NotificationType::Error, "Could not list stashes.");
     } else if (announce && files_loaded) {
         status_ = "Stash list refreshed.";
     }
@@ -151,12 +151,12 @@ bool GitModalContent::RefreshStashFiles() {
 void GitModalContent::OpenNewStash() {
     if (!git_manager_) return;
     if (repo_root_.empty()) {
-        ReportStash(NotificationType::Error, "No Git working tree found.");
+        ReportOperation(NotificationType::Error, "No Git working tree found.");
         return;
     }
     const auto capabilities = git_manager_->GetStashCapabilities();
     if (!capabilities.push) {
-        ReportStash(NotificationType::Error, "The installed Git does not support stash push.");
+        ReportOperation(NotificationType::Error, "The installed Git does not support stash push.");
         return;
     }
     stash_staged_supported_ = capabilities.staged_only;
@@ -177,13 +177,13 @@ std::filesystem::path GitModalContent::CheckStashWorktree() {
     git_manager_->RefreshNow();
     const auto root = git_manager_->RepositoryRoot();
     if (root.empty()) {
-        ReportStash(NotificationType::Error, "No Git working tree found.");
+        ReportOperation(NotificationType::Error, "No Git working tree found.");
         return {};
     }
     if (stash_workspace_.unsaved_document) {
         const auto title = stash_workspace_.unsaved_document(root);
         if (!title.empty()) {
-            ReportStash(NotificationType::Warning, "Save unsaved changes before using stash: " + title);
+            ReportOperation(NotificationType::Warning, "Save unsaved changes before using stash: " + title);
             return {};
         }
     }
@@ -209,7 +209,7 @@ void GitModalContent::RestoreSelectedStash(bool pop) {
     if (root != stash_repo_root_) {
         RefreshStatus();
         RefreshStashes();
-        ReportStash(NotificationType::Warning, "The Git working tree changed. Select a stash and try again.");
+        ReportOperation(NotificationType::Warning, "The Git working tree changed. Select a stash and try again.");
         return;
     }
     FinishStashWrite(root, git_manager_->RestoreStash(*stash, pop, stash_restore_index_),
@@ -229,13 +229,13 @@ void GitModalContent::ConfirmDropStash() {
             RefreshStatus();
             if (repo_root_ != root) {
                 RefreshStashes();
-                ReportStash(NotificationType::Warning, "The Git working tree changed. Select a stash and try again.");
+                ReportOperation(NotificationType::Warning, "The Git working tree changed. Select a stash and try again.");
                 return;
             }
             const auto result = git_manager_->DropStash(stash);
             RefreshStashes();
             stash_output_ = result.output;
-            ReportStash(result.success() ? NotificationType::Success : NotificationType::Error,
+            ReportOperation(result.success() ? NotificationType::Success : NotificationType::Error,
                         result.success() ? "Stash deleted." : "Could not delete stash.");
         }, "drop");
 }
@@ -250,22 +250,17 @@ void GitModalContent::OpenStashDiff() {
     if (!result.success()) {
         RefreshStashes();
         stash_output_ = result.output;
-        ReportStash(NotificationType::Error, "Could not show stash diff.");
+        ReportOperation(NotificationType::Error, "Could not show stash diff.");
         return;
     }
     std::string error;
     if (!on_open_compare_ ||
         !on_open_compare_("diff " + stash->ref + " (" + stash->hash.substr(0, 7) + ")",
                           result.output, "", "", error)) {
-        ReportStash(NotificationType::Error, error.empty() ? "Could not open stash diff." : error);
+        ReportOperation(NotificationType::Error, error.empty() ? "Could not open stash diff." : error);
         return;
     }
     if (on_close_) on_close_();
-}
-
-void GitModalContent::ReportStash(NotificationType type, std::string message) {
-    status_ = message;
-    if (stash_workspace_.notify) stash_workspace_.notify(type, std::move(message));
 }
 
 void GitModalContent::FinishStashWrite(
@@ -278,16 +273,16 @@ void GitModalContent::FinishStashWrite(
     stash_output_ = result.command.output;
     switch (result.outcome) {
         case GitManager::StashOutcome::Success:
-            ReportStash(NotificationType::Success, success);
+            ReportOperation(NotificationType::Success, success);
             break;
         case GitManager::StashOutcome::NoChanges:
-            ReportStash(NotificationType::Warning, "No changes to stash.");
+            ReportOperation(NotificationType::Warning, "No changes to stash.");
             break;
         case GitManager::StashOutcome::Conflicts:
-            ReportStash(NotificationType::Warning, "Stash conflicts detected.");
+            ReportOperation(NotificationType::Warning, "Stash conflicts detected.");
             break;
         case GitManager::StashOutcome::Failed:
-            ReportStash(NotificationType::Error, failure);
+            ReportOperation(NotificationType::Error, failure);
             break;
     }
 }

@@ -81,6 +81,8 @@ def run(binary):
             assert not git("stash", "list")
 
             create(term, "editor stash")
+            term.wait_for("Git: Stash created.")
+            term.position(" Refresh ")  # The live notification must not cover the footer.
             term.wait_for("[stash-ui]  editor stash")
             term.wait_for(untracked.name)
             assert not untracked.exists() and tracked.read_text() == "baseline line"
@@ -88,7 +90,8 @@ def run(binary):
             external = repo / "other-untracked.txt"
             external.write_text("belongs to the newer stash\n")
             git("stash", "push", "-u", "-m", "external stash")
-            term.click(" Refresh ")
+            # The success notification can briefly cover the right side of the footer.
+            term.click_at(term.wait_for(" Refresh "))
             term.wait_for("external stash")
             term.wait_for(untracked.name)  # Refresh keeps the selected hash despite the shifted ref.
             assert not any(external.name in row for row in term.rows)

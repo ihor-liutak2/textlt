@@ -200,11 +200,7 @@ void GitModalContent::MergeSelectedBranch() {
         "Merge selected branch into the active branch.",
         "git merge " + branch,
         [this, branch] {
-            GitManager::CommandResult result = git_manager_->MergeBranch(branch);
-            RunAndRefresh("Merge", result);
-            if (!result.success() && result.output.find("CONFLICT") != std::string::npos) {
-                status_ = "Merge has conflicts. Fix conflicted files manually.";
-            }
+            RunAndRefresh("Merge", git_manager_->MergeBranch(branch), OperationFeedback::ConflictAware);
         });
 }
 
@@ -281,7 +277,7 @@ void GitModalContent::RebaseSelectedBranch() {
         "Rebase active branch onto the selected branch.",
         "git rebase " + branch,
         [this, branch] {
-            RunAndRefresh("Rebase", git_manager_->RebaseBranch(branch));
+            RunAndRefresh("Rebase", git_manager_->RebaseBranch(branch), OperationFeedback::ConflictAware);
         });
 }
 

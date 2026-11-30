@@ -24,7 +24,7 @@ public:
     NotificationOverlay(const NotificationOverlay&) = delete;
     NotificationOverlay& operator=(const NotificationOverlay&) = delete;
 
-    ftxui::Element Render(const Theme& theme);
+    ftxui::Element Render(const Theme& theme, int bottom_inset = 2);
     bool HandleEvent(ftxui::Event event);
     bool DismissNewest();
     void StateChanged();

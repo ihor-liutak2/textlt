@@ -49,6 +49,13 @@ int main() {
         if (!wide_overlay.HandleEvent(Event::Mouse("", click)) ||
             wide_manager.Visible().size() != 1 ||
             wide_manager.Visible().back().message != "Copied.") return 4;
+
+        Screen raised_frame(100, 20);
+        Render(raised_frame, wide_overlay.Render(textlt::FallbackTheme(), 6));
+        if (raised_frame.PixelAt(95, 11).character != "×" ||
+            wide_overlay.HandleEvent(Event::Mouse("", click))) return 6;
+        click.y = 11;
+        if (!wide_overlay.HandleEvent(Event::Mouse("", click)) || !wide_manager.Empty()) return 7;
     }
 
     // Narrow terminals wrap the message without losing the dismiss button.

@@ -37,13 +37,31 @@ GitManager::CommandResult GitManager::ListStashes(std::vector<StashEntry>& entri
 }
 
 GitManager::StashCapabilities GitManager::GetStashCapabilities() {
-    // Probe the installed command rather than assuming the version's features
-    // (notably --staged, added in Git 2.35). Git help exits with a nonzero code.
+    // Prefer Git's option list for shell completion over the human-readable
+    // synopsis, which has changed across versions. Neither probe writes a stash.
+    const auto completion = RunGitCommand({"stash", "push", "--git-completion-helper"}, true);
+    if (completion.success()) {
+        bool has_message = false;
+        bool has_untracked = false;
+        bool has_staged = false;
+        std::istringstream options(completion.output);
+        for (std::string option; options >> option;) {
+            has_message |= option == "--message=";
+            has_untracked |= option == "--include-untracked";
+            has_staged |= option == "--staged";
+        }
+        if (has_message && has_untracked) return {true, has_staged};
+    }
+
+    // Older builds may lack completion support. Help normally exits nonzero.
     const auto help = RunGitCommand({"stash", "push", "-h"}, true).output;
+    const bool push = help.find("git stash [push [") != std::string::npos ||
+                      help.find("git stash [push] [") != std::string::npos ||
+                      help.find("git stash push [") != std::string::npos;
     return {
-        help.find("push [") != std::string::npos,
-        help.find("--staged") != std::string::npos ||
-            help.find("--[no-]staged") != std::string::npos,
+        push,
+        push && (help.find("--staged") != std::string::npos ||
+                 help.find("--[no-]staged") != std::string::npos),
     };
 }
 

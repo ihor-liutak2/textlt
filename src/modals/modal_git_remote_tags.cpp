@@ -99,7 +99,6 @@ void GitModalContent::DeleteSelectedRemoteBranch() {
         "git push <remote> --delete <branch>",
         [this, branch] {
             RunAndRefresh("Delete remote branch", git_manager_->DeleteRemoteBranch(branch));
-            RefreshRemoteBranches();
         },
         "DELETE");
 }
@@ -133,7 +132,6 @@ void GitModalContent::CreateTag() {
             : "git tag -a " + tag_name + " -m \"" + TrimForDisplay(message, 70) + "\"",
         [this, tag_name, message] {
             RunAndRefresh("Create tag", git_manager_->CreateTag(tag_name, message));
-            RefreshTags();
         });
 }
 
@@ -153,7 +151,6 @@ void GitModalContent::MoveSelectedTag() {
         "git tag -f " + tag + " HEAD",
         [this, tag] {
             RunAndRefresh("Move tag", git_manager_->MoveTag(tag));
-            RefreshTags();
         });
 }
 
@@ -172,7 +169,6 @@ void GitModalContent::DeleteSelectedTag() {
         "git tag -d " + tag,
         [this, tag] {
             RunAndRefresh("Delete tag", git_manager_->DeleteTag(tag));
-            RefreshTags();
         },
         "DELETE");
 }

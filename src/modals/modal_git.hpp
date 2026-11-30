@@ -40,7 +40,6 @@ public:
     struct StashWorkspaceCallbacks {
         std::function<std::string(const std::filesystem::path&)> unsaved_document;
         std::function<void(const std::filesystem::path&)> refresh_workspace;
-        std::function<void(NotificationType, std::string)> notify;
     };
 
     GitModalContent(
@@ -51,7 +50,8 @@ public:
         WriteClipboardCallback write_clipboard,
         CloseCallback on_close,
         RequestRedrawCallback request_redraw,
-        StashWorkspaceCallbacks stash_workspace);
+        StashWorkspaceCallbacks stash_workspace,
+        NotificationCallback notify);
     ~GitModalContent() override;
 
     ftxui::Element Render() override;
@@ -112,7 +112,6 @@ private:
     void ConfirmDropStash();
     void OpenStashDiff();
     std::filesystem::path CheckStashWorktree();
-    void ReportStash(NotificationType type, std::string message);
     void FinishStashWrite(const std::filesystem::path& root,
         const GitManager::StashResult& result, const char* success, const char* failure);
     ftxui::Element RenderStashTab();
@@ -212,7 +211,10 @@ private:
     void ApplyBackgroundOperationCompletion();
     ftxui::Element RenderOperationOverlay() const;
 
-    void RunAndRefresh(const std::string& action, const GitManager::CommandResult& result);
+    enum class OperationFeedback { Normal, ErrorsOnly, ConflictAware };
+    void RunAndRefresh(const std::string& action, const GitManager::CommandResult& result,
+        OperationFeedback feedback = OperationFeedback::Normal);
+    void ReportOperation(NotificationType type, std::string summary, std::string details = {});
     bool HasUncommittedChanges() const;
     bool HasStagedFiles() const;
     std::string SelectedFilePath() const;
@@ -257,6 +259,7 @@ private:
     CloseCallback on_close_;
     RequestRedrawCallback request_redraw_;
     StashWorkspaceCallbacks stash_workspace_;
+    NotificationCallback notify_;
 
     std::thread operation_thread_;
     mutable std::mutex operation_mutex_;
@@ -519,13 +522,15 @@ public:
         OpenCompareCallback on_open_compare,
         WriteClipboardCallback write_clipboard,
         GitModalContent::RequestRedrawCallback request_redraw = {},
-        GitModalContent::StashWorkspaceCallbacks stash_workspace = {});
+        GitModalContent::StashWorkspaceCallbacks stash_workspace = {},
+        NotificationCallback notify = {});
 
     ftxui::Component View() const;
     void Open();
     void OpenBranches();
     void Close();
     bool IsOpen() const;
+    int NotificationBottomInset(int terminal_height) const;
     bool OnEvent(ftxui::Event event);
 
 private:

@@ -406,6 +406,31 @@ def test_git_commit_paste(term, clipboard):
     term.wait_for("Terminal body")
     term.wait_for("Clipboard body")
 
+    # The Commit tab and footer button share a label. Use the one below the input.
+    _, message_y = term.position("Commit message:")
+    commit_button = next((row.index(" Commit ") + 2, y)
+                         for y, row in enumerate(term.rows, 1)
+                         if y > message_y and " Commit " in row)
+    term.click_at(commit_button)
+    term.wait_for("Confirm commit")
+    term.click(" Cancel ")
+    term.wait_for("Git action cancelled.")
+    assert not any("Git: " in row for row in term.rows)
+    term.click_at(commit_button)
+    term.wait_for("Confirm commit")
+    term.send("\r")
+    term.wait_for("Git: Commit completed.")
+    term.position("Copy output")
+
+    # No remote is configured: this fails locally and leaves diagnostics in Git.
+    term.click(" Server ")
+    term.click(" Push ")
+    term.wait_for("Confirm push")
+    term.send("\r")
+    _, toast_y = term.wait_for("Git: Push failed.")
+    assert "No configured push destination" not in term.rows[toast_y - 1]
+    term.wait_for("No configured push destination")
+
 
 SCENARIOS = (
     "editing",
@@ -461,7 +486,9 @@ def run_scenario(binary, scenario):
         current_line = "left abc right" if scenario == "compare_exit" else "left aBc right"
         path.write_text(f"{current_line}\nsecond\nthird\n")
         if scenario == "git_commit_paste":
-            subprocess.run([git, "add", path.name], cwd=root, env=environment, check=True)
+            for args in (("add", path.name), ("config", "user.name", "Context Test"),
+                         ("config", "user.email", "test@example.invalid")):
+                subprocess.run([git, *args], cwd=root, env=environment, check=True)
         binary = str(Path(binary).resolve())
 
         if scenario == "editing":
