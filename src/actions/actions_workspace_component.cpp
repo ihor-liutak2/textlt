@@ -251,12 +251,12 @@ ActionsWorkspaceComponent::ActionsWorkspaceComponent(const Theme* theme,
                 item_scroll_ = 0;
             }
             if (!created_id.empty()) selected_item_id_ = created_id;
-             NormalizeSelection();
-             if (groups_changed_) groups_changed_();
-             Notify(item.id.empty() ? "Action added" : "Action saved");
-             TakeFocus();
-             return true;
-        }, [this](const std::string& message) { Notify(message); });
+            NormalizeSelection();
+            if (groups_changed_) groups_changed_();
+            Notify(NotificationType::Success, item.id.empty() ? "Action added" : "Action saved");
+            TakeFocus();
+            return true;
+        }, [this](NotificationType type, std::string message) { Notify(type, message); });
     Add(action_editor_modal_->View());
     std::string error;
     if (!repository_.Load(error)) Notify("Actions load failed: " + error);
@@ -366,6 +366,11 @@ void ActionsWorkspaceComponent::SelectPage(
 }
 
 void ActionsWorkspaceComponent::Notify(const std::string& message) { if (status_) status_(message); }
+
+void ActionsWorkspaceComponent::Notify(NotificationType type, const std::string& message) {
+    Notify(message);
+    if (notify_operation_) notify_operation_(type, message);
+}
 void ActionsWorkspaceComponent::OpenNameDialog(Dialog dialog, std::string value) {
     dialog_ = dialog;
     name_input_ = std::move(value);
@@ -385,7 +390,9 @@ void ActionsWorkspaceComponent::CloseDialog() {
     TakeFocus();
 }
 void ActionsWorkspaceComponent::AfterMutation(const std::string& message) {
-    NormalizeSelection(); if (groups_changed_) groups_changed_(); Notify(message); CloseDialog();
+    NormalizeSelection(); if (groups_changed_) groups_changed_();
+    Notify(NotificationType::Success, message);
+    CloseDialog();
 }
 
 void ActionsWorkspaceComponent::NewGroup() {
@@ -605,8 +612,9 @@ void ActionsWorkspaceComponent::ToggleMergeActionTab(size_t index) {
 }
 
 void ActionsWorkspaceComponent::CopySelectedAction(int tab_index) {
-    const ActionItem* item = SelectedItem(); if (!item) { Notify("No action selected"); return; }
-    if (item->tabs.empty()) { Notify("Action has no content"); return; }
+    const ActionItem* item = SelectedItem();
+    if (!item) { Notify(NotificationType::Warning, "No action selected"); return; }
+    if (item->tabs.empty()) { Notify(NotificationType::Warning, "Action has no content"); return; }
     const size_t index = std::min(static_cast<size_t>(std::max(0, tab_index)),
         item->tabs.size() - 1);
     CopyActionBlock(*item, index);
@@ -614,7 +622,8 @@ void ActionsWorkspaceComponent::CopySelectedAction(int tab_index) {
 
 bool ActionsWorkspaceComponent::CopyActionBlock(const ActionItem& item, size_t block) {
     const bool copied = block < item.tabs.size() && clipboard_ && clipboard_(item.tabs[block].content);
-    Notify(copied ? "Copied action: " + item.title
+    Notify(copied ? NotificationType::Success : NotificationType::Error,
+        copied ? "Copied action: " + item.title
         : "Could not copy action to the system clipboard");
     return copied;
 }
@@ -625,7 +634,11 @@ void ActionsWorkspaceComponent::FlashCopyCaption(const std::string& item_id, siz
 }
 
 void ActionsWorkspaceComponent::CopyAllActions() {
-    const ActionPage* page = SelectedPage(); if (!page || page->items.empty()) { Notify("No actions to copy"); return; }
+    const ActionPage* page = SelectedPage();
+    if (!page || page->items.empty()) {
+        Notify(NotificationType::Warning, "No actions to copy");
+        return;
+    }
     std::string text;
     bool first = true;
     for (const ActionItem& item : page->items) {
@@ -635,7 +648,9 @@ void ActionsWorkspaceComponent::CopyAllActions() {
             first = false;
         }
     }
-    Notify(clipboard_ && clipboard_(text) ? "Copied all actions" : "Could not copy actions to the system clipboard");
+    const bool copied = clipboard_ && clipboard_(text);
+    Notify(copied ? NotificationType::Success : NotificationType::Error,
+        copied ? "Copied all actions" : "Could not copy actions to the system clipboard");
 }
 
 bool ActionsWorkspaceComponent::HasSelectedPage() const {
@@ -1231,18 +1246,18 @@ ActionsContextMenu::Result ActionsWorkspaceComponent::ExecuteContextCommand(
         if (!read_clipboard_ || groups[group].trash) return Result::Close;
         read_clipboard_([this, target](std::optional<std::string> text) {
             if (!text || text->empty()) {
-                Notify("Clipboard has no text");
+                Notify(NotificationType::Warning, "Clipboard has no text");
                 return;
             }
             auto action = DecodeActionSnapshot(*text);
             if (!action) {
-                Notify("Clipboard does not contain a valid action item");
+                Notify(NotificationType::Warning, "Clipboard does not contain a valid action item");
                 return;
             }
             std::string id, error;
             if (!repository_.CreateItem(target.group_id, target.page_id, std::move(*action), id, error,
                     nullptr, target.item_id)) {
-                Notify(error);
+                Notify(NotificationType::Error, error);
                 return;
             }
             selected_group_id_ = target.group_id;
@@ -1253,7 +1268,7 @@ ActionsContextMenu::Result ActionsWorkspaceComponent::ExecuteContextCommand(
             if (row < item_scroll_) item_scroll_ = row;
             else if (row - item_scroll_ >= visible) item_scroll_ = row + 1 - visible;
             if (groups_changed_) groups_changed_();
-            Notify("Added a new action from the clipboard");
+            Notify(NotificationType::Success, "Added a new action from the clipboard");
         });
         return Result::Close;
     }
@@ -1272,14 +1287,14 @@ ActionsContextMenu::Result ActionsWorkspaceComponent::ExecuteContextCommand(
         try {
             snapshot = EncodeActionSnapshot(item);
         } catch (const std::exception& error) {
-            Notify(error.what());
+            Notify(NotificationType::Error, error.what());
             return Result::Close;
         }
         if (!clipboard_ || !clipboard_(snapshot)) {
-            Notify("Could not copy action to the system clipboard");
+            Notify(NotificationType::Error, "Could not copy action to the system clipboard");
             return Result::ClipboardFailure;
         }
-        Notify("Copied action JSON for Connect");
+        Notify(NotificationType::Success, "Copied action JSON for Connect");
         return Result::Close;
     }
 

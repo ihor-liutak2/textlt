@@ -107,9 +107,9 @@ ftxui::Element InputField(const std::string& label,
 } // namespace
 
 ActionEditorModalContent::ActionEditorModalContent(
-    const Theme* theme, SubmitCallback on_submit, StatusCallback on_status)
+    const Theme* theme, SubmitCallback on_submit, NotificationCallback notify)
     : theme_(theme), on_submit_(std::move(on_submit)),
-      on_status_(std::move(on_status)) {
+      notify_(std::move(notify)) {
     auto make_options = [this](std::string* value, int* cursor,
                                bool multiline, size_t metadata_limit,
                                bool* selected) {
@@ -208,8 +208,8 @@ void ActionEditorModalContent::CopyActiveTab() {
     const size_t tab = static_cast<size_t>(active_tab_);
     tab_clipboard_ = actions::ActionTab{
         captions_[tab], contents_[tab], hide_text_[tab]};
-    if (on_status_) {
-        on_status_("Copied Tab " + std::to_string(tab + 1) + ".");
+    if (notify_) {
+        notify_(NotificationType::Success, "Copied Tab " + std::to_string(tab + 1) + ".");
     }
 }
 
@@ -223,20 +223,21 @@ void ActionEditorModalContent::CutActiveTab() {
     caption_cursors_[tab] = 0;
     content_cursors_[tab] = 0;
     ClearSelectedInput();
-    if (on_status_) {
-        on_status_("Cut Tab " + std::to_string(tab + 1) + ".");
+    if (notify_) {
+        notify_(NotificationType::Success, "Cut Tab " + std::to_string(tab + 1) + ".");
     }
 }
 
 void ActionEditorModalContent::PasteIntoActiveTab() {
     const size_t tab = static_cast<size_t>(active_tab_);
     if (!tab_clipboard_) {
-        if (on_status_) on_status_("Copy or cut a tab before pasting.");
+        if (notify_) notify_(NotificationType::Warning, "Copy or cut a tab before pasting.");
         return;
     }
     if (!captions_[tab].empty() || !contents_[tab].empty()) {
-        if (on_status_) {
-            on_status_("Cannot paste: clear the active tab's caption and content first.");
+        if (notify_) {
+            notify_(NotificationType::Warning,
+                "Cannot paste: clear the active tab's caption and content first.");
         }
         return;
     }
@@ -246,8 +247,8 @@ void ActionEditorModalContent::PasteIntoActiveTab() {
     caption_cursors_[tab] = static_cast<int>(captions_[tab].size());
     content_cursors_[tab] = static_cast<int>(contents_[tab].size());
     ClearSelectedInput();
-    if (on_status_) {
-        on_status_("Pasted into Tab " + std::to_string(tab + 1) + ".");
+    if (notify_) {
+        notify_(NotificationType::Success, "Pasted into Tab " + std::to_string(tab + 1) + ".");
     }
 }
 
@@ -653,9 +654,9 @@ bool ActionEditorModalContent::Submit() {
 }
 
 ActionEditorModal::ActionEditorModal(
-    const Theme* theme, SubmitCallback on_submit, StatusCallback on_status) {
+    const Theme* theme, SubmitCallback on_submit, NotificationCallback notify) {
     content_ = std::make_shared<ActionEditorModalContent>(
-        theme, std::move(on_submit), std::move(on_status));
+        theme, std::move(on_submit), std::move(notify));
     modal_ = std::make_shared<ModalWindow>(content_, theme, [this] { Close(); });
     modal_->SetHeaderCloseVisible(true);
     modal_->SetBodyFrameScrolling(true);

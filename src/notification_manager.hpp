@@ -17,6 +17,8 @@ enum class NotificationType {
     Error,
 };
 
+using NotificationCallback = std::function<void(NotificationType, std::string)>;
+
 struct Notification {
     using Clock = std::chrono::steady_clock;
 
@@ -27,14 +29,7 @@ struct Notification {
 };
 
 struct NotificationLayout {
-    static constexpr int minimum_width = 25;
-    static constexpr int maximum_width = 45;
-    static constexpr int horizontal_padding = 2;
-    static constexpr int vertical_padding = 1;
-    static constexpr int right_margin = 2;
-    static constexpr int bottom_margin_above_status = 1;
     static constexpr std::size_t maximum_visible = 3;
-    static constexpr int vertical_spacing = 1;
 };
 
 struct NotificationConfig {

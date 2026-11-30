@@ -85,6 +85,10 @@ Pairing saves the peer ID and certificate fingerprint exchanged in the
 pairing code. Notes and Actions use the same connection for snapshots. Workers
 enqueue provider events and request an FTXUI wake-up. The editor drains the
 queue on the UI thread, including while a different workspace is selected.
+The Connect workspace sends selected outcomes to the editor's notification
+manager through a host callback on that same thread. Providers do not know
+about notifications; discovery, progress, and routine chat receipts remain
+local to Connect.
 Stop joins the provider workers, and the editor also stops networking on exit.
 Connect Settings persists edits separately from session-only UI state. The
 editor detects and displays an active non-loopback IPv4 address for its

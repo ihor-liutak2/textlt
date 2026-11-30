@@ -4,12 +4,16 @@
 #include <string>
 
 #include "ftxui/component/mouse.hpp"
-#include "ftxui/screen/string.hpp"
 
 namespace textlt {
 namespace {
 
 using namespace ftxui;
+
+constexpr int kMinimumToastWidth = 52;
+constexpr int kMaximumToastWidth = 72;
+constexpr int kRightMargin = 2;
+constexpr int kVerticalSpacing = 1;
 
 bool ValidBox(const Box& box) {
     return box.x_max >= box.x_min && box.y_max >= box.y_min;
@@ -130,7 +134,12 @@ ftxui::Element NotificationOverlay::Render(const Theme& theme) {
     hit_targets_.clear();
 
     const int terminal_width = std::max(1, app_.dimx());
-    const int available_width = std::max(1, terminal_width - NotificationLayout::right_margin);
+    const int right_margin = terminal_width >= 24 ? kRightMargin : 0;
+    const int desired_width = std::min(terminal_width - right_margin,
+        std::clamp(terminal_width * 3 / 4, kMinimumToastWidth, kMaximumToastWidth));
+    const int horizontal_padding = desired_width >= 20 ? 2 : desired_width >= 5 ? 1 : 0;
+    const int content_width = desired_width - 2 * horizontal_padding;
+    const std::string padding(horizontal_padding, ' ');
     const auto& notifications = manager_.Visible();
     if (notifications.empty()) return emptyElement();
 
@@ -143,45 +152,37 @@ ftxui::Element NotificationOverlay::Render(const Theme& theme) {
         HitTarget& hit_target = hit_targets_.back();
         const Notification& notification = notifications[index];
         hit_target.id = notification.id;
-        const int max_width = std::min(NotificationLayout::maximum_width, available_width);
-        const int message_width = std::min(
-            std::max(1, string_width(notification.message)),
-            std::max(1, max_width - 2 * NotificationLayout::horizontal_padding));
-        const int desired_width = std::clamp(
-            std::max(NotificationLayout::minimum_width,
-                     message_width + 2 * NotificationLayout::horizontal_padding),
-            1, max_width);
-        const int content_width = std::max(
-            1, desired_width - 2 * NotificationLayout::horizontal_padding);
-
         const bool close_hovered = hovered_close_ && *hovered_close_ == notification.id;
         Element close_button = text("×") |
             color(close_hovered ? theme.button_selected_fg : theme.button_cancel);
         if (close_hovered) close_button |= bgcolor(theme.button_focused_bg);
         close_button |= reflect(hit_target.close);
 
-        Element header = hbox({
-            text("  "),
-            text(IndicatorFor(notification.type)) | color(AccentFor(theme, notification.type)) | bold,
-            text(" "),
-            text(TitleFor(notification.type)) | color(AccentFor(theme, notification.type)) | bold,
-            filler(),
-            std::move(close_button),
-            text("  "),
-        });
+        Elements header_items{text(padding)};
+        if (content_width >= 2) {
+            const auto accent = AccentFor(theme, notification.type);
+            header_items.push_back(text(IndicatorFor(notification.type)) | color(accent) | bold);
+            if (content_width >= 11) {
+                header_items.push_back(text(std::string(" ") + TitleFor(notification.type)) |
+                    color(accent) | bold);
+            }
+        }
+        header_items.push_back(filler());
+        header_items.push_back(std::move(close_button));
+        header_items.push_back(text(padding));
+
         Element message = hbox({
-            text("  "),
+            text(padding),
             paragraph(notification.message) |
                 size(WIDTH, EQUAL, content_width) |
                 color(theme.modal_text_color),
-            text("  "),
+            text(padding),
         });
         Element toast = vbox({
-            text("") | size(HEIGHT, EQUAL, NotificationLayout::vertical_padding),
-            std::move(header),
-            text("") | size(HEIGHT, EQUAL, NotificationLayout::vertical_spacing),
+            text(""),
+            hbox(std::move(header_items)),
             std::move(message),
-            text("") | size(HEIGHT, EQUAL, NotificationLayout::vertical_padding),
+            text(""),
         }) |
             size(WIDTH, EQUAL, desired_width) |
             clear_under |
@@ -191,8 +192,7 @@ ftxui::Element NotificationOverlay::Render(const Theme& theme) {
 
         items.push_back(std::move(toast));
         if (index + 1 < notifications.size()) {
-            items.push_back(
-                text("") | size(HEIGHT, EQUAL, NotificationLayout::vertical_spacing));
+            items.push_back(text("") | size(HEIGHT, EQUAL, kVerticalSpacing));
         }
     }
 
@@ -202,9 +202,8 @@ ftxui::Element NotificationOverlay::Render(const Theme& theme) {
     // dimensions of the base workspace.
     Element positioned = vbox({
         filler(),
-        hbox({filler(), std::move(stack), text("  ")}),
-        text("") | size(HEIGHT, EQUAL,
-            NotificationLayout::bottom_margin_above_status + 1),
+        hbox({filler(), std::move(stack), text(std::string(right_margin, ' '))}),
+        text("") | size(HEIGHT, EQUAL, 2),
     }) | size(WIDTH, EQUAL, terminal_width) | size(HEIGHT, EQUAL, std::max(1, app_.dimy()));
     return positioned;
 }

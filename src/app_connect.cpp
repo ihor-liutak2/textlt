@@ -62,14 +62,14 @@ void TextltApp::ShareActionViaConnect() {
     CloseDropdown();
     const auto* action = workspace->SelectedItem();
     if (!action) {
-        active_action_ = "Select an action to send";
+        NotifyWarning("Connect: Select an action to send.");
     } else {
         try {
             auto [metadata, payload] = ConnectSnapshot(*action);
             ShowConnectWorkspace();
             connect_workspace_->Share(std::move(metadata), std::move(payload));
         } catch (const std::exception& error) {
-            active_action_ = error.what();
+            NotifyError(std::string("Connect: Could not prepare action: ") + error.what());
         }
     }
     screen_.PostEvent(ftxui::Event::Custom);

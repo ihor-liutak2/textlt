@@ -107,10 +107,12 @@ ConnectWorkspace::ConnectWorkspace(const Theme& theme, std::function<void()> red
                                    std::function<void()> open_textlt_config,
                                    std::function<void()> open_telegram_settings,
                                    std::function<void()> open_irc_settings,
-                                   std::function<bool(const std::string&)> write_clipboard)
+                                   std::function<bool(const std::string&)> write_clipboard,
+                                   NotificationCallback notify)
     : theme_(theme), redraw_(std::move(redraw)),
       pick_file_(std::move(pick_file)), downloads_(std::move(downloads)),
       write_clipboard_(std::move(write_clipboard)),
+      notify_(std::move(notify)),
       open_telegram_settings_(std::move(open_telegram_settings)),
       message_menu_(theme, [this](const std::string& command) { ExecuteMessageCommand(command); }),
       localsend_identity_(std::move(localsend_identity)) {
@@ -655,6 +657,11 @@ void ConnectWorkspace::DrainEvents() {
     }
 }
 
+void ConnectWorkspace::Report(NotificationType type, std::string message) {
+    status_ = std::move(message);
+    if (notify_) notify_(type, "Connect: " + status_);
+}
+
 ConnectWorkspace::Conversation& ConnectWorkspace::Get(const PeerIdentity& peer) {
     auto& chat = conversations_[{peer.provider_id, peer.peer_id}];
     if (chat.name.empty()) chat.name = peer.peer_id;
@@ -710,7 +717,7 @@ void ConnectWorkspace::Send() {
         {{selected_->first, PeerRoute()}, id}, {kTextTypeId, {}, {}, {}}, TextPayload{draft_}
     });
     if (!result.accepted) {
-        status_ = result.reason;
+        Report(NotificationType::Error, "Could not send message: " + result.reason);
         return;
     }
     auto& chat = *Selected();
@@ -780,7 +787,7 @@ void ConnectWorkspace::SendDraftAsFile() {
     if (!OffersTextFile()) return;
     std::string error;
     if (!QueueFile("message.txt", draft_.size(), std::make_unique<std::istringstream>(draft_), error)) {
-        status_ = std::move(error);
+        Report(NotificationType::Error, std::move(error));
         return;
     }
     draft_.clear();
@@ -954,6 +961,7 @@ void ConnectWorkspace::Handle(const ReceivedContent& content) {
             chat.messages.push_back({content.identity.transfer_id,
                 content.metadata.display_name.value_or(content.metadata.type_id), "Received item", false, false,
                 content, "Ready to import"});
+            Report(NotificationType::Success, "Snapshot received from " + chat.name + ". Ready to import.");
         }
     }
     chat.scroll = 0;
@@ -993,7 +1001,23 @@ void ConnectWorkspace::Handle(const TransferEvent& transfer) {
     for (auto message = chat.messages.rbegin(); message != chat.messages.rend(); ++message) {
         if ((outgoing || message->file) && message->outgoing == outgoing &&
             message->id == transfer.identity.transfer_id) {
+            const bool changed = message->status != status_;
             message->status = status_;
+            // Surface outcomes for transfers the user can see in their history,
+            // not progress, routine chat receipts, or background provider events.
+            if (changed && notify_) {
+                if (transfer.state == TransferState::Failed) {
+                    notify_(NotificationType::Error, "Connect: Transfer failed" +
+                        (transfer.reason ? ": " + *transfer.reason : "."));
+                } else if (transfer.state == TransferState::Completed && message->sent_snapshot) {
+                    notify_(NotificationType::Success, "Connect: Snapshot delivered to " + chat.name);
+                } else if (transfer.state == TransferState::Completed && message->file) {
+                    notify_(NotificationType::Success, outgoing ? "Connect: File delivered to " + chat.name
+                                                               : "Connect: File received from " + chat.name);
+                } else if (transfer.state == TransferState::Declined && message->sent_snapshot) {
+                    notify_(NotificationType::Warning, "Connect: Snapshot declined by " + chat.name);
+                }
+            }
             break;
         }
     }
@@ -1180,16 +1204,16 @@ void ConnectWorkspace::ExecuteMessageCommand(const std::string& command) {
     const auto message = chat->messages.begin() + *index;
     if (command != "delete") {
         if (!write_clipboard_ || !write_clipboard_(message->text)) {
-            status_ = ClipboardController::kWriteFailed;
+            Report(NotificationType::Error, ClipboardController::kWriteFailed);
             return;
         }
         if (command == "copy") {
-            status_ = "Message copied";
+            Report(NotificationType::Success, "Message copied");
             return;
         }
     }
     chat->messages.erase(message);
-    status_ = command == "cut" ? "Message cut" : "Message deleted";
+    Report(NotificationType::Success, command == "cut" ? "Message cut" : "Message deleted");
 }
 
 bool ConnectWorkspace::OnEvent(Event event) {

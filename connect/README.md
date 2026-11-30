@@ -152,6 +152,10 @@ mutual TLS.
    from delivery. Each received item can be imported once in the current
    Connect session.
 
+Delivery, receipt, and import results also appear in TextLT's global
+notifications, even if you switch workspaces during a transfer. Progress
+and the detailed transfer history stay in the conversation.
+
 The snapshot preserves the note title and structured blocks, or the action
 title, tab captions, tab contents, and hidden-text flags. Import creates a
 local copy with fresh identifiers. Action content stays data during preview

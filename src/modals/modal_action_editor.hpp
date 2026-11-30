@@ -11,6 +11,7 @@
 #include "ftxui/component/component.hpp"
 #include "modal_interface.hpp"
 #include "modal_window.hpp"
+#include "notification_manager.hpp"
 #include "theme.hpp"
 
 namespace textlt {
@@ -19,10 +20,8 @@ class ActionEditorModalContent : public IModalContent {
 public:
     using SubmitCallback = std::function<bool(
         const actions::ActionItem&, std::string& error)>;
-    using StatusCallback = std::function<void(const std::string&)>;
-
     ActionEditorModalContent(const Theme* theme, SubmitCallback on_submit,
-        StatusCallback on_status = {});
+        NotificationCallback notify = {});
 
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return container_; }
@@ -57,7 +56,7 @@ private:
 
     const Theme* theme_ = nullptr;
     SubmitCallback on_submit_;
-    StatusCallback on_status_;
+    NotificationCallback notify_;
     std::string id_;
     std::string title_;
     int active_tab_ = 0;
@@ -98,9 +97,8 @@ private:
 class ActionEditorModal {
 public:
     using SubmitCallback = ActionEditorModalContent::SubmitCallback;
-    using StatusCallback = ActionEditorModalContent::StatusCallback;
     ActionEditorModal(const Theme* theme, SubmitCallback on_submit,
-        StatusCallback on_status = {});
+        NotificationCallback notify = {});
 
     ftxui::Component View() const { return modal_; }
     void Open(const actions::ActionItem* item = nullptr);

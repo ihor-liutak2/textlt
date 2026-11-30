@@ -63,14 +63,17 @@ void ConnectWorkspace::InitializeStructuredControls() {
 
 void ConnectWorkspace::Share(TransferMetadata metadata, StructuredPayload payload) {
     CloseStructuredPicker();
-    if (!metadata.schema_version) return;
+    if (!metadata.schema_version) {
+        Report(NotificationType::Error, "The snapshot has no schema version");
+        return;
+    }
     const auto result = content_.ResolveHandler(metadata.type_id, *metadata.schema_version);
     if (!result.handler) {
-        status_ = "This snapshot type or schema version is unsupported";
+        Report(NotificationType::Error, "This snapshot type or schema version is unsupported");
         return;
     }
     if (const auto error = result.handler->Validate(*metadata.schema_version, payload)) {
-        status_ = *error;
+        Report(NotificationType::Error, *error);
         return;
     }
     pending_share_ = std::make_pair(std::move(metadata), std::move(payload));
@@ -97,7 +100,7 @@ void ConnectWorkspace::OpenPreview(std::size_t index) {
     const auto handler = content_.ResolveHandler(item.metadata.type_id, *item.metadata.schema_version).handler;
     if (!handler) {
         CloseStructuredPicker();
-        status_ = "This received type or schema version is unsupported";
+        Report(NotificationType::Error, "This received type or schema version is unsupported");
         return;
     }
     preview_text_ = ClipboardController::NormalizeText(
@@ -131,7 +134,7 @@ void ConnectWorkspace::ConfirmStructuredChoice() {
         auto& chat = conversations_.at(peer);
         const auto& [metadata, payload] = *pending_share_;
         if (!Supports(chat, metadata)) {
-            status_ = "This peer no longer supports the snapshot version";
+            Report(NotificationType::Warning, "This peer no longer supports the snapshot version");
             return;
         }
         Select(peer);
@@ -140,7 +143,7 @@ void ConnectWorkspace::ConfirmStructuredChoice() {
         auto* provider = service_->FindProvider(peer.first);
         const auto result = provider->Send({{{peer.first, PeerRoute()}, id}, metadata, payload});
         if (!result.accepted) {
-            status_ = result.reason;
+            Report(NotificationType::Error, "Could not send snapshot: " + result.reason);
             return;
         }
         Message message{id, *metadata.display_name, "Waiting for acceptance", true};
@@ -158,6 +161,7 @@ void ConnectWorkspace::ConfirmStructuredChoice() {
         message->import_status = error ? "Import failed: " + *error
                                        : "Imported to " + destinations_[index].label;
         message->imported = !error;
+        Report(error ? NotificationType::Error : NotificationType::Success, message->import_status);
         if (message->imported) structured_close_->TakeFocus();
     }
 }

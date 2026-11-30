@@ -630,9 +630,13 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
 
     std::string status;
     std::vector<std::string> copies;
+    std::vector<std::pair<NotificationType, std::string>> notifications;
     bool clipboard_available = true;
     ActionsWorkspaceComponent workspace(nullptr, [&](const std::string& value) { status = value; },
         [&](const std::string& value) { copies.push_back(value); return clipboard_available; }, [] {}, path);
+    workspace.SetOperationNotificationCallback([&](NotificationType type, std::string message) {
+        notifications.emplace_back(type, std::move(message));
+    });
     workspace.SelectPage("context-group", "context-page");
     std::optional<std::string> clipboard_text;
     workspace.SetClipboardReader([&](ClipboardController::PasteCallback deliver) {
@@ -719,6 +723,7 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
     Check(workspace.OnEvent(Event::Return) && workspace.HasOpenContextMenu());
     Check(copies.back() == page.items[1].tabs[1].content);
     Check(status == "Could not copy action to the system clipboard");
+    Check(notifications.back() == std::make_pair(NotificationType::Error, status));
     Check(!Access::HasCopyCaptionFlash(workspace, "action-2", 1));
     Check(draw().ToString().find("Clipboard write failed") != std::string::npos);
     clipboard_available = true;
@@ -752,6 +757,9 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
     click_row(menu, 3);  // Edit Action.
     auto& editor = Access::ActionEditor(workspace);
     Check(editor.IsOpen() && Access::Draft(workspace).id == "action-2");
+    EditorAccess::CopyTab(editor);
+    Check(notifications.back() ==
+        std::make_pair(NotificationType::Success, std::string("Copied Tab 1.")));
     EditorAccess::FocusContent(editor);
     Check(workspace.OnEvent(Event::Character("Edited")));
     Check(EditorAccess::Submit(editor));
@@ -790,6 +798,7 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
     menu = open_menu("action-4");
     click_row(menu, 10);  // Copy for Connect.
     Check(status == "Copied action JSON for Connect");
+    Check(notifications.back() == std::make_pair(NotificationType::Success, status));
     const auto snapshot = copies.back();
     const auto decoded = DecodeActionSnapshot(snapshot);
     Check(decoded && decoded->id.empty() && decoded->title == page.items[3].title);
@@ -819,12 +828,14 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
         menu = open_menu("action-1");
         click_row(menu, 8);  // Paste.
         Check(status == "Clipboard does not contain a valid action item");
-            Check(workspace.Groups()[0].pages[0].items.size() == 8);
+        Check(notifications.back() == std::make_pair(NotificationType::Warning, status));
+        Check(workspace.Groups()[0].pages[0].items.size() == 8);
     }
 
     clipboard_text = snapshot;
     menu = open_menu("action-1");
     click_row(menu, 8);  // Paste.
+    Check(notifications.back() == std::make_pair(NotificationType::Success, status));
     const auto with_copy = workspace.Groups()[0].pages[0].items;
     Check(with_copy.size() == 9 && with_copy[1].title == decoded->title);
     Check(!with_copy[1].id.empty() && Access::SelectedItemId(workspace) == with_copy[1].id);
@@ -864,19 +875,24 @@ void TestActionsContextMenu(const std::filesystem::path& path) {
 
 void TestActionTabClipboard() {
     std::string global_message;
+    auto severity = NotificationType::Error;
     ActionEditorModal editor(nullptr,
         [](const ActionItem&, std::string&) { return true; },
-        [&](const std::string& message) { global_message = message; });
+        [&](NotificationType type, std::string message) {
+            severity = type;
+            global_message = std::move(message);
+        });
     editor.Open();
     textlt::ActionEditorModalTestAccess::SetTab(
         editor, 0, "Source cap", "source content", true);
     textlt::ActionEditorModalTestAccess::CopyTab(editor);
-    Check(global_message == "Copied Tab 1.");
+    Check(severity == NotificationType::Success && global_message == "Copied Tab 1.");
 
     textlt::ActionEditorModalTestAccess::SelectTab(editor, 1);
     textlt::ActionEditorModalTestAccess::SetTab(
         editor, 1, "Existing caption", "existing content", false);
     textlt::ActionEditorModalTestAccess::PasteTab(editor);
+    Check(severity == NotificationType::Warning);
     Check(global_message.find("clear the active tab's caption and content") !=
         std::string::npos);
     auto draft = textlt::ActionEditorModalTestAccess::Draft(editor);
@@ -889,7 +905,7 @@ void TestActionTabClipboard() {
     Check(draft.tabs[1].caption == "Source cap" &&
         draft.tabs[1].content == "source content" &&
         draft.tabs[1].hide_text);
-    Check(global_message == "Pasted into Tab 2.");
+    Check(severity == NotificationType::Success && global_message == "Pasted into Tab 2.");
 
     textlt::ActionEditorModalTestAccess::CutTab(editor);
     draft = textlt::ActionEditorModalTestAccess::Draft(editor);

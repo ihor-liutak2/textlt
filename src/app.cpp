@@ -615,6 +615,10 @@ TextltApp::TextltApp()
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
         [this] { RefreshActionsSidebar(); });
     auto actions_component = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_);
+    const auto notify = [this](NotificationType type, std::string message) {
+        notifications_.Add(type, std::move(message));
+    };
+    actions_component->SetOperationNotificationCallback(notify);
     actions_component->SetClipboardReader([this](ClipboardController::PasteCallback deliver) {
         clipboard_controller_.ReadText(std::move(deliver));
     });
@@ -745,13 +749,13 @@ TextltApp::TextltApp()
         [this] { OpenFilesModal(FilesModalMode::SendConnectFile); },
         [] { return FileManager::UserDownloadsDirectory(false); },
         EditorConfig::DefaultConfigPath().parent_path() / "localsend.pem",
-         [this] { OpenTextLTConfigModal(); },
-         [this] { OpenTelegramSettingsModal(); },
-         [this] { OpenIrcSettingsModal(); },
-         [this](const std::string& text) { return clipboard_controller_.WriteText(text); });
+        [this] { OpenTextLTConfigModal(); },
+        [this] { OpenTelegramSettingsModal(); },
+        [this] { OpenIrcSettingsModal(); },
+        [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
+        notify);
     connect_workspace_->RegisterContentHandler(MakeNoteConnectHandler(*notes_component));
-    connect_workspace_->RegisterContentHandler(MakeActionConnectHandler(
-        *std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_)));
+    connect_workspace_->RegisterContentHandler(MakeActionConnectHandler(*actions_component));
     auto body_content = ftxui::Container::Tab({
         ftxui::Container::Horizontal({sidebar_panel_, workspace_content}),
         connect_workspace_,

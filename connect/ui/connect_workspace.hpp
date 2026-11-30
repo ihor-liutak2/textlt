@@ -13,6 +13,7 @@
 #include "ftxui/component/component_base.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "network_diagnostics.hpp"
+#include "notification_manager.hpp"
 #include "textlt/connect/localsend_provider.hpp"
 #include "textlt/connect/service.hpp"
 
@@ -66,7 +67,8 @@ public:
                      std::filesystem::path localsend_identity, std::function<void()> open_textlt_config,
                      std::function<void()> open_telegram_settings,
                      std::function<void()> open_irc_settings,
-                     std::function<bool(const std::string&)> write_clipboard);
+                     std::function<bool(const std::string&)> write_clipboard,
+                     NotificationCallback notify);
     ~ConnectWorkspace() override;
 
     ftxui::Element OnRender() override;
@@ -198,6 +200,7 @@ private:
     void RetryPin();
     bool QueueFile(std::string name, std::uint64_t size, std::unique_ptr<std::istream> input, std::string& error);
     void QueueProviderEvent(connect::ProviderEvent event);
+    void Report(NotificationType type, std::string message);
     void Decide(bool accept);
     connect::ProviderResult ResolveOffer(Conversation& chat, bool accept, bool remember_app);
     void Handle(const connect::Peer& peer);
@@ -232,6 +235,7 @@ private:
     std::function<void()> pick_file_;
     std::function<std::filesystem::path()> downloads_;
     std::function<bool(const std::string&)> write_clipboard_;
+    NotificationCallback notify_;
     std::function<void()> open_telegram_settings_;
     ContextMenuComponent message_menu_;
     std::optional<std::size_t> message_menu_index_;

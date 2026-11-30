@@ -16,6 +16,7 @@
 #include "editor/clipboard_controller.hpp"
 #include "ftxui/component/component_base.hpp"
 #include "ftxui/dom/elements.hpp"
+#include "notification_manager.hpp"
 #include "theme.hpp"
 #include "modals/modal_action_editor.hpp"
 
@@ -38,6 +39,9 @@ public:
     ftxui::Element OnRender() override;
     bool OnEvent(ftxui::Event event) override;
     void SetClipboardReader(ClipboardController::ReadCallback reader) { read_clipboard_ = std::move(reader); }
+    void SetOperationNotificationCallback(NotificationCallback notify) {
+        notify_operation_ = std::move(notify);
+    }
     bool HasOpenContextMenu() const { return context_menu_.IsOpen(); }
     bool HandleContextMenuEvent(ftxui::Event event);
     bool Focusable() const override { return true; }
@@ -116,6 +120,7 @@ private:
         const ActionsContextMenu::Target& target, ActionsContextMenu::Command command, size_t block);
     void NormalizeSelection();
     void Notify(const std::string& message);
+    void Notify(NotificationType type, const std::string& message);
     void OpenNameDialog(Dialog dialog, std::string value = {});
     void AcceptDialog();
     void CloseDialog();
@@ -134,6 +139,7 @@ private:
 
     const Theme* theme_;
     StatusCallback status_;
+    NotificationCallback notify_operation_;
     ClipboardCallback clipboard_;
     ClipboardController::ReadCallback read_clipboard_;
     GroupsChangedCallback groups_changed_;
