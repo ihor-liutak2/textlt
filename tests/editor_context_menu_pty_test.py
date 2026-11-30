@@ -380,10 +380,38 @@ def test_failed_osc52_falls_back(binary, path, environment, clipboard):
             terminate_process(process)
 
 
+def test_git_commit_paste(term, clipboard):
+    term.click("Tools")
+    term.click_at(term.wait_for("Git..."))
+    term.click_at(term.wait_for(" Commit "))
+    term.wait_for("Files to commit:")
+    term.wait_for("Commit message:")
+
+    # Pasting right after opening the tab must target the message, not the staged list.
+    clipboard.write_bytes(b"Commit subject\r\n\r\nClipboard body")
+    term.send("\x16")  # Ctrl+V
+    term.wait_for("Commit subject")
+    term.wait_for("Clipboard body")
+
+    # Clicking the staged list should not append to the unfocused draft.
+    term.click_at(term.wait_for("[x] sample.txt"))
+    clipboard.write_text("Wrong target")
+    term.send("\x16")
+    assert not any("Wrong target" in row for row in term.rows)
+
+    # Clicking an unused row in the message area should focus it again.
+    x, y = term.position("Commit message:")
+    term.click_at((x + 20, y + 5))
+    term.send(f"{ESC}[200~\r\nTerminal body{ESC}[201~")
+    term.wait_for("Terminal body")
+    term.wait_for("Clipboard body")
+
+
 SCENARIOS = (
     "editing",
     "read_only",
     "compare_exit",
+    "git_commit_paste",
     "terminal_clipboard",
     "osc52_multiline_utf8",
     "failed_native_write",
@@ -420,7 +448,7 @@ def run_scenario(binary, scenario):
                     "XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
             environment.pop(key, None)
 
-        if scenario in {"read_only", "compare_exit"}:
+        if scenario in {"read_only", "compare_exit", "git_commit_paste"}:
             git = shutil.which("git", path=environment["PATH"])
             if not git:
                 raise RuntimeError(f"Git is required for the {scenario} PTY scenario")
@@ -432,6 +460,8 @@ def run_scenario(binary, scenario):
 
         current_line = "left abc right" if scenario == "compare_exit" else "left aBc right"
         path.write_text(f"{current_line}\nsecond\nthird\n")
+        if scenario == "git_commit_paste":
+            subprocess.run([git, "add", path.name], cwd=root, env=environment, check=True)
         binary = str(Path(binary).resolve())
 
         if scenario == "editing":
@@ -446,6 +476,9 @@ def run_scenario(binary, scenario):
         elif scenario == "compare_exit":
             with Terminal(binary, root, path, environment) as term:
                 test_compare_exit(term)
+        elif scenario == "git_commit_paste":
+            with Terminal(binary, root, path, environment) as term:
+                test_git_commit_paste(term, clipboard)
         elif scenario == "terminal_clipboard":
             with Terminal(binary, root, path, dict(environment, SSH_CONNECTION="fixture")) as term:
                 test_terminal_clipboard(term)

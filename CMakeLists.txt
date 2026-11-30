@@ -982,6 +982,7 @@ if(UNIX)
       editing
       read_only
       compare_exit
+      git_commit_paste
       terminal_clipboard
       osc52_multiline_utf8
       failed_native_write
@@ -997,6 +998,7 @@ if(UNIX)
     set_tests_properties(
       textlt_editor_context_menu_pty_editing_test
       textlt_editor_context_menu_pty_read_only_test
+      textlt_editor_context_menu_pty_git_commit_paste_test
       PROPERTIES TIMEOUT 30)
     set_tests_properties(textlt_editor_context_menu_pty_compare_exit_test
       PROPERTIES TIMEOUT 35)

@@ -201,7 +201,9 @@ GitModalContent::GitModalContent(
     commit_message_option.multiline = true;
     commit_message_option.transform = [this](ftxui::InputState state) {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-        return theme.InputTransform(std::move(state));
+        // Size the input before FTXUI records its mouse hitbox.
+        return theme.InputTransform(std::move(state)) |
+            ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 5);
     };
     commit_message_input_ = ClipboardController::MakeInput(&commit_message_, "commit message", commit_message_option);
     commit_button_ = MakeTextButton("Commit", [this] { CommitStagedFiles(); });
@@ -824,8 +826,8 @@ void GitModalContent::FocusTabBody(int tab_index) {
         } else {
             stash_menu_->TakeFocus();
         }
-    } else if (tab_index == static_cast<int>(Tab::Commit) && commit_file_menu_) {
-        commit_file_menu_->TakeFocus();
+    } else if (tab_index == static_cast<int>(Tab::Commit) && commit_message_input_) {
+        commit_message_input_->TakeFocus();
     } else if (tab_index == static_cast<int>(Tab::Remote) && remote_filter_input_component_) {
         remote_filter_input_component_->TakeFocus();
     } else if (tab_index == static_cast<int>(Tab::Tags) && tag_filter_input_component_) {

@@ -360,9 +360,7 @@ ftxui::Element GitModalContent::RenderCommitTab() {
         ftxui::text("Commit message:") | ftxui::bold | ftxui::color(theme.modal_accent),
         commit_message_input_->Render() |
             ftxui::bgcolor(theme.modal_input_bg) |
-            ftxui::color(theme.modal_input_fg) |
-            ftxui::frame |
-            ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 5),
+            ftxui::color(theme.modal_input_fg),
     });
 }
 
