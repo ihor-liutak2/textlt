@@ -28,7 +28,7 @@ void RemoteFilesModalContent::StartDelete() {
     }
     StartOperation(PendingOperation::Delete, active_panel_, entry->path);
     pending_copy_entry_ = *entry;
-    pending_input_label_ = "Type DELETE to confirm";
+    pending_input_label_.clear();
     operation_input_->TakeFocus();
 }
 
@@ -69,20 +69,8 @@ void RemoteFilesModalContent::ConfirmPendingOperation() {
         return;
     }
 
-    const auto matches_confirmation = [this](const char* word) {
-        std::string confirmation = pending_input_value_;
-        std::transform(confirmation.begin(), confirmation.end(), confirmation.begin(),
-            [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
-        return confirmation == word;
-    };
-
     if (pending_operation_ == PendingOperation::CopyToRemoteOverwrite ||
         pending_operation_ == PendingOperation::CopyToLocalOverwrite) {
-        if (!matches_confirmation("OVERWRITE")) {
-            pending_error_ = "Type OVERWRITE to replace the existing target.";
-            return;
-        }
-
         const PendingOperation operation = pending_operation_;
         const RemoteEntry entry = pending_copy_entry_;
         const std::string target_path = pending_path_;
@@ -138,10 +126,6 @@ void RemoteFilesModalContent::ConfirmPendingOperation() {
     }
 
     if (pending_operation_ == PendingOperation::Delete) {
-        if (!matches_confirmation("DELETE")) {
-            pending_error_ = "Type DELETE to confirm deletion.";
-            return;
-        }
         const bool success = pending_copy_entry_.type == RemoteEntryType::Directory
             ? provider->RemoveDirectory(pending_path_, error)
             : provider->RemoveFile(pending_path_, error);

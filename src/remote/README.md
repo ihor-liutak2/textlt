@@ -68,8 +68,8 @@ Copy operations are safer now:
 
 - Uploading from Local to Remote checks whether the selected name already exists in the current remote panel.
 - Downloading from Remote to Local checks whether the local destination path already exists.
-- If a target exists, TextLT does not overwrite immediately. The operation asks the user to type `OVERWRITE` and press Confirm.
-- Delete still requires typing `DELETE` and now shows the exact path being deleted in the status line.
+- If a target exists, TextLT asks for confirmation before overwriting it.
+- Delete asks for confirmation and shows the exact path being deleted.
 
 The SFTP provider checks for external `ssh` and `sftp` executables during connection setup, validates the selected alias through `ssh -G`, and returns a clear error if resolution fails. Paths containing newlines are rejected before building SFTP batch commands, because they cannot be safely represented in the current external `sftp -b -` command mode.
 

@@ -112,7 +112,7 @@ void RemoteFilesModalContent::StartOverwriteConfirmation(
     pending_source_details_ = "Source    " + (uploading ? local_details : remote_details);
     pending_target_details_ = "Existing  " + (uploading ? remote_details : local_details);
     pending_copy_entry_ = entry;
-    pending_input_label_ = "Type OVERWRITE";
+    pending_input_label_.clear();
     pending_input_value_.clear();
     pending_input_cursor_ = 0;
     if (operation_input_) {

@@ -220,6 +220,8 @@ ftxui::Element RemoteFilesModalContent::RenderOperationPopup() {
         }
         default: break;
     }
+    const bool needs_text_input = pending_operation_ == PendingOperation::Rename ||
+        pending_operation_ == PendingOperation::MakeDirectory;
     if (PendingNeedsInput()) {
         const auto target = Panel(pending_panel_).title + ": " + pending_path_;
         const auto segments = utils::BuildUtf8WrapSegmentsLimited(
@@ -234,9 +236,11 @@ ftxui::Element RemoteFilesModalContent::RenderOperationPopup() {
             rows.push_back(pad(paragraph(pending_source_details_)));
             rows.push_back(pad(paragraph(pending_target_details_)));
         }
-        rows.push_back(text(""));
-        rows.push_back(pad(text(pending_input_label_) | color(theme.modal_accent)));
-        rows.push_back(pad(operation_input_->Render() | xflex));
+        if (needs_text_input) {
+            rows.push_back(text(""));
+            rows.push_back(pad(text(pending_input_label_) | color(theme.modal_accent)));
+            rows.push_back(pad(operation_input_->Render() | xflex));
+        }
     }
     if (!pending_error_.empty()) {
         rows.push_back(pad(paragraph(pending_error_) | color(theme.button_danger)));
