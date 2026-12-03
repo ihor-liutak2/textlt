@@ -376,38 +376,27 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
         return true;
     }
 
-    if (event.is_mouse() &&
-        event.mouse().button == ftxui::Mouse::Left &&
-        event.mouse().motion == ftxui::Mouse::Pressed &&
-        project_tab_box_.Contain(event.mouse().x, event.mouse().y)) {
-        SetMode(SidebarMode::Folder);
-        return true;
-    }
-
-    if (event.is_mouse() &&
-        event.mouse().button == ftxui::Mouse::Left &&
-        event.mouse().motion == ftxui::Mouse::Pressed &&
-        projects_tab_box_.Contain(event.mouse().x, event.mouse().y)) {
-        SetMode(SidebarMode::Projects);
-        return true;
-    }
-
-    if (event.is_mouse() &&
-        event.mouse().button == ftxui::Mouse::Left &&
-        event.mouse().motion == ftxui::Mouse::Pressed &&
-        favorites_tab_box_.Contain(event.mouse().x, event.mouse().y)) {
-        SetMode(SidebarMode::Favorites);
-        return true;
-    }
-
     if (mode_ != SidebarMode::Actions &&
         event.is_mouse() &&
         event.mouse().button == ftxui::Mouse::Left &&
-        event.mouse().motion == ftxui::Mouse::Pressed &&
-        HandleActionButtonMouse(event.mouse())) {
-        // Action buttons may open a modal. Do not steal focus back to the
-        // sidebar after the callback runs. The callback owns the next focus.
-        return true;
+        event.mouse().motion == ftxui::Mouse::Pressed) {
+        const auto& mouse = event.mouse();
+        if (project_tab_box_.Contain(mouse.x, mouse.y)) {
+            SetMode(SidebarMode::Folder);
+            return true;
+        }
+        if (projects_tab_box_.Contain(mouse.x, mouse.y)) {
+            SetMode(SidebarMode::Projects);
+            return true;
+        }
+        if (favorites_tab_box_.Contain(mouse.x, mouse.y)) {
+            SetMode(SidebarMode::Favorites);
+            return true;
+        }
+        if (HandleActionButtonMouse(mouse)) {
+            // The callback owns focus after opening a modal.
+            return true;
+        }
     }
 
     if (event.is_mouse() &&

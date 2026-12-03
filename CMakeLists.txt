@@ -984,6 +984,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/open_files_bar_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_open_files_bar_pty_test PROPERTIES TIMEOUT 60)
+    add_test(NAME textlt_actions_sidebar_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_actions_sidebar_pty_test PROPERTIES TIMEOUT 30)
     add_test(NAME textlt_recent_files_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/recent_files_pty_test.py $<TARGET_FILE:textlt>)

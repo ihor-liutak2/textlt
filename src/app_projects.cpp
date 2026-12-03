@@ -112,7 +112,9 @@ bool TextltApp::RegisterProject(const std::filesystem::path& root, std::string& 
     }
 
     ActivateProject(project->id);
-    std::static_pointer_cast<SidebarPanel>(sidebar_panel_)->ShowProjects();
+    if (workspace_mode_ != WorkspaceMode::Actions) {
+        std::static_pointer_cast<SidebarPanel>(sidebar_panel_)->ShowProjects();
+    }
     active_action_ += group_errors;
     return true;
 }
@@ -344,7 +346,9 @@ bool TextltApp::OpenWorkspaceFolder(
     }
     auto sidebar = std::static_pointer_cast<SidebarPanel>(sidebar_panel_);
     sidebar->SetProjectRoot(root);
-    sidebar->ShowProject();
+    if (workspace_mode_ != WorkspaceMode::Actions) {
+        sidebar->ShowProject();
+    }
     git_manager_.SetWorkingDirectory(root);
     git_manager_.Invalidate();
     workspace_project_id_.clear();

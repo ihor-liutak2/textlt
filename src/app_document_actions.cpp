@@ -197,6 +197,7 @@ void TextltApp::CopySidebarSelectedPath() {
 
 
 void TextltApp::RefreshProjectSidebar() {
+    if (workspace_mode_ == WorkspaceMode::Actions) return;
     auto sidebar = std::static_pointer_cast<SidebarPanel>(sidebar_panel_);
     sidebar->ShowProject();
     sidebar->Refresh();
