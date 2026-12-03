@@ -384,6 +384,20 @@ def test_failed_osc52_falls_back(binary, path, environment, clipboard):
 def test_git_commit_paste(term, clipboard):
     term.click("Tools")
     term.click_at(term.wait_for("Git..."))
+
+    # Single-line Git popup inputs use the same double-click selection.
+    term.click(" Branches ")
+    term.click(" New ")
+    term.wait_for("Branch name:")
+    term.send("draft-branch")
+    draft = term.wait_for("draft-branch")
+    term.click_at(draft)
+    term.click_at(draft)
+    term.send("new-name")
+    _, branch_y = term.wait_for("new-name")
+    assert term.rows[branch_y - 1].split("Branch name:", 1)[1].strip(" │") == "new-name", term.rows
+    term.send(ESC)
+
     term.click_at(term.wait_for(" Commit "))
     term.wait_for("Files to commit:")
     term.wait_for("Commit message:")
@@ -406,6 +420,17 @@ def test_git_commit_paste(term, clipboard):
     term.send(f"{ESC}[200~\r\nTerminal body{ESC}[201~")
     term.wait_for("Terminal body")
     term.wait_for("Clipboard body")
+
+    # Double-clicking an existing line selects the full multiline draft.
+    term.click_at(term.wait_for("[x] sample.txt"))
+    message = term.wait_for("Commit subject")
+    term.click_at(message)
+    term.click_at(message)
+    clipboard.write_bytes(b"Replacement subject\r\n\r\nReplacement body")
+    term.send("\x16")
+    term.wait_for("Replacement body")
+    assert not any(old in row for old in ("Commit subject", "Clipboard body", "Terminal body")
+                   for row in term.rows), term.rows
 
     # The Commit tab and footer button share a label. Use the one below the input.
     _, message_y = term.position("Commit message:")
@@ -507,6 +532,9 @@ def run_scenario(binary, scenario):
         elif scenario == "git_commit_paste":
             with Terminal(binary, root, path, environment) as term:
                 test_git_commit_paste(term, clipboard)
+            message = subprocess.check_output([git, "log", "-1", "--format=%B"], cwd=root,
+                                              env=environment, text=True)
+            assert message.strip() == "Replacement subject\n\nReplacement body", message
         elif scenario == "terminal_clipboard":
             with Terminal(binary, root, path, dict(environment, SSH_CONNECTION="fixture")) as term:
                 test_terminal_clipboard(term)

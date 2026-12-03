@@ -22,6 +22,26 @@ constexpr std::array<const char*, 6> kTabs{
     "Document", "Query Builder", "Search", "Transform", "Compare", "Statistics",
 };
 
+struct TabGuidance {
+    const char* first;
+    const char* next;
+};
+
+constexpr std::array<TabGuidance, kTabs.size()> kTabGuidance{{
+    {"Choose a command, then Run.", "Review Result before Apply."},
+    {"Set Collection for a nested array.", "Add conditions, then Run Query."},
+    {"Run Find Key or Find Value.", "Select a match, then choose an action."},
+    {"Choose a transformation, then Run.", "Review Result before Apply."},
+    {"Choose a command, then Run to enter the other JSON.", ""},
+    {"Choose a report, then Run.", "Count and Type can use a JSON Pointer."},
+}};
+constexpr int kRunButtonWidth = 9;
+constexpr int kCommandBarHeight = 3;
+
+bool CompactCommandBar(int terminal_height) {
+    return terminal_height < 20;
+}
+
 struct ToolCommand {
     const char* id;
     const char* label;
@@ -64,10 +84,34 @@ void JsonToolsModal::Configure(const Theme& theme, Read read, Replace replace, C
     const auto button = [&](std::string name, std::function<void()> click, ButtonRole role = ButtonRole::Default) {
         return Button(MakePopupFlatButtonOption(std::move(name), std::move(click), theme_, role));
     };
-    document_button_ = button(document_label_, [this] { if (source_ != 0) SwitchSource(); });
-    selection_button_ = button(selection_label_, [this] { if (source_ != 1) SwitchSource(); });
+    const auto selector = [this](std::string label, std::function<bool()> is_selected,
+                                 std::function<void()> on_click) {
+        auto option = ButtonOption::Simple();
+        option.label = std::move(label);
+        option.on_click = std::move(on_click);
+        option.transform = [this, is_selected = std::move(is_selected)](const EntryState& state) {
+            return RenderModalTabButton(*theme_, state.label, is_selected(), state.focused || state.active);
+        };
+        return Button(std::move(option));
+    };
+    const auto source_button = [this](const std::string& label, int source) {
+        auto option = ButtonOption::Simple();
+        option.label = label;
+        option.on_click = [this, source] {
+            if (source != source_) SwitchSource();
+        };
+        option.transform = [this, source](const EntryState& state) {
+            auto spec = ButtonSpecFromLabel(state.label, ButtonRole::Toggle, ButtonVariant::ColoredBrackets);
+            spec.selected = source_ == source;
+            spec.enabled = source == 0 || has_selection_;
+            return RenderButton(*theme_, spec, state.focused || state.active);
+        };
+        return Button(std::move(option));
+    };
+    document_button_ = source_button(document_label_, 0);
+    selection_button_ = source_button(selection_label_, 1);
     for (int i = 0; i < static_cast<int>(kTabs.size()); ++i) {
-        tabs_.push_back(button(kTabs[i], [this, i] { SelectTab(i); }));
+        tabs_.push_back(selector(kTabs[i], [this, i] { return i == tab_; }, [this, i] { SelectTab(i); }));
     }
     const auto menu = [this](const std::vector<std::string>& labels, int& selected, std::function<void()> enter) {
         MenuOption option = MenuOption::Vertical();
@@ -88,7 +132,21 @@ void JsonToolsModal::Configure(const Theme& theme, Read read, Replace replace, C
         if (tab_ == QueryBuilder && !path_values_.empty()) RunQueryAction("condition");
     });
     conditions_ = menu(condition_labels_, condition_index_, [] {});
-    run_ = button("Run", [this] { RunSelected(); }, ButtonRole::Primary);
+    auto run_option = MakePopupFlatButtonOption("Run", [this] { RunSelected(); }, theme_, ButtonRole::Primary);
+    run_option.transform = [this](const EntryState& state) {
+        const auto spec = ButtonSpecFromLabel(state.label, ButtonRole::Primary);
+        const bool focused = state.focused || state.active;
+        if (CompactCommandBar(Terminal::Size().dimy)) {
+            return RenderButton(*theme_, WithButtonVariant(spec, ButtonVariant::ColoredBrackets), focused) | bold;
+        }
+        const auto edge = focused ? theme_->button_primary : theme_->modal_border;
+        return vbox({
+            separatorLight() | color(edge),
+            hbox({filler(), RenderModalFlatButton(*theme_, spec, focused) | bold, filler()}),
+            separatorLight() | color(edge),
+        }) | size(WIDTH, EQUAL, kRunButtonWidth);
+    };
+    run_ = Button(std::move(run_option));
     actions_ = {
         button("Reset", [this] { Reset(); }),
         button("Copy Result", [this] { CopyText(DisplayedResult()); }),
@@ -107,8 +165,6 @@ void JsonToolsModal::Configure(const Theme& theme, Read read, Replace replace, C
     }
 
     Components main = tabs_;
-    main.push_back(document_button_);
-    main.push_back(Maybe(selection_button_, [this] { return has_selection_; }));
     main.push_back(commands_);
     main.push_back(run_);
     main.push_back(Maybe(paths_, [this] {
@@ -118,6 +174,8 @@ void JsonToolsModal::Configure(const Theme& theme, Read read, Replace replace, C
         return tab_ == QueryBuilder && showing_conditions_ && !condition_labels_.empty();
     }));
     main.insert(main.end(), {original_.component, result_.component});
+    main.push_back(document_button_);
+    main.push_back(Maybe(selection_button_, [this] { return has_selection_; }));
     main.insert(main.end(), actions_.begin(), actions_.end());
 
     Components popup_controls;
@@ -579,9 +637,7 @@ Element JsonToolsModal::Render() {
     const auto tab_row = [&](int first, int last) {
         Elements controls;
         for (int i = first; i < last; ++i) {
-            auto tab = tabs_[i]->Render();
-            if (i == tab_) tab = tab | bold | underlined;
-            controls.push_back(std::move(tab));
+            controls.push_back(tabs_[i]->Render());
         }
         controls.push_back(filler());
         return hbox(std::move(controls));
@@ -591,33 +647,55 @@ Element JsonToolsModal::Render() {
         rows.push_back(tab_row(3, 6));
     } else rows.push_back(tab_row(0, 6));
 
-    auto whole = document_button_->Render();
-    if (source_ == 0) whole = whole | bold | underlined;
-    Elements sources{std::move(whole)};
-    if (has_selection_) {
-        auto selected = selection_button_->Render();
-        if (source_ == 1) selected = selected | bold | underlined;
-        sources.push_back(std::move(selected));
+    const bool compact_command_bar = CompactCommandBar(terminal.dimy);
+    const int command_bar_height = compact_command_bar ? 2 : kCommandBarHeight;
+    const int header_rows = static_cast<int>(rows.size()) + command_bar_height;
+    const auto& guidance = kTabGuidance[tab_];
+    std::string hint = guidance.first;
+    if (!compact_command_bar && *guidance.next) hint += std::string(" ") + guidance.next;
+    const auto command = command_index_ >= 0 && command_index_ < static_cast<int>(command_labels_.size())
+        ? command_labels_[command_index_] : std::string{};
+    Elements command_header{text(command) | bold | color(theme_->modal_accent), filler()};
+    if (width >= 60) {
+        command_header.push_back(text("Enter on a command  ") | dim);
     }
-    sources.push_back(filler());
-    rows.push_back(hbox(std::move(sources)));
+    rows.push_back(hbox({
+        text(" "),
+        run_->Render(),
+        text("  "),
+        vbox({
+            hbox(std::move(command_header)),
+            paragraph(hint) | size(HEIGHT, LESS_THAN, command_bar_height - 1),
+        }) | xflex,
+    }) | size(HEIGHT, EQUAL, command_bar_height));
 
     const bool show_error = layer_ == 0 && !error_.empty();
-    const int status_rows = show_error ? std::clamp(1 + string_width(error_) / width, 1, 3) : 1;
+    const int status_width = string_width(status_);
+    // The label, brackets, and button padding take 18 columns.
+    const int source_width = string_width(document_label_) + string_width(selection_label_) + 18;
+    const bool wrap_source = width < source_width;
+    const bool separate_status = show_error || (status_width > 0 && width < source_width + status_width + 3);
+    const int status_rows = show_error ? std::clamp(1 + string_width(error_) / width, 1, 3)
+                                      : static_cast<int>(separate_status);
+    const int source_rows = wrap_source ? 2 : 1;
     const int footer_rows = width < 62 ? 2 : 1;
-    const int body_height = std::max(4, height - static_cast<int>(rows.size()) - footer_rows - status_rows);
+    const int body_room = height - header_rows - footer_rows - status_rows - source_rows;
+    const bool space_after_run = body_room > 4;
+    if (space_after_run) rows.push_back(text(""));
+    const int body_height = std::max(4, body_room - static_cast<int>(space_after_run));
     const int controls_width = std::min(29, std::max(14, width / 3));
-    const int preview_width = width - controls_width - 1;
+    constexpr int column_gap = 2;
+    const int preview_width = width - controls_width - column_gap;
     const bool has_list = tab_ == Search || tab_ == QueryBuilder;
-    const int command_height = has_list ? std::min(static_cast<int>(command_labels_.size()), std::max(2, body_height / 2))
-                                        : body_height - 1;
+    const int command_room = has_list ? std::min(body_height / 2, body_height - 3) : body_height;
+    const int command_height = std::min(static_cast<int>(command_labels_.size()), command_room);
     Elements controls{
         commands_->Render() | frame | vscroll_indicator | size(HEIGHT, EQUAL, command_height),
-        run_->Render(),
     };
-    if (has_list && body_height > command_height + 2) {
+    if (has_list) {
         const int list_height = body_height - command_height - 2;
         const bool conditions = tab_ == QueryBuilder && showing_conditions_;
+        controls.push_back(text(""));
         controls.push_back(text(conditions ? " Conditions" : showing_matches_ && tab_ == Search ? " Matches" : " Paths") |
                            bold | color(theme_->modal_accent));
         const auto& entries = conditions ? condition_labels_ : path_labels_;
@@ -640,11 +718,34 @@ Element JsonToolsModal::Render() {
         previews = vbox({RenderPreview(original_, preview_width, top, "Original"),
                          RenderPreview(result_, preview_width, body_height - top, result_title)});
     }
-    rows.push_back(hbox({vbox(std::move(controls)) | size(WIDTH, EQUAL, controls_width),
-                         text(" "), std::move(previews)}) | size(HEIGHT, EQUAL, body_height));
-    auto status = show_error ? paragraph(" " + error_) | color(theme_->modal_accent)
-                             : text(" " + status_) | color(theme_->modal_text_color);
-    rows.push_back(std::move(status) | size(HEIGHT, EQUAL, status_rows));
+    rows.push_back(hbox({
+        vbox(std::move(controls)) | size(WIDTH, EQUAL, controls_width),
+        text(" ") | bgcolor(theme_->modal_input_bg),
+        text(" ") | size(WIDTH, EQUAL, column_gap - 1),
+        std::move(previews),
+    }) | size(HEIGHT, EQUAL, body_height));
+    auto status = text(" " + status_) | color(theme_->modal_text_color);
+    if (show_error) {
+        rows.push_back(paragraph(" " + error_) | color(theme_->modal_accent) | size(HEIGHT, EQUAL, status_rows));
+    } else if (separate_status) {
+        rows.push_back(std::move(status));
+    }
+
+    auto source_label = text(" Source ") | color(theme_->modal_accent);
+    if (wrap_source) {
+        rows.push_back(hbox({std::move(source_label), document_button_->Render()}));
+        rows.push_back(hbox({text("        "), selection_button_->Render()}));
+    } else {
+        rows.push_back(hbox({
+            separate_status ? text("") : std::move(status),
+            filler(),
+            std::move(source_label),
+            document_button_->Render(),
+            text(" "),
+            selection_button_->Render(),
+            text(" "),
+        }));
+    }
     const auto action_row = [&](std::size_t first, std::size_t last) {
         Elements buttons{filler()};
         for (std::size_t i = first; i < last; ++i) buttons.push_back(actions_[i]->Render());

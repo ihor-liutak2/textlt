@@ -21,7 +21,7 @@ Usage: $0 [release-tag]
 
 Examples:
   $0                 Build the latest GitHub release
-  $0 v1.1.1           Build a specific release
+  $0 v1.1.2           Build a specific release
 
 The script installs missing apt build dependencies (using sudo if needed),
 then saves the source, build, and private install under

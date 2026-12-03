@@ -488,13 +488,24 @@ enable **Translate** and choose the languages, then select **Do**. Use
 **Change** to replace the original selection or paragraph, or **Copy Result**
 to use the result elsewhere. Double-click either text pane to select its contents.
 
+### JSON Tools
+
+Open **Options → JSON Tools** to format, validate, query, search, or compare
+JSON from the current document or selection. The modal shows the original
+and the result side by side when space allows. Use **Apply** to commit
+staged changes in one Undo step, or copy the result or open it in a new tab.
+
+In a `.json` file, open **Quick Text Formatting** with **Alt+B** and press
+**J** for ten JSON shortcuts. The JSON group in Text Processors exposes all
+30 built-in JSON processors.
+
 ### Install from Release
 
 Installing or upgrading replaces the bundled application and resources. Your
 configuration, Connect identities and pairings, and installed Piper/TTS voices
 are preserved.
 
-See the [v1.1.1 release notes](docs/releases/v1.1.1.md) for application changes.
+See the [v1.1.2 release notes](docs/releases/v1.1.2.md) for application changes.
 
 #### Linux (Debian, Ubuntu, Fedora, Arch, and others)
 
@@ -507,7 +518,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash
 Or install a specific version:
 
 ```bash
-curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.1.1
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.1.2
 ```
 
 #### Third Linux option: build from source on Debian-based systems
@@ -530,7 +541,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux-source.sh 
 bash "$INSTALLER"
 ```
 
-Pass a release tag such as `v1.1.1` to build a specific version. The resulting
+Pass a release tag such as `v1.1.2` to build a specific version. The resulting
 app is kept under `~/textlt-source-builds`; run the printed `install/bin/textlt`
 path to start it.
 
@@ -573,7 +584,7 @@ irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
 Or install a specific version:
 
 ```powershell
-$env:TEXTLT_VERSION = "v1.1.1"; irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
+$env:TEXTLT_VERSION = "v1.1.2"; irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
 ```
 
 Open a new PowerShell window after installing so Windows reloads `PATH`, then start the editor with:
@@ -606,7 +617,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash
 Or install a specific version:
 
 ```bash
-curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash -s -- v1.1.1
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash -s -- v1.1.2
 ```
 
 After installing, start the editor from any terminal with:

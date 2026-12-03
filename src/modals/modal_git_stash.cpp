@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "ftxui/component/component_options.hpp"
+#include "ui_selectable_input.hpp"
 
 namespace textlt {
 
@@ -64,7 +65,7 @@ void GitModalContent::BuildStashComponents() {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
         return theme.InputTransform(std::move(state));
     };
-    stash_message_input_ = ClipboardController::MakeInput(&stash_message_, "optional message", message_option);
+    stash_message_input_ = MakeSelectableInput(stash_message_, "optional message", message_option);
     stash_untracked_checkbox_ = checkbox("Include untracked files", &stash_options_.include_untracked, [this] {
         if (stash_options_.include_untracked) stash_options_.staged_only = false;
     });
