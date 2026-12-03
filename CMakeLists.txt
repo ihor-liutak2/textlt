@@ -206,6 +206,7 @@ add_subdirectory(connect)
 
 add_executable(textlt
   connect/ui/connect_workspace.cpp
+  connect/ui/connect_conversations.cpp
   connect/ui/connect_settings.cpp
   connect/ui/connect_profiles.cpp
   connect/ui/network_diagnostics.cpp

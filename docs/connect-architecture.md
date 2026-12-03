@@ -47,38 +47,22 @@ flowchart TB
 Connections, Network, Identity, or Diagnostics tab. LocalSend has its own tab
 in the same modal. Closing the modal returns focus to Connect.
 
-The workspace has three panels:
+Connect shows a shared **Conversations** list, tabs for open threads, and
+the active conversation. **New…** offers the four connection types.
+**Manage connections** opens provider controls and diagnostics. Narrow
+terminals open the list from **Chats**, leaving the full width for the
+conversation. **Open in Split** shows two threads when both can fit.
+Click either pane or select its tab to choose where to type.
 
-1. **Local Connections** contains the existing TextLT and LocalSend controls,
-   provider status, online peers, and configured/discovered conversations.
-2. **Messengers** contains Telegram controls and authorized chats alongside
-   IRC controls and saved servers, channels and private chats.
-3. **Conversation** renders one selected peer's history, incoming-offer
-   controls, and composer. It uses the same conversation map and transfer
-   capabilities as before; file actions remain available only when the
-   selected provider advertises file support.
+Conversation history, drafts, unread markers, and scroll positions are
+session-only and keyed by provider and peer. A pending offer marks the list
+row and any open tab for that peer. Incoming activity preserves the current
+conversation. The active pane owns input and transfer actions. Its partner
+shows the other thread and its draft and can be activated without opening a
+new provider connection. A narrow terminal suspends the split and restores
+it when there is room again.
 
-At terminal widths of 96 cells or more, the panels use approximately
-20% / 20% / 60% of the available width, with minimum panel widths. Below that,
-the two navigation panels share a row above the full-width conversation; at
-very narrow widths the navigation panels stack above it. Layout is recomputed
-on render after terminal resize. Each navigation panel has its own focus target
-and scroll state. Messengers scrolls its Telegram and IRC entries.
-Tab/Shift+Tab crosses from local connections to Messengers and then to
-conversation controls. Navigation titles remain outside their scrolling
-content. The conversation heading, composer, and active transfer controls
-likewise remain outside the scrollable message history.
-
-Conversation messages, current drafts, and scroll positions remain
-peer-specific and session-only. Selecting a different peer saves the current
-draft to that peer and restores the selected peer's draft. Switching the
-application workspace keeps the Connect component alive, so these values are
-not discarded by workspace navigation. This layout change does not add durable
-conversation storage.
-
-The left panel retains independent **Start** and **Stop** controls for TextLT
-and LocalSend. Connect Settings saves configuration. The Messengers panel
-owns Telegram and IRC controls and their settings modals. The native TextLT
+Each provider keeps its own controls and settings. The native TextLT
 listener defaults to TCP `53327`; LocalSend defaults to TCP and UDP `53317`.
 TextLT generates a local identity on first use unless one is configured.
 Pairing saves the peer ID and certificate fingerprint exchanged in the

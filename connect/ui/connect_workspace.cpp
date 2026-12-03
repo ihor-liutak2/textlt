@@ -107,6 +107,7 @@ ConnectWorkspace::ConnectWorkspace(const Theme& theme, std::function<void()> red
                                    std::function<void()> open_textlt_config,
                                    std::function<void()> open_telegram_settings,
                                    std::function<void()> open_irc_settings,
+                                   std::function<void()> open_diagnostics,
                                    std::function<bool(const std::string&)> write_clipboard,
                                    NotificationCallback notify)
     : theme_(theme), redraw_(std::move(redraw)),
@@ -115,9 +116,55 @@ ConnectWorkspace::ConnectWorkspace(const Theme& theme, std::function<void()> red
       notify_(std::move(notify)),
       open_telegram_settings_(std::move(open_telegram_settings)),
       message_menu_(theme, [this](const std::string& command) { ExecuteMessageCommand(command); }),
+      tab_menu_(theme, [this](const std::string& command) { ExecuteTabCommand(command); }),
       localsend_identity_(std::move(localsend_identity)) {
     LoadSettings();
     LoadNativeConnections();
+    inbox_navigator_ = CatchEvent(Renderer([](bool) { return emptyElement(); }),
+        [this](Event event) { return InboxEvent(event); });
+    tabs_navigator_ = CatchEvent(Renderer([](bool) { return emptyElement(); }),
+        [this](Event event) { return TabsEvent(event); });
+    auto inbox_option = ButtonOption::Simple();
+    inbox_option.label = "Chats";
+    inbox_option.on_click = [this] {
+        inbox_open_ = panel_ != Panel::Inbox || !inbox_open_;
+        ShowPanel(Panel::Inbox);
+        if (!inbox_open_) {
+            FocusColumn(Selected() ? (IsIrcServerSelected() ? irc_target_input_ : composer_) : new_button_,
+                        ConnectColumn::Conversation);
+        }
+    };
+    inbox_option.transform = [this](const EntryState& state) {
+        const auto count = AttentionCount();
+        const auto spec = ButtonSpecFromLabel(count ? "Chats (" + std::to_string(count) + ")" : "Chats",
+            ButtonRole::Navigation, ButtonVariant::Minimal, ButtonSize::Compact);
+        return RenderModalFlatButton(theme_, spec, state.focused);
+    };
+    inbox_button_ = Button(std::move(inbox_option));
+    new_button_ = FlatAction("New…", ButtonRole::Primary, [this] { ShowPanel(Panel::New); });
+    manage_button_ = FlatAction("Manage connections", ButtonRole::Utility, [this] { ShowPanel(Panel::Manage); });
+    split_button_ = FlatAction("Open in Split", ButtonRole::Utility, [this] { ToggleSplit(); });
+    close_split_button_ = FlatAction("Close Split", ButtonRole::Utility, [this] { ToggleSplit(); });
+    back_button_ = FlatAction("Back to Chats", ButtonRole::Navigation, [this] {
+        inbox_open_ = true;
+        ShowPanel(Panel::Inbox);
+    });
+    diagnostics_button_ = FlatAction("Diagnostics", ButtonRole::Utility, std::move(open_diagnostics));
+    connection_button_ = FlatAction("Connection…", ButtonRole::Utility,
+        [this] { OpenSelectedConnectionSetup(); });
+    for (const auto& component : {inbox_navigator_, tabs_navigator_, inbox_button_, new_button_,
+             manage_button_, split_button_, close_split_button_, back_button_, diagnostics_button_,
+             connection_button_}) {
+        Add(component);
+    }
+    const std::array provider_labels{"Pair a TextLT device", "Send to a nearby device",
+        "Open a Telegram chat", "Join IRC"};
+    for (std::size_t index = 0; index < provider_labels.size(); ++index) {
+        const auto panel = static_cast<Panel>(static_cast<int>(Panel::TextLT) + index);
+        provider_buttons_[index] = FlatAction(provider_labels[index], ButtonRole::Navigation,
+            [this, panel] { ShowPanel(panel); });
+        Add(provider_buttons_[index]);
+    }
     navigator_ = CatchEvent(Renderer([](bool) { return emptyElement(); }),
                             [this](Event event) { return NavigatorEvent(event); });
     messenger_navigator_ = CatchEvent(Renderer([](bool) { return emptyElement(); }),
@@ -219,7 +266,7 @@ ConnectWorkspace::ConnectWorkspace(const Theme& theme, std::function<void()> red
     Add(copy_server_responses_);
     Add(accept_);
     Add(decline_);
-    active_ = composer_;
+    active_ = new_button_;
     InitializeStructuredControls();
     service_ = std::make_unique<ConnectService>();
     auto telegram = std::make_unique<telegram::TelegramProvider>(
@@ -361,7 +408,6 @@ void ConnectWorkspace::StartNative() {
         auto& chat = Get({kTextLTProviderId, id});
         chat.configured = true;
         if (id == kTextLTManualPeerId) chat.name = "Manual TextLT peer";
-        if (!selected_) Select({kTextLTProviderId, id});
     }
 }
 
@@ -530,11 +576,23 @@ bool ConnectWorkspace::CanSendIrcMessage() const {
         irc_provider_->Status(SelectedIrcServer()).online;
 }
 
+ConnectWorkspace::IrcLeaveControl& ConnectWorkspace::LeaveControl(const PeerKey& key) {
+    const auto existing = std::find_if(irc_leave_controls_.begin(), irc_leave_controls_.end(),
+        [&](const IrcLeaveControl& item) { return item.key == key; });
+    if (existing != irc_leave_controls_.end()) return *existing;
+    const auto server = IrcServerFromPeer(key.second);
+    const auto target = key.second.substr(server.size() + 1);
+    auto leave = FlatAction("Leave", ButtonRole::Cancel, [this, server, target] {
+        const auto result = irc_provider_->Part(server, target);
+        status_ = result.accepted ? "Leaving " + target : result.reason;
+    });
+    Add(leave);
+    irc_leave_controls_.push_back({key, std::move(leave), {1, 0, 1, 0}});
+    return irc_leave_controls_.back();
+}
+
 void ConnectWorkspace::ToggleIrc() {
     const auto server = IrcControlServer();
-    if (SelectedIrcServer().empty() && !server.empty()) {
-        Select({kIrcProviderId, server + "/"});
-    }
     const bool running = irc_provider_->Status(server).running;
     const auto result = running ? irc_provider_->StopServer(server) : irc_provider_->StartServer(server);
     status_ = result.accepted ? (running ? "Stopping IRC" : "Starting IRC") : result.reason;
@@ -544,7 +602,10 @@ void ConnectWorkspace::UseIrcTarget(bool channel) {
     const auto result = channel ? irc_provider_->Join(SelectedIrcServer(), irc_target_)
                                 : irc_provider_->OpenPrivate(SelectedIrcServer(), irc_target_);
     status_ = result.accepted ? (channel ? "IRC channel requested" : "IRC private chat opened") : result.reason;
-    if (result.accepted) irc_target_.clear();
+    if (result.accepted) {
+        requested_irc_target_ = {SelectedIrcServer(), std::move(irc_target_)};
+        irc_target_.clear();
+    }
 }
 
 void ConnectWorkspace::RefreshLocalSendPeers() {
@@ -679,14 +740,15 @@ void ConnectWorkspace::Select(const PeerKey& key) {
         chat->draft = draft_;
         chat->pin = pin_;
     }
-    const bool first = !selected_;
+    if (split_peer_ == key) {
+        split_peer_ = selected_;
+        active_on_right_ = !active_on_right_;
+    }
     selected_ = key;
     auto& selected_chat = Get({key.first, key.second});
-    if (!first) draft_ = selected_chat.draft;
+    draft_ = selected_chat.draft;
     cursor_ = static_cast<int>(draft_.size());
     pin_ = selected_chat.pin;
-    if (key.first == telegram::kTelegramProviderId || key.first == kIrcProviderId) EnsureSelectedMessengerPeerVisible();
-    else EnsureSelectedPeerVisible();
 }
 
 void ConnectWorkspace::Send() {
@@ -721,6 +783,7 @@ void ConnectWorkspace::Send() {
         return;
     }
     auto& chat = *Selected();
+    chat.activity = ++activity_;
     const bool telegram_message = selected_->first == telegram::kTelegramProviderId;
     const bool irc_message = selected_->first == kIrcProviderId;
     chat.messages.push_back({id, std::move(draft_),
@@ -807,6 +870,7 @@ bool ConnectWorkspace::QueueFile(std::string name, std::uint64_t size,
         return false;
     }
     auto& chat = *Selected();
+    chat.activity = ++activity_;
     const auto pending = selected_->first == telegram::kTelegramProviderId
         ? "Queued for upload" : "Waiting for acceptance";
     chat.messages.push_back({id, name + " (" + std::to_string(size) + " bytes)",
@@ -848,6 +912,7 @@ void ConnectWorkspace::Decide(bool accept) {
     const PeerKey peer{chat->offer->identity.peer.provider_id, chat->offer->identity.peer.peer_id};
     const bool remember = CanRemember(chat->offer->identity.peer) && !auto_accept_peers_.count(peer);
     const auto result = ResolveOffer(*chat, accept, accept && remember);
+    if (result.accepted) FocusColumn(composer_, ConnectColumn::Conversation);
     if (!accept) {
         status_ = result.accepted ? "Offer declined" : result.reason;
     } else if (result.accepted && remember) {
@@ -879,10 +944,7 @@ ProviderResult ConnectWorkspace::ResolveOffer(Conversation& chat, bool accept, b
         auto_accept_peers_.insert(peer);
         if (!SaveSettings()) auto_accept_peers_.erase(peer);
     }
-    if (result.accepted) {
-        chat.offer.reset();
-        if (Selected() == &chat) FocusColumn(composer_, ConnectColumn::Conversation);
-    }
+    if (result.accepted) chat.offer.reset();
     return result;
 }
 
@@ -898,7 +960,17 @@ void ConnectWorkspace::Handle(const Peer& peer) {
     }
     chat.online = peer.online;
     if (!manual) chat.protocol = peer.protocol_version;
-    if (!selected_) Select({identity.provider_id, identity.peer_id});
+    const auto target_separator = peer.display_name.rfind(" / ");
+    if (identity.provider_id == kIrcProviderId && requested_irc_target_ &&
+        IrcServerFromPeer(identity.peer_id) == requested_irc_target_->first &&
+        target_separator != std::string::npos &&
+        peer.display_name.compare(target_separator + 3, std::string::npos, requested_irc_target_->second) == 0) {
+        if (panel_ == Panel::Inbox && IsIrcServerSelected() &&
+            SelectedIrcServer() == requested_irc_target_->first) {
+            OpenConversation({identity.provider_id, identity.peer_id}, Focused());
+        }
+        requested_irc_target_.reset();
+    }
 }
 
 void ConnectWorkspace::Handle(const PeerCapabilities& peer) {
@@ -914,6 +986,7 @@ void ConnectWorkspace::Handle(const PeerCapabilities& peer) {
 
 void ConnectWorkspace::Handle(const IncomingOffer& offer) {
     auto& chat = Get(offer.identity.peer);
+    MarkActivity(chat);
     const bool telegram_offer = offer.identity.peer.provider_id == telegram::kTelegramProviderId;
     if (telegram_offer && (chat.offer || chat.active_transfer)) {
         chat.telegram_offers.push_back(offer);
@@ -921,11 +994,7 @@ void ConnectWorkspace::Handle(const IncomingOffer& offer) {
     }
     chat.offer = offer;
     const bool local_send = offer.identity.peer.provider_id == kLocalSendProviderId;
-    const auto* current = Selected();
     const bool browser = !local_send && !telegram_offer && !CanRemember(offer.identity.peer);
-    if (!current || ((local_send || browser) && !current->offer)) {
-        Select({offer.identity.peer.provider_id, offer.identity.peer.peer_id});
-    }
     const bool file = offer.metadata.type_id == kFileTypeId;
     if (file) {
         const auto size = offer.metadata.byte_length
@@ -934,7 +1003,6 @@ void ConnectWorkspace::Handle(const IncomingOffer& offer) {
             offer.metadata.display_name.value_or("download") + " (" + size + ")",
             "Waiting for acceptance", false, true});
         chat.active_transfer = std::make_pair(offer.identity, TransferDirection::Incoming);
-        chat.scroll = 0;
     }
     if (!file && (local_send || browser)) {
         chat.active_transfer = std::make_pair(offer.identity, TransferDirection::Incoming);
@@ -951,6 +1019,7 @@ void ConnectWorkspace::Handle(const IncomingOffer& offer) {
 
 void ConnectWorkspace::Handle(const ReceivedContent& content) {
     auto& chat = Get(content.identity.peer);
+    MarkActivity(chat);
     if (const auto* text = std::get_if<TextPayload>(&content.payload)) {
         chat.messages.push_back({content.identity.transfer_id, text->utf8, {}, false});
     } else if (std::holds_alternative<StructuredPayload>(content.payload)) {
@@ -964,7 +1033,6 @@ void ConnectWorkspace::Handle(const ReceivedContent& content) {
             Report(NotificationType::Success, "Snapshot received from " + chat.name + ". Ready to import.");
         }
     }
-    chat.scroll = 0;
 }
 
 void ConnectWorkspace::Handle(const TransferEvent& transfer) {
@@ -1051,7 +1119,9 @@ void ConnectWorkspace::Handle(const IncomingConnectionFailure& failure) {
 
 void ConnectWorkspace::Handle(const LocalSendConnectResult& result) {
     status_ = result.message;
-    if (result.peer) Select({result.peer->provider_id, result.peer->peer_id});
+    if (result.peer && panel_ == Panel::LocalSend) {
+        OpenConversation({result.peer->provider_id, result.peer->peer_id}, Focused());
+    }
 }
 
 Component ConnectWorkspace::ActiveChild() {
@@ -1097,23 +1167,6 @@ void ConnectWorkspace::UpdateNavigatorScrollLimits() {
     navigation_state_.Scroll(ConnectColumn::LocalConnections, 0, navigator_scroll_max_);
 }
 
-void ConnectWorkspace::EnsureSelectedPeerVisible() {
-    UpdateNavigatorScrollLimits();
-    if (!selected_) return;
-    const auto row = std::find_if(peer_rows_.begin(), peer_rows_.end(),
-        [this](const PeerRow& entry) { return entry.key == *selected_; });
-    if (row == peer_rows_.end()) return;
-
-    const int offset = navigation_state_.ScrollOffset(ConnectColumn::LocalConnections);
-    int delta = 0;
-    if (row->content_row < offset) {
-        delta = row->content_row - offset;
-    } else if (row->content_row >= offset + navigator_visible_rows_) {
-        delta = row->content_row - (offset + navigator_visible_rows_ - 1);
-    }
-    navigation_state_.Scroll(ConnectColumn::LocalConnections, delta, navigator_scroll_max_);
-}
-
 void ConnectWorkspace::UpdateMessengerScrollLimits() {
     if (!messenger_box_.IsEmpty()) {
         const int height = messenger_box_.y_max - messenger_box_.y_min + 1;
@@ -1123,37 +1176,40 @@ void ConnectWorkspace::UpdateMessengerScrollLimits() {
     navigation_state_.Scroll(ConnectColumn::Messengers, 0, messenger_scroll_max_);
 }
 
-void ConnectWorkspace::EnsureSelectedMessengerPeerVisible() {
-    UpdateMessengerScrollLimits();
-    if (!selected_) return;
-    const auto row = std::find_if(messenger_peer_rows_.begin(), messenger_peer_rows_.end(),
-        [this](const PeerRow& entry) { return entry.key == *selected_; });
-    if (row == messenger_peer_rows_.end()) return;
-
-    const int offset = navigation_state_.ScrollOffset(ConnectColumn::Messengers);
-    int delta = 0;
-    if (row->content_row < offset) {
-        delta = row->content_row - offset;
-    } else if (row->content_row >= offset + messenger_visible_rows_) {
-        delta = row->content_row - (offset + messenger_visible_rows_ - 1);
-    }
-    navigation_state_.Scroll(ConnectColumn::Messengers, delta, messenger_scroll_max_);
-}
-
 bool ConnectWorkspace::Paste(Event event) {
     if (!ClipboardController::IsPasteEvent(event)) return false;
-    if (pending_share_ || preview_) return true;
-    if (!SelectedIrcServer().empty() && irc_target_input_->Focused()) {
+    if (pending_share_ || preview_ || panel_ != Panel::Inbox || InboxOnly()) return true;
+    if (IsIrcServerSelected() && irc_target_input_->Focused()) {
         return irc_target_input_->OnEvent(std::move(event));
     }
     if (auto* chat = Selected(); chat && chat->waiting_for_pin && pin_input_->Focused()) {
         return pin_input_->OnEvent(std::move(event));
     }
-    FocusColumn(composer_, ConnectColumn::Conversation);
-    return composer_->OnEvent(std::move(event));
+    if (selected_ && !IsIrcServerSelected()) {
+        FocusColumn(composer_, ConnectColumn::Conversation);
+        return composer_->OnEvent(std::move(event));
+    }
+    return true;
 }
 
 bool ConnectWorkspace::HandleMessageMenuEvent(Event event) {
+    if (tab_menu_.IsOpen()) {
+        const bool handled = tab_menu_.OnEvent(event);
+        if (!tab_menu_.IsOpen()) tab_menu_peer_.reset();
+        if (handled) return true;
+    }
+    if (event.is_mouse() && event.mouse().button == Mouse::Right &&
+        event.mouse().motion == Mouse::Pressed) {
+        for (const auto& rows : {&tab_rows_, &inbox_rows_}) {
+            const auto row = std::find_if(rows->begin(), rows->end(), [&](const PeerRow& item) {
+                return item.box.Contain(event.mouse().x, event.mouse().y);
+            });
+            if (row != rows->end()) {
+                OpenTabMenu(row->key, event.mouse().x, event.mouse().y);
+                return true;
+            }
+        }
+    }
     if (message_menu_.IsOpen()) {
         const bool handled = message_menu_.OnEvent(event);
         if (!message_menu_.IsOpen()) message_menu_index_.reset();
@@ -1183,7 +1239,8 @@ bool ConnectWorkspace::HandleMessageMenuEvent(Event event) {
 
 bool ConnectWorkspace::HandleSendEnter(Event event) {
     if ((event != Event::Return && event.input() != "\n" && event.input() != "\r") ||
-        !composer_->Focused()) return false;
+        !composer_->Focused() || !selected_ || panel_ != Panel::Inbox || InboxOnly() ||
+        pending_share_ || preview_ || IsIrcServerSelected()) return false;
     Send();
     return true;
 }
@@ -1191,10 +1248,12 @@ bool ConnectWorkspace::HandleSendEnter(Event event) {
 void ConnectWorkspace::CloseMessageMenu() {
     message_menu_.Close();
     message_menu_index_.reset();
+    tab_menu_.Close();
+    tab_menu_peer_.reset();
 }
 
 Element ConnectWorkspace::RenderMessageMenu() {
-    return message_menu_.Render();
+    return tab_menu_.IsOpen() ? tab_menu_.Render() : message_menu_.Render();
 }
 
 void ConnectWorkspace::ExecuteMessageCommand(const std::string& command) {
@@ -1217,12 +1276,36 @@ void ConnectWorkspace::ExecuteMessageCommand(const std::string& command) {
 }
 
 bool ConnectWorkspace::OnEvent(Event event) {
+    if (pending_share_ || preview_) return StructuredEvent(event);
     if (event.is_mouse()) {
+        if (WorkspaceControlsEvent(event)) return true;
         const auto mouse = event.mouse();
         if (navigator_box_.Contain(mouse.x, mouse.y)) return NavigatorEvent(event);
         if (messenger_box_.Contain(mouse.x, mouse.y)) return MessengerNavigatorEvent(event);
+        if (split_peer_ && passive_chat_box_.Contain(mouse.x, mouse.y)) {
+            if (const int delta = ScrollDelta(event)) {
+                auto& chat = conversations_.at(*split_peer_);
+                chat.scroll = std::clamp(chat.scroll - delta * 3, 0,
+                                         std::max(0, passive_history_rows_ - 1));
+            } else if (Pressed(event)) {
+                const auto key = *split_peer_;
+                OpenConversation(key);
+            }
+            return true;
+        }
+        if (!conversation_box_.Contain(mouse.x, mouse.y) || !Selected()) return false;
+        if (IsIrcServerSelected()) {
+            for (const auto& control : {toggle_irc_, irc_settings_, copy_server_responses_,
+                     irc_target_input_, irc_join_, irc_private_}) {
+                if (control->OnEvent(event)) return true;
+            }
+            return false;
+        }
+        if (NeedsConnectionAction() && connection_button_->OnEvent(event)) return true;
+        for (const auto& control : irc_leave_controls_) {
+            if (control.box.Contain(mouse.x, mouse.y) && control.button->OnEvent(event)) return true;
+        }
     }
-    if ((pending_share_ || preview_) && StructuredEvent(event)) return true;
     if (Paste(event)) return true;
     if (event.is_mouse()) {
         const auto mouse = event.mouse();
@@ -1230,6 +1313,7 @@ bool ConnectWorkspace::OnEvent(Event event) {
             if (auto* chat = Selected(); chat && ScrollDelta(event)) {
                 chat->scroll = std::clamp(chat->scroll - ScrollDelta(event) * 3, 0,
                                           std::max(0, history_rows_ - 1));
+                if (!chat->scroll) chat->unread = false;
                 return true;
             }
             if (Pressed(event)) {
@@ -1244,18 +1328,7 @@ bool ConnectWorkspace::OnEvent(Event event) {
             }
         }
         if (auto* chat = Selected(); chat && chat->offer) {
-            if (accept_->OnEvent(event)) {
-                FocusColumn(accept_, ConnectColumn::Conversation);
-                return true;
-            }
-            if (decline_->OnEvent(event)) {
-                FocusColumn(decline_, ConnectColumn::Conversation);
-                return true;
-            }
-        }
-        if (!SelectedIrcServer().empty() && irc_target_input_->OnEvent(event)) {
-            FocusColumn(irc_target_input_, ConnectColumn::Messengers);
-            return true;
+            if (accept_->OnEvent(event) || decline_->OnEvent(event)) return true;
         }
         if (Selected() && Selected()->waiting_for_pin) {
             if (pin_input_->OnEvent(event)) {
@@ -1294,58 +1367,59 @@ bool ConnectWorkspace::OnEvent(Event event) {
         return false;
     }
     if (!Focused()) return false;
+    if (event == Event::Escape && (panel_ != Panel::Inbox || inbox_open_)) {
+        panel_ = Panel::Inbox;
+        inbox_open_ = false;
+        FocusColumn(Selected() ? (IsIrcServerSelected() ? irc_target_input_ : composer_) : new_button_,
+                    ConnectColumn::Conversation);
+        return true;
+    }
     if (event == Event::Tab || event == Event::TabReverse) {
-        Components choices{navigator_, toggle_native_, textlt_config_, toggle_localsend_};
-        if (localsend_runtime_.listening) choices.push_back(refresh_localsend_);
-        choices.push_back(connect_by_ip_);
-        choices.push_back(messenger_navigator_);
-        choices.push_back(toggle_telegram_);
-        choices.push_back(telegram_settings_);
-        if (!IsIrcServerSelected()) {
-            choices.push_back(composer_);
-            if (CanSendIrcMessage()) choices.push_back(send_);
-        }
-        if (CanSendFile()) choices.push_back(send_file_);
-        if (OffersTextFile()) choices.push_back(draft_file_);
-        if (Selected() && Selected()->waiting_for_pin) {
-            choices.push_back(pin_input_);
-            choices.push_back(retry_pin_);
-        }
-        if (Selected() && Selected()->active_transfer) choices.push_back(cancel_transfer_);
-        if (auto* chat = Selected(); chat && chat->offer) {
-            choices.push_back(accept_);
-            choices.push_back(decline_);
-        }
-        choices.push_back(irc_settings_);
-        if (!irc_provider_->Profiles().empty()) choices.push_back(toggle_irc_);
-        if (!SelectedIrcServer().empty()) {
-            choices.push_back(irc_target_input_);
-            if (CanJoinIrcChannel()) choices.push_back(irc_join_);
-            choices.push_back(irc_private_);
-        } else if (IsIrcChannel(SelectedIrcTarget())) {
-            const auto leave = std::find_if(irc_leave_controls_.begin(), irc_leave_controls_.end(),
-                [this](const IrcLeaveControl& item) { return selected_ && item.key == *selected_; });
-            if (leave != irc_leave_controls_.end()) choices.push_back(leave->button);
+        auto choices = WorkspaceControls();
+        if (panel_ == Panel::New || panel_ == Panel::Manage) {
+            choices.insert(choices.end(), provider_buttons_.begin(), provider_buttons_.end());
+            if (panel_ == Panel::Manage) choices.push_back(diagnostics_button_);
+        } else if (panel_ == Panel::TextLT) {
+            choices.insert(choices.end(), {navigator_, toggle_native_, textlt_config_});
+        } else if (panel_ == Panel::LocalSend) {
+            choices.insert(choices.end(), {navigator_, toggle_localsend_});
+            if (localsend_runtime_.listening) choices.push_back(refresh_localsend_);
+            choices.push_back(connect_by_ip_);
+        } else if (panel_ == Panel::Telegram) {
+            choices.insert(choices.end(), {toggle_telegram_, telegram_settings_, messenger_navigator_});
+        } else if (panel_ == Panel::Irc) {
+            choices.insert(choices.end(), {irc_settings_, messenger_navigator_, copy_server_responses_});
+            if (!irc_provider_->Profiles().empty()) choices.push_back(toggle_irc_);
+        } else {
+            if (!tab_rows_.empty()) choices.push_back(tabs_navigator_);
+            if (!inbox_box_.IsEmpty()) {
+                choices.push_back(inbox_navigator_);
+                choices.push_back(manage_button_);
+            }
+            if (!conversation_box_.IsEmpty() && Selected()) {
+                if (IsIrcServerSelected()) {
+                    choices.insert(choices.end(), {toggle_irc_, irc_settings_, copy_server_responses_,
+                        irc_target_input_, irc_join_, irc_private_});
+                } else {
+                    choices.push_back(composer_);
+                    if (CanSendIrcMessage()) choices.push_back(send_);
+                    if (CanSendFile()) choices.push_back(send_file_);
+                    if (OffersTextFile()) choices.push_back(draft_file_);
+                    if (Selected()->waiting_for_pin) choices.insert(choices.end(), {pin_input_, retry_pin_});
+                    if (Selected()->active_transfer) choices.push_back(cancel_transfer_);
+                    if (Selected()->offer) choices.insert(choices.end(), {accept_, decline_});
+                    if (NeedsConnectionAction()) choices.push_back(connection_button_);
+                    for (const auto& control : irc_leave_controls_) {
+                        if (!control.box.IsEmpty()) choices.push_back(control.button);
+                    }
+                }
+            }
         }
         const auto current = std::find(choices.begin(), choices.end(), active_);
         const int total = static_cast<int>(choices.size());
-        const int index = current == choices.end() ? 0 : static_cast<int>(current - choices.begin());
-        const Component next =
-            choices[(index + total + (event == Event::Tab ? 1 : -1)) % total];
-        if (next == navigator_ || next == toggle_native_ || next == textlt_config_ ||
-            next == toggle_localsend_ || next == refresh_localsend_ || next == connect_by_ip_) {
-            FocusColumn(next, ConnectColumn::LocalConnections);
-        } else if (next == messenger_navigator_ || next == toggle_telegram_ ||
-                   next == telegram_settings_ || next == toggle_irc_ || next == irc_settings_) {
-            FocusColumn(next, ConnectColumn::Messengers);
-        } else if (next == irc_target_input_ || next == irc_join_ || next == irc_private_) {
-            FocusColumn(next, ConnectColumn::Messengers);
-        } else if (std::any_of(irc_leave_controls_.begin(), irc_leave_controls_.end(),
-                       [&](const IrcLeaveControl& item) { return item.button == next; })) {
-            FocusColumn(next, ConnectColumn::Messengers);
-        } else {
-            FocusColumn(next, ConnectColumn::Conversation);
-        }
+        const int index = current == choices.end() ? (event == Event::Tab ? -1 : 0)
+                                                   : static_cast<int>(current - choices.begin());
+        choices[(index + total + (event == Event::Tab ? 1 : -1)) % total]->TakeFocus();
         return true;
     }
     if (ScrollDelta(event) && navigation_state_.FocusedColumn() == ConnectColumn::LocalConnections) {
@@ -1363,6 +1437,7 @@ bool ConnectWorkspace::OnEvent(Event event) {
         if (auto* chat = Selected()) {
             chat->scroll = std::clamp(chat->scroll - ScrollDelta(event) * 5, 0,
                                       std::max(0, history_rows_ - 1));
+            if (!chat->scroll) chat->unread = false;
         }
         return true;
     }
@@ -1371,23 +1446,23 @@ bool ConnectWorkspace::OnEvent(Event event) {
 
 bool ConnectWorkspace::NavigatorEvent(Event event) {
     if (event.is_mouse()) {
-        if (toggle_native_->OnEvent(event)) {
+        if (panel_ == Panel::TextLT && toggle_native_->OnEvent(event)) {
             FocusColumn(toggle_native_, ConnectColumn::LocalConnections);
             return true;
         }
-        if (textlt_config_->OnEvent(event)) {
+        if (panel_ == Panel::TextLT && textlt_config_->OnEvent(event)) {
             FocusColumn(textlt_config_, ConnectColumn::LocalConnections);
             return true;
         }
-        if (toggle_localsend_->OnEvent(event)) {
+        if (panel_ == Panel::LocalSend && toggle_localsend_->OnEvent(event)) {
             FocusColumn(toggle_localsend_, ConnectColumn::LocalConnections);
             return true;
         }
-        if (localsend_runtime_.listening && refresh_localsend_->OnEvent(event)) {
+        if (panel_ == Panel::LocalSend && localsend_runtime_.listening && refresh_localsend_->OnEvent(event)) {
             FocusColumn(refresh_localsend_, ConnectColumn::LocalConnections);
             return true;
         }
-        if (connect_by_ip_->OnEvent(event)) {
+        if (panel_ == Panel::LocalSend && connect_by_ip_->OnEvent(event)) {
             FocusColumn(connect_by_ip_, ConnectColumn::LocalConnections);
             return true;
         }
@@ -1396,8 +1471,7 @@ bool ConnectWorkspace::NavigatorEvent(Event event) {
             for (const auto& row : peer_rows_) {
                 if (row.box.Contain(mouse.x, mouse.y)) {
                     CloseStructuredPicker();
-                    Select(row.key);
-                    FocusColumn(navigator_, ConnectColumn::LocalConnections);
+                    OpenConversation(row.key);
                     return true;
                 }
             }
@@ -1421,23 +1495,8 @@ bool ConnectWorkspace::NavigatorEvent(Event event) {
                                  scroll_delta * 5, navigator_scroll_max_);
         return true;
     }
-    if (event == Event::ArrowUp || event == Event::ArrowDown) {
-        UpdateNavigatorScrollLimits();
-        const int delta = event == Event::ArrowUp ? -1 : 1;
-        if (peer_rows_.empty()) return true;
-        const auto row = std::find_if(peer_rows_.begin(), peer_rows_.end(),
-                                      [this](const PeerRow& entry) { return selected_ == entry.key; });
-        const int index = row == peer_rows_.end() ? 0 : static_cast<int>(row - peer_rows_.begin());
-        CloseStructuredPicker();
-        Select(peer_rows_[std::clamp(index + delta, 0, static_cast<int>(peer_rows_.size()) - 1)].key);
-        FocusColumn(navigator_, ConnectColumn::LocalConnections);
-        return true;
-    }
-    if (event == Event::Return && selected_) {
-        FocusColumn(composer_, ConnectColumn::Conversation);
-        return true;
-    }
-    return false;
+    return SetupPeerEvent(event, peer_rows_, ConnectColumn::LocalConnections,
+                          navigator_visible_rows_, navigator_scroll_max_);
 }
 
 bool ConnectWorkspace::MessengerNavigatorEvent(Event event) {
@@ -1447,36 +1506,30 @@ bool ConnectWorkspace::MessengerNavigatorEvent(Event event) {
             FocusColumn(control.button, ConnectColumn::Messengers);
             return true;
         }
-        if (toggle_telegram_->OnEvent(event)) {
+        if (panel_ == Panel::Telegram && toggle_telegram_->OnEvent(event)) {
             FocusColumn(toggle_telegram_, ConnectColumn::Messengers);
             return true;
         }
-        if (telegram_settings_->OnEvent(event)) {
+        if (panel_ == Panel::Telegram && telegram_settings_->OnEvent(event)) {
             FocusColumn(telegram_settings_, ConnectColumn::Messengers);
             return true;
         }
-        if (irc_settings_->OnEvent(event)) {
+        if (panel_ == Panel::Irc && irc_settings_->OnEvent(event)) {
             FocusColumn(irc_settings_, ConnectColumn::Messengers);
             return true;
         }
-        if (!irc_provider_->Profiles().empty() && toggle_irc_->OnEvent(event)) {
+        if (panel_ == Panel::Irc && !irc_provider_->Profiles().empty() && toggle_irc_->OnEvent(event)) {
             FocusColumn(toggle_irc_, ConnectColumn::Messengers);
             return true;
         }
-        if (!SelectedIrcServer().empty()) {
-            for (const auto& control : {irc_target_input_, irc_join_, irc_private_}) {
-                if (control == irc_join_ && !CanJoinIrcChannel()) continue;
-                if (!control->OnEvent(event)) continue;
-                FocusColumn(control, ConnectColumn::Messengers);
-                return true;
-            }
+        if (panel_ == Panel::Irc && copy_server_responses_->OnEvent(event)) {
+            return true;
         }
         if (Pressed(event)) {
             const auto mouse = event.mouse();
             for (const auto& row : messenger_peer_rows_) {
                 if (!row.box.Contain(mouse.x, mouse.y)) continue;
-                Select(row.key);
-                FocusColumn(messenger_navigator_, ConnectColumn::Messengers);
+                OpenConversation(row.key);
                 return true;
             }
             FocusColumn(messenger_navigator_, ConnectColumn::Messengers);
@@ -1499,37 +1552,30 @@ bool ConnectWorkspace::MessengerNavigatorEvent(Event event) {
                                  messenger_scroll_max_);
         return true;
     }
-    if (event == Event::ArrowUp || event == Event::ArrowDown) {
-        if (messenger_peer_rows_.empty()) return true;
-        const auto row = std::find_if(messenger_peer_rows_.begin(), messenger_peer_rows_.end(),
-            [this](const PeerRow& entry) { return selected_ == entry.key; });
-        const int delta = event == Event::ArrowUp ? -1 : 1;
-        const int index = row == messenger_peer_rows_.end()
-            ? (delta > 0 ? -1 : 0) : static_cast<int>(row - messenger_peer_rows_.begin());
-        const auto& key = messenger_peer_rows_[std::clamp(
-            index + delta, 0, static_cast<int>(messenger_peer_rows_.size()) - 1)].key;
-        Select(key);
-        FocusColumn(messenger_navigator_, ConnectColumn::Messengers);
+    return SetupPeerEvent(event, messenger_peer_rows_, ConnectColumn::Messengers,
+                          messenger_visible_rows_, messenger_scroll_max_);
+}
+
+bool ConnectWorkspace::SetupPeerEvent(Event event, const std::vector<PeerRow>& rows,
+                                      ConnectColumn column, int visible_rows, int scroll_max) {
+    if (rows.empty()) return false;
+    const auto current = std::find_if(rows.begin(), rows.end(), [&](const PeerRow& row) {
+        return setup_peer_ == row.key;
+    });
+    if (event == Event::Return) {
+        OpenConversation((current == rows.end() ? rows.front() : *current).key);
         return true;
     }
-    if (event == Event::Return && selected_) {
-        const auto leave = std::find_if(irc_leave_controls_.begin(), irc_leave_controls_.end(),
-            [this](const IrcLeaveControl& item) { return item.key == *selected_; });
-        if (leave != irc_leave_controls_.end() && leave->button->Focused()) {
-            leave->button->OnEvent(event);
-            return true;
-        }
-        FocusColumn(IsIrcServerSelected() ? irc_target_input_ : composer_,
-                    IsIrcServerSelected() ? ConnectColumn::Messengers : ConnectColumn::Conversation);
-        return true;
-    }
-    if (event == Event::PageUp || event == Event::PageDown ||
-        event == Event::ArrowUp || event == Event::ArrowDown) {
-        const int delta = event == Event::PageUp || event == Event::ArrowUp ? -3 : 3;
-        navigation_state_.Scroll(ConnectColumn::Messengers, delta, messenger_scroll_max_);
-        return true;
-    }
-    return false;
+    if (event != Event::ArrowUp && event != Event::ArrowDown) return false;
+    const int delta = event == Event::ArrowUp ? -1 : 1;
+    const int index = current == rows.end() ? (delta > 0 ? -1 : static_cast<int>(rows.size()))
+                                            : static_cast<int>(current - rows.begin());
+    const auto& row = rows[std::clamp(index + delta, 0, static_cast<int>(rows.size()) - 1)];
+    setup_peer_ = row.key;
+    const int offset = navigation_state_.ScrollOffset(column);
+    const int target = std::clamp(offset, std::max(0, row.content_row - visible_rows + 1), row.content_row);
+    navigation_state_.Scroll(column, target - offset, scroll_max);
+    return true;
 }
 
 Element ConnectWorkspace::RenderNavigator(int width) {
@@ -1600,7 +1646,7 @@ Element ConnectWorkspace::RenderNavigator(int width) {
                 text(VisibleLabel(" " + name, 0, name_width)) | size(WIDTH, EQUAL, name_width),
                 text(" Online") | size(WIDTH, EQUAL, status_width),
             });
-            if (selected_ == key) {
+            if (setup_peer_ == key || (!setup_peer_ && selected_ == key)) {
                 row = row | inverted;
                 if (!controls_focused) row = row | focus;
             }
@@ -1610,7 +1656,7 @@ Element ConnectWorkspace::RenderNavigator(int width) {
     for (const auto& provider : providers_) {
         if (provider != kTextLTProviderId && provider != kLocalSendProviderId) continue;
         const bool native = provider == kTextLTProviderId;
-        if (!native && !compact) rows.push_back(separator() | color(theme_.gutter));
+        if (native != (panel_ == Panel::TextLT)) continue;
         auto heading = text(native ? "TEXTLT" : "LOCALSEND") | bold | color(theme_.modal_accent);
         auto toggle = button(native ? toggle_native_ : toggle_localsend_);
         if (width >= 20) rows.push_back(hbox({std::move(heading), filler(), std::move(toggle)}));
@@ -1647,7 +1693,7 @@ Element ConnectWorkspace::RenderNavigator(int width) {
                 text(VisibleLabel(" " + chat.name, 0, name_width)) | size(WIDTH, EQUAL, name_width),
                 text(VisibleLabel(" " + detail, 0, status_width)) | size(WIDTH, EQUAL, status_width),
             });
-            if (selected_ == key) {
+            if (setup_peer_ == key || (!setup_peer_ && selected_ == key)) {
                 row = row | inverted;
                 if (!controls_focused) row = row | focus;
             }
@@ -1663,13 +1709,11 @@ Element ConnectWorkspace::RenderNavigator(int width) {
     if (local_status_lines.empty()) local_status_lines.push_back(text(""));
     if (local_status_lines.size() > 2) local_status_lines.resize(2);
     auto content = vbox({
-        text(" Local Connections") | bold | color(theme_.modal_accent) |
-            (navigation_state_.FocusedColumn() == ConnectColumn::LocalConnections ? inverted : nothing),
-        separator() | color(theme_.gutter),
+        text(panel_ == Panel::TextLT ? " TextLT devices" : " Nearby devices") | bold | color(theme_.header),
+        text(""),
         vbox(std::move(rows)) | focusPosition(0, navigation_state_.ScrollOffset(
             ConnectColumn::LocalConnections)) | vscroll_indicator | yframe | flex,
-        separator() | color(theme_.gutter),
-        text("Local:") | bold,
+        text(""),
         vbox(std::move(local_status_lines)),
     });
     return FixedWidthPane(std::move(content), width) | reflect(navigator_box_);
@@ -1690,12 +1734,12 @@ Element ConnectWorkspace::RenderMessengerNavigator(int width) {
     }
     // Row elements refer to the stored hit boxes until the next render.
     messenger_peer_rows_.reserve(chats.size() + irc_rows);
-    if (chats.empty()) {
+    if (panel_ == Panel::Telegram && chats.empty()) {
         const bool has_discovered = !settings.known_chats.empty();
         rows.push_back(text(has_discovered
             ? "No Telegram chats are authorized"
             : "Message the bot to discover chats") | dim);
-    } else {
+    } else if (panel_ == Panel::Telegram) {
         for (const auto& chat_info : chats) {
             const PeerKey key{telegram::kTelegramProviderId, chat_info.id};
             auto& chat = conversations_[key];
@@ -1706,53 +1750,41 @@ Element ConnectWorkspace::RenderMessengerNavigator(int width) {
                 ? "[File] " + chat.name : chat.name;
             Element row = text(" " + VisibleLabel(label, 0, content_width)) |
                 size(WIDTH, EQUAL, content_width);
-            if (selected_ == key) {
+            if (setup_peer_ == key || (!setup_peer_ && selected_ == key)) {
                 row = row | inverted;
                 if (!controls_focused) row = row | focus;
             }
             rows.push_back(row | reflect(messenger_peer_rows_.back().box));
         }
     }
-    rows.push_back(separator() | color(theme_.gutter));
-    if (width < 51) rows.push_back(text(" IRC") | bold);
+    const bool irc = panel_ == Panel::Irc;
     const bool separate_irc_toggle = width < 29 && !profiles.empty();
     irc_toggle_row_ = static_cast<int>(rows.size());
-    if (separate_irc_toggle) rows.push_back(hbox({toggle_irc_->Render(), filler()}));
+    if (irc && separate_irc_toggle) rows.push_back(hbox({toggle_irc_->Render(), filler()}));
     irc_controls_row_ = static_cast<int>(rows.size());
-    rows.push_back(hbox({
-        width >= 51 ? text(" IRC ") | bold : emptyElement(),
+    if (irc) rows.push_back(hbox({
         profiles.empty() || separate_irc_toggle ? emptyElement() : toggle_irc_->Render(),
         filler(), irc_settings_->Render(),
     }));
-    if (profiles.empty()) rows.push_back(text("No IRC servers saved") | dim);
+    if (irc && profiles.empty()) rows.push_back(text("No IRC servers saved") | dim);
     const auto append_irc = [&](const PeerKey& key, const std::string& label, bool channel = false) {
         messenger_peer_rows_.push_back({key, Box{}, static_cast<int>(rows.size())});
         auto row = text(VisibleLabel(label, 0, std::max(1, width - 3)));
         Element content = row | xflex;
         Component leave_button;
         if (channel) {
-            auto control = std::find_if(irc_leave_controls_.begin(), irc_leave_controls_.end(),
-                [&](const IrcLeaveControl& item) { return item.key == key; });
-            if (control == irc_leave_controls_.end()) {
-                auto button = FlatAction("Leave", ButtonRole::Cancel, [this, key] {
-                    const auto server_id = IrcServerFromPeer(key.second);
-                    const auto target = key.second.substr(server_id.size() + 1);
-                    const auto result = irc_provider_->Part(server_id, target);
-                    status_ = result.accepted ? "Leaving " + target : result.reason;
-                });
-                irc_leave_controls_.push_back({key, std::move(button), {}});
-                control = std::prev(irc_leave_controls_.end());
-            }
-            leave_button = control->button;
-            content = hbox({std::move(content), control->button->Render() | reflect(control->box)});
+            auto& control = LeaveControl(key);
+            leave_button = control.button;
+            content = hbox({std::move(content), control.button->Render() | reflect(control.box)});
         }
-        if (selected_ == key) {
+        if (setup_peer_ == key || (!setup_peer_ && selected_ == key)) {
             content |= inverted;
             if (!controls_focused && (!channel || !leave_button->Focused())) content |= focus;
         }
         rows.push_back(content | reflect(messenger_peer_rows_.back().box));
     };
     for (const auto& profile : profiles) {
+        if (!irc) break;
         const PeerKey key{kIrcProviderId, profile.id + "/"};
         auto& server = Get({key.first, key.second});
         server.name = profile.name;
@@ -1776,145 +1808,215 @@ Element ConnectWorkspace::RenderMessengerNavigator(int width) {
     AppendMessageLines(response_lines, server_responses, std::max(1, width - 2));
     if (response_lines.empty()) response_lines.push_back(text(""));
     if (response_lines.size() > 2) response_lines.resize(2);
-    auto content = vbox({
-        text(" Messengers") | bold | color(theme_.modal_accent) |
-            (navigation_state_.FocusedColumn() == ConnectColumn::Messengers ? inverted : nothing),
-        separator() | color(theme_.gutter),
-        text(" Telegram") | bold,
-        hbox({
+    Elements content_rows{
+        text(irc ? " IRC" : " Telegram") | bold | color(theme_.header),
+        text(""),
+    };
+    if (!irc) {
+        content_rows.push_back(hbox({
             toggle_telegram_->Render(),
             filler(),
             telegram_settings_->Render(),
-        }),
-        vbox(std::move(rows)) | focusPosition(0, navigation_state_.ScrollOffset(
-            ConnectColumn::Messengers)) | vscroll_indicator | yframe | flex,
-        separator() | color(theme_.gutter),
-        hbox({text("Server:") | bold, filler(), copy_server_responses_->Render()}),
-        vbox(std::move(response_lines)),
-    });
-    return FixedWidthPane(std::move(content), width) | reflect(messenger_box_);
+        }));
+    }
+    content_rows.push_back(vbox(std::move(rows)) | focusPosition(0, navigation_state_.ScrollOffset(
+        ConnectColumn::Messengers)) | vscroll_indicator | yframe | flex);
+    if (irc) {
+        content_rows.push_back(hbox({text("Server responses") | dim, filler(), copy_server_responses_->Render()}));
+        content_rows.push_back(vbox(std::move(response_lines)));
+    } else {
+        content_rows.push_back(text(VisibleLabel(status_, 0, width)) | dim);
+    }
+    return FixedWidthPane(vbox(std::move(content_rows)), width) | reflect(messenger_box_);
+}
+
+Element ConnectWorkspace::RenderHistory(Conversation& chat, int width, bool interactive) {
+    Elements history;
+    int line_count = 0;
+    if (interactive) {
+        preview_rows_boxes_.reserve(chat.messages.size());
+        message_rows_.reserve(chat.messages.size());
+    }
+    for (std::size_t index = 0; index < chat.messages.size(); ++index) {
+        const auto& message = chat.messages[index];
+        const auto title = message.outgoing ? "You" : chat.name;
+        Elements lines{
+            text(VisibleLabel(title + (message.status.empty() ? "" : "  " + message.status), 0, width)) | bold,
+        };
+        AppendMessageLines(lines, message.text, width);
+        if (message.item && interactive) {
+            preview_rows_boxes_.emplace_back(index, Box{1, 0, 1, 0});
+            lines.push_back(text(" Preview / Import…  " + message.import_status) | underlined |
+                            reflect(preview_rows_boxes_.back().second));
+        }
+        line_count += static_cast<int>(lines.size()) + 1;
+        auto entry = vbox(std::move(lines));
+        if (interactive && !message.file && !message.item && !message.sent_snapshot) {
+            message_rows_.emplace_back(index, Box{1, 0, 1, 0});
+            entry |= reflect(message_rows_.back().second);
+        }
+        history.push_back(std::move(entry));
+        history.push_back(text(""));
+    }
+    if (!history.empty()) history.pop_back();
+    else history.push_back(text("No messages yet") | dim);
+    auto& rows = interactive ? history_rows_ : passive_history_rows_;
+    rows = std::max(1, line_count - 1);
+    const int anchor = std::max(0, rows - 1 - chat.scroll);
+    return vbox(std::move(history)) | focusPosition(0, anchor) | vscroll_indicator | yframe | flex;
+}
+
+Element ConnectWorkspace::RenderPassiveChat(int width) {
+    const auto& key = *split_peer_;
+    auto& chat = conversations_.at(key);
+    Elements rows{
+        text("  " + ConversationLabel(key, std::max(1, width - 2))) | bold,
+        text(""),
+        RenderHistory(chat, width, false),
+    };
+    if (chat.offer) rows.push_back(text("Incoming offer") | color(theme_.header));
+    rows.push_back(separator() | color(theme_.gutter));
+    rows.push_back(text(chat.draft.empty() ? "Type a message" :
+        VisibleLabel(chat.draft, 0, width)) | dim);
+    return FixedWidthPane(vbox(std::move(rows)) | flex, width) | reflect(passive_chat_box_);
 }
 
 Element ConnectWorkspace::RenderChat(int width) {
     auto* chat = Selected();
-    history_box_ = {};
-    message_rows_.clear();
     if (pending_share_ || preview_) {
         CloseMessageMenu();
         return RenderStructuredPicker(width);
     }
-
-    Elements history;
-    int line_count = 0;
-    preview_rows_boxes_.clear();
-    if (chat) {
-        preview_rows_boxes_.reserve(chat->messages.size());
-        message_rows_.reserve(chat->messages.size());
-        for (std::size_t index = 0; index < chat->messages.size(); ++index) {
-            const auto& message = chat->messages[index];
-            const auto title = message.outgoing ? "You" : chat->name;
-            Elements lines{text(title + (message.status.empty() ? "" : "  " + message.status)) | bold};
-            AppendMessageLines(lines, message.text, width);
-            if (message.item) {
-                preview_rows_boxes_.emplace_back(index, Box{});
-                lines.push_back(text(" Preview / Import…  " + message.import_status) | underlined |
-                                reflect(preview_rows_boxes_.back().second));
-            }
-            line_count += static_cast<int>(lines.size());
-            auto entry = vbox(std::move(lines));
-            if (!message.file && !message.item && !message.sent_snapshot) {
-                message_rows_.emplace_back(index, Box{});
-                entry |= reflect(message_rows_.back().second);
-            }
-            history.push_back(std::move(entry));
-        }
+    if (!chat) {
+        return FixedWidthPane(vbox({
+            filler(),
+            text("Open a conversation") | bold | hcenter,
+            text("Choose New… to connect.") | dim | hcenter,
+            filler(),
+        }), width);
     }
-    if (history.empty()) history.push_back(text(chat ? "No messages" : "Select a connection") | dim);
-    history_rows_ = std::max(1, line_count);
-    if (chat) chat->scroll = std::clamp(chat->scroll, 0, history_rows_ - 1);
-    const int anchor = chat ? std::max(0, history_rows_ - 1 - chat->scroll) : 0;
 
+    const bool show_connection = NeedsConnectionAction() && width >= 34;
+    auto title = text((split_peer_ ? "● " : "  ") +
+        ConversationLabel(*selected_, std::max(1, width - (show_connection ? 17 : 2)))) |
+        bold | color(theme_.header);
     Elements body{
-        text(chat ? chat->name : "Conversation") | bold,
-        separator() | color(theme_.gutter),
-        vbox(std::move(history)) | focusPosition(0, anchor) | vscroll_indicator | yframe | flex |
-            reflect(history_box_),
+        hbox({std::move(title), filler(), show_connection ? connection_button_->Render() : emptyElement()}),
+        text(""),
+        RenderHistory(*chat, width, true) | reflect(history_box_),
     };
-    if (!SelectedIrcServer().empty()) {
+    if (IsIrcServerSelected()) {
+        body.push_back(hbox({toggle_irc_->Render(), filler(), irc_settings_->Render()}));
+        const auto diagnostic = irc_provider_->Status(SelectedIrcServer()).diagnostic;
+        if (!diagnostic.empty()) {
+            body.push_back(hbox({text(VisibleLabel(diagnostic, 0, std::max(1, width - 9))) |
+                dim, filler(), copy_server_responses_->Render()}));
+        }
         body.push_back(hbox({irc_target_input_->Render() | flex}));
         body.push_back(width >= 42
             ? hbox({irc_join_->Render(), filler(), irc_private_->Render()})
             : vbox({irc_join_->Render(), irc_private_->Render()}));
+        return FixedWidthPane(vbox(std::move(body)) | flex, width);
     }
-    if (chat && chat->offer) {
-        body.push_back(hbox({
-            text(chat->offer->metadata.schema_version
-                ? "Incoming item: " + chat->offer->metadata.display_name.value_or(chat->offer->metadata.type_id)
-                : chat->offer->metadata.type_id == kFileTypeId ? "Incoming file offer" : "Incoming text offer") | flex, accept_->Render(), text(" "), decline_->Render()
-        }));
+    if (IsIrcChannel(SelectedIrcTarget()) && chat->online) {
+        auto& control = LeaveControl(*selected_);
+        body.push_back(hbox({filler(), control.button->Render() | reflect(control.box)}));
+    }
+    if (chat->offer) {
+        auto label = paragraph(chat->offer->metadata.schema_version
+            ? "Incoming item: " + chat->offer->metadata.display_name.value_or(chat->offer->metadata.type_id)
+            : chat->offer->metadata.type_id == kFileTypeId ? "Incoming file offer" : "Incoming text offer");
+        auto actions = hbox({accept_->Render(), text(" "), decline_->Render()});
+        body.push_back(width >= 50 ? hbox({std::move(label) | flex, std::move(actions)})
+                                   : vbox({std::move(label), std::move(actions)}));
         if (CanRemember(chat->offer->identity.peer)) {
-            body.push_back(text("Accepting once remembers this app and accepts its future requests automatically.") | dim);
+            body.push_back(paragraph("Accepting once remembers this app and accepts its future requests automatically.") | dim);
         }
     }
     body.push_back(separator() | color(theme_.gutter));
     body.push_back(hbox({composer_->Render() | flex, text(" "), send_->Render()}));
-    if (chat && chat->waiting_for_pin) {
+    if (chat->waiting_for_pin) {
         body.push_back(hbox({text("LocalSend PIN "), pin_input_->Render() | flex, retry_pin_->Render()}));
     }
-    if (CanSendFile() || (chat && chat->active_transfer)) {
+    if (CanSendFile() || chat->active_transfer) {
         body.push_back(hbox({CanSendFile() ? send_file_->Render() : emptyElement(),
             OffersTextFile() ? draft_file_->Render() : emptyElement(), filler(),
-            chat && chat->active_transfer ? cancel_transfer_->Render() : emptyElement()}));
+            chat->active_transfer ? cancel_transfer_->Render() : emptyElement()}));
     }
     return FixedWidthPane(vbox(std::move(body)) | flex, width);
 }
 
 Element ConnectWorkspace::OnRender() {
     const auto terminal = Terminal::Size();
-    const auto layout = ComputeConnectWorkspaceLayout(terminal.dimx, terminal.dimy);
-    const int fixed_height = layout.mode == ConnectLayoutMode::ThreeColumns
-        ? terminal.dimy - 9
-        : layout.mode == ConnectLayoutMode::CompactNavigationRow
-            ? layout.navigation_height - 4
-            : layout.local_navigation_height - 4;
-    navigator_visible_rows_ = std::max(1, fixed_height);
-    const int messenger_height = layout.mode == ConnectLayoutMode::ThreeColumns
-        ? terminal.dimy - 9
-        : layout.mode == ConnectLayoutMode::CompactNavigationRow
-            ? layout.navigation_height - 5
-            : layout.messenger_navigation_height - 6;
-    messenger_visible_rows_ = std::max(1, messenger_height - 9);
+    const int width = std::max(1, terminal.dimx - 2);
+    const Box empty{1, 0, 1, 0};
+    inbox_box_ = tabs_box_ = toolbar_box_ = setup_box_ = passive_chat_box_ = empty;
+    navigator_box_ = messenger_box_ = conversation_box_ = history_box_ = empty;
+    tab_rows_.clear();
+    inbox_rows_.clear();
+    message_rows_.clear();
+    preview_rows_boxes_.clear();
+    for (auto& control : irc_leave_controls_) control.box = empty;
 
-    Element columns;
-    if (layout.mode == ConnectLayoutMode::ThreeColumns) {
-        columns = hbox({
-            EmptyColumns(2),
-            RenderNavigator(layout.local_width),
-            EmptyColumns(2),
-            RenderMessengerNavigator(layout.messenger_width),
-            EmptyColumns(2),
-            RenderChat(layout.conversation_width) | reflect(conversation_box_),
-            EmptyColumns(2),
-        }) | flex;
-    } else if (layout.mode == ConnectLayoutMode::CompactNavigationRow) {
-        auto navigation = hbox({
-            RenderNavigator(layout.local_width),
-            RenderMessengerNavigator(layout.messenger_width),
-        }) | size(HEIGHT, LESS_THAN, layout.navigation_height) | yflex;
-        columns = vbox({
-            std::move(navigation),
-            RenderChat(layout.conversation_width) | flex | reflect(conversation_box_),
-        }) | flex;
-    } else {
-        columns = vbox({
-            RenderNavigator(layout.local_width) |
-                size(HEIGHT, LESS_THAN, layout.local_navigation_height) | yflex,
-            RenderMessengerNavigator(layout.messenger_width) |
-                size(HEIGHT, LESS_THAN, layout.messenger_navigation_height) | yflex,
-            RenderChat(layout.conversation_width) | flex | reflect(conversation_box_),
-        }) | flex;
+    if (pending_share_ || preview_) {
+        return hbox({EmptyColumns(1), RenderChat(width) | flex, EmptyColumns(1)}) | flex |
+            reflect(workspace_box_);
     }
-    return columns | reflect(workspace_box_);
+
+    const auto layout = ComputeConnectWorkspaceLayout(terminal.dimx, split_peer_ && !IsIrcServerSelected());
+    Elements toolbar;
+    if (panel_ != Panel::Inbox) {
+        toolbar.push_back(back_button_->Render());
+    } else {
+        toolbar.push_back(inbox_button_->Render());
+    }
+    toolbar.push_back(new_button_->Render());
+    toolbar.push_back(filler());
+    if (panel_ == Panel::Inbox && selected_ && !IsIrcServerSelected() &&
+        terminal.dimx >= kConnectSplitMinWidth && open_conversations_.size() > 1) {
+        toolbar.push_back((split_peer_ ? close_split_button_ : split_button_)->Render());
+    }
+
+    Elements rows{
+        hbox(std::move(toolbar)) | reflect(toolbar_box_),
+    };
+    if (!open_conversations_.empty() && panel_ == Panel::Inbox) {
+        rows.push_back(RenderConversationTabs(width));
+    }
+    rows.push_back(text(""));
+
+    if (panel_ != Panel::Inbox) {
+        const int setup_width = std::min(width, 64);
+        navigator_visible_rows_ = std::max(1, terminal.dimy - 12);
+        messenger_visible_rows_ = std::max(1, terminal.dimy - 12);
+        rows.push_back(hbox({RenderSetup(setup_width), filler()}) | flex | reflect(setup_box_));
+    } else if (InboxOnly()) {
+        rows.push_back(RenderInbox(width) | flex);
+    } else {
+        Elements columns;
+        if (layout.inbox_width) {
+            columns.push_back(RenderInbox(layout.inbox_width));
+            columns.push_back(EmptyColumns(2));
+        }
+        auto chat = RenderChat(layout.conversation_width) | reflect(conversation_box_);
+        if (layout.split_width) {
+            auto passive = RenderPassiveChat(layout.split_width);
+            if (active_on_right_) std::swap(chat, passive);
+            columns.push_back(std::move(chat));
+            columns.push_back(EmptyColumns(2));
+            columns.push_back(std::move(passive));
+        } else {
+            columns.push_back(std::move(chat));
+        }
+        if (!status_.empty() && status_ != "Network stopped") {
+            rows.push_back(hbox(std::move(columns)) | flex);
+            rows.push_back(text(VisibleLabel(status_, 0, width)) | dim);
+        } else {
+            rows.push_back(hbox(std::move(columns)) | flex);
+        }
+    }
+    return hbox({EmptyColumns(1), vbox(std::move(rows)) | flex, EmptyColumns(1)}) | flex |
+        reflect(workspace_box_);
 }
 
 } // namespace textlt::connect_ui

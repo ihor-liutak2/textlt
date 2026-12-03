@@ -10,34 +10,25 @@ bool Check(bool condition, const char* message) {
 }
 
 int main() {
-    const auto wide = ComputeConnectWorkspaceLayout(140, 40);
-    if (!Check(wide.mode == ConnectLayoutMode::ThreeColumns, "wide mode")) return 1;
-    if (!Check(wide.local_width == 26, "wide local width")) return 1;
-    if (!Check(wide.messenger_width == wide.local_width, "wide navigation widths match")) return 1;
-    if (!Check(wide.conversation_width == 80, "wide conversation width")) return 1;
-    if (!Check(wide.local_width + wide.messenger_width + wide.conversation_width + 8 == 140,
-               "wide panes and gutters fill terminal")) return 1;
+    const auto wide = ComputeConnectWorkspaceLayout(140, false);
+    if (!Check(wide.inbox_width == 30, "wide layout shows the inbox")) return 1;
+    if (!Check(wide.conversation_width + wide.inbox_width + 4 == 140,
+               "inbox, conversation and gutters fill the terminal")) return 1;
 
-    const auto minimum_wide = ComputeConnectWorkspaceLayout(96, 30);
-    if (!Check(minimum_wide.mode == ConnectLayoutMode::ThreeColumns, "minimum wide mode")) return 1;
-    if (!Check(minimum_wide.local_width >= 18, "minimum local width")) return 1;
-    if (!Check(minimum_wide.messenger_width == minimum_wide.local_width,
-               "minimum navigation widths match")) return 1;
-    if (!Check(minimum_wide.conversation_width >= 36, "minimum conversation width")) return 1;
+    const auto narrow = ComputeConnectWorkspaceLayout(70, true);
+    if (!Check(narrow.inbox_width == 0 && narrow.split_width == 0,
+               "narrow layout shows one conversation")) return 1;
+    if (!Check(narrow.conversation_width == 68, "narrow conversation fills the usable width")) return 1;
 
-    const auto compact = ComputeConnectWorkspaceLayout(80, 36);
-    if (!Check(compact.mode == ConnectLayoutMode::CompactNavigationRow, "compact mode")) return 1;
-    if (!Check(compact.local_width + compact.messenger_width == 80, "compact navigation widths")) return 1;
-    if (!Check(compact.conversation_width == 80, "compact conversation width")) return 1;
-    if (!Check(compact.navigation_height > 0, "compact navigation height")) return 1;
+    const auto compact_split = ComputeConnectWorkspaceLayout(kConnectSplitMinWidth, true);
+    if (!Check(compact_split.inbox_width == 0, "compact split hides the inbox")) return 1;
+    if (!Check(compact_split.conversation_width >= 36 && compact_split.split_width >= 36,
+               "compact split leaves room to read and type in both panes")) return 1;
 
-    const auto narrow = ComputeConnectWorkspaceLayout(32, 24);
-    if (!Check(narrow.mode == ConnectLayoutMode::StackedNavigation, "narrow mode")) return 1;
-    if (!Check(narrow.local_width == 32, "narrow local width")) return 1;
-    if (!Check(narrow.messenger_width == 32, "narrow messenger width")) return 1;
-    if (!Check(narrow.conversation_width == 32, "narrow conversation width")) return 1;
-    if (!Check(narrow.local_navigation_height >= narrow.messenger_navigation_height,
-               "narrow navigation heights")) return 1;
+    const auto wide_split = ComputeConnectWorkspaceLayout(128, true);
+    if (!Check(wide_split.inbox_width == 30, "wide split keeps the inbox visible")) return 1;
+    if (!Check(wide_split.conversation_width + wide_split.split_width + wide_split.inbox_width + 6 == 128,
+               "inbox, split conversations and gutters fill the terminal")) return 1;
 
     ConnectNavigationState state;
     state.Focus(ConnectColumn::LocalConnections);

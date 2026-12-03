@@ -137,7 +137,7 @@ void ConnectWorkspace::ConfirmStructuredChoice() {
             Report(NotificationType::Warning, "This peer no longer supports the snapshot version");
             return;
         }
-        Select(peer);
+        OpenConversation(peer);
         const auto id = "snapshot-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
                         "-" + std::to_string(++next_message_);
         auto* provider = service_->FindProvider(peer.first);
@@ -149,6 +149,7 @@ void ConnectWorkspace::ConfirmStructuredChoice() {
         Message message{id, *metadata.display_name, "Waiting for acceptance", true};
         message.sent_snapshot = true;
         chat.messages.push_back(std::move(message));
+        chat.activity = ++activity_;
         chat.scroll = 0;
         status_ = "Waiting for acceptance";
         CloseStructuredPicker();

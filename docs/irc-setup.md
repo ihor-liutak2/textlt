@@ -1,6 +1,6 @@
 # Set up IRC in TextLT
 
-1. Open **Options → Connect** and choose **IRC Settings** under **Messengers**.
+1. Open **Connect → New… → Join IRC**, then choose **IRC Settings**.
 2. Set a connection name, nickname and username. The default connection uses
    `irc.libera.chat:6697` with TLS enabled.
 3. If your network uses SASL, enter the SASL account and password and leave
@@ -13,17 +13,17 @@
 5. Choose **Test Connection** to check DNS, the connection, certificate verification
    for TLS, and IRC registration. The test uses a separate connection, so stop
    an existing connection first if it already uses the same nickname.
-6. Choose **Save**. Select the server in **Messengers** and choose **Start**.
+6. Choose **Save**. Select the server on the IRC screen and choose **Start**.
    Use **New** in IRC Settings to add another server.
 
 Libera.Chat can require SASL for connections from some networks. If the server
 reports that requirement, configure a NickServ account with a verified email
 address in **SASL account** and **SASL password**.
 
-Select a server in **Messengers**, then use the channel/nickname field and
-**Join Channel** or **Open Private Chat** in the IRC navigation footer. Select
-the new entry in **Messengers** to chat. Use the compact **Leave** action on a
-joined channel row and **Stop** beside the selected server to disconnect.
+Select a server on the IRC screen, then use the channel or nickname field with
+**Join Channel** or **Open Private Chat**. Open existing chats from
+**Conversations** or their tabs. Use **Leave** in a joined channel and
+**Stop** on the server screen to disconnect.
 Saved channels and channels joined during the session rejoin after a disconnect,
 except channels you explicitly left.
 Conversation history and channels added during a session are kept in memory.

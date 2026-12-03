@@ -294,7 +294,7 @@ configuration. Verify multicast discovery with a peer on the LAN.
 ### Telegram bot messaging
 
 Telegram uses a bot you create with BotFather. In **Options → Connect →
-Messengers → Settings**, test the token, then start Telegram and send `/start`
+New… → Open a Telegram chat → Settings**, test the token, then start Telegram and send `/start`
 to the bot so TextLT can discover the chat. Select authorized chats in the
 settings modal; no chat IDs need to be entered. Telegram settings and the bot
 token are kept in the existing `/state` volume. See the
@@ -302,8 +302,8 @@ token are kept in the existing `/state` volume. See the
 
 ### IRC
 
-Use **Options → Connect → IRC Settings** to save IRC servers. Select a server
-in **Messengers** to connect, join channels, or open a private chat. See the
+Use **Connect → New… → Join IRC → IRC Settings** to save IRC servers. Select a
+server on the IRC screen to connect, join channels, or open a private chat. See the
 [IRC setup guide](docs/irc-setup.md).
 
 ### Connect to a host AI service

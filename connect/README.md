@@ -43,16 +43,17 @@ TextLT's sources and FTXUI.
 
 ## Connect in the editor
 
-Choose **Options → Connect** next to Docs, Notes, and Actions. The left
-column lists connections by provider and their status. It uses 32 terminal
-cells before the border on wide terminals and narrows with the window. The
-right column shows the selected conversation, incoming offers, and the
-message composer. Use **Send** or Enter in the composer. **Accept** and
-**Decline** apply to the selected conversation's offer. An outgoing message
-shows **Delivered** after the provider receives the acknowledgment.
-Use **Start** or **Stop** under **TextLT** or **LocalSend** in the left
-column to control each provider independently. **Refresh peers** sends a
-LocalSend discovery announcement while transfers continue.
+Choose **Options → Connect**. Open an existing thread from **Conversations**
+or use **New…** to pick a connection type. **Chats** opens the conversation
+list on narrow terminals. Open threads appear as tabs and keep their drafts
+when you switch. Use **Open in Split** to see two threads and click a pane or
+tab to choose a recipient. With keyboard focus on the tab strip, use the
+Left and Right arrow keys to switch conversations.
+
+Use **Send** or Enter in the composer. **Accept** and **Decline** apply to
+the selected conversation's offer. **Manage connections** opens provider
+controls and diagnostics. **Refresh peers** sends a LocalSend discovery
+announcement while transfers continue.
 
 The **Connect** menu is displayed while this workspace is selected. It opens
 TextLT configuration, LocalSend settings, or diagnostics.
@@ -64,8 +65,8 @@ TextLT configuration, LocalSend settings, or diagnostics.
 | **TextLT Config → Network** | Configure the TextLT listener address and port and optionally enable LAN discovery. Set the listener port to `0` for sender-only or discovery-only use. Restart TextLT after changing these settings. |
 | **Connect → Diagnostics…** | Inspect assigned IPv4 and IPv6 addresses, default gateways, and LocalSend listener state. Select an address to copy it or configure LocalSend. |
 
-TextLT apps found on the LAN appear under **Online apps** in the left column.
-Selecting one opens its conversation.
+Open **New… → Pair a TextLT device** to see discovered TextLT apps under
+**Online apps**. Selecting one opens its conversation.
 
 The native provider uses one configured peer fingerprint at a time. TextLT
 creates a persistent local identity on first use with a combined certificate
@@ -87,7 +88,7 @@ The **Files** tab lets you edit the certificate and private-key PEM paths.
 **Save paths** checks that the files match. A running listener uses the saved
 paths the next time it starts.
 
-Choose **Start** under **TextLT** to look for nearby apps. To connect, first
+Choose **Start** under **New… → Pair a TextLT device** to look for nearby apps. To connect, first
 save the other app's identity JSON under **TextLT Config → Connections**, then
 choose **Connect** for that saved app.
 
@@ -101,7 +102,7 @@ stay in the current editor session.
 Accepting an incoming request remembers that app in `connect-settings.json`.
 Future requests from the same app are accepted automatically.
 Networking stays active when switching workspaces and stops on application
-exit. The workspace uses its own Connections column. Its FTXUI UI lives in
+exit. The Connect interface lives in
 `connect/ui/`, and the settings modal is in `src/modals/`. The editor build
 links the standalone Connect library and needs the OpenSSL development
 dependency listed above.
@@ -172,8 +173,8 @@ TextLT's selected IPv4 address first. Select a row to see where it can be used.
 
 LocalSend normally chooses its interface automatically at Start. To override
 the choice, select an address TextLT can bind to and click **Use for LocalSend**.
-Apply the change with **Stop** and **Start** under **LocalSend** in the left
-column. Clear the interface field in the LocalSend settings tab to restore Auto.
+Apply the change with **Stop** and **Start** under **New… → Send to a nearby
+device**. Clear the interface field in the LocalSend settings tab to restore Auto.
 
 In WSL, the list labels the Windows and Linux addresses. A Windows address
 available only to the host can be used by TextLT running in Windows. When WSL
@@ -209,15 +210,15 @@ checks the WSL listener first and keeps rules that point to a different service.
 1. Open **Options → Connect → LocalSend…** and set an alias. The default multicast
    group is `224.0.0.167`, the default discovery UDP port is `53317`, and the default HTTPS receive port is
    `53317`. Leave the interface blank for Auto, or select an eligible IPv4
-   address in Diagnostics. Close the settings and choose **Start** under
-   **LocalSend** in the left column. If another app on the same host already
+   address in Diagnostics. Close settings, open **New… → Send to a nearby
+   device**, and choose **Start**. If another app on the same host already
    owns TCP port `53317`, choose a different HTTPS port for TextLT and keep
    the same discovery group and UDP port in both apps.
 2. In the official LocalSend app, enable HTTPS and start its receive service.
    The two applications should appear in each other's device list. In
-   TextLT, select the peer under **LocalSend** in Connections.
+   TextLT, select the peer from **Nearby devices**.
    If automatic discovery is unavailable, enter the peer's IPv4 address or
-   `IPv4:port` in the **LocalSend** tab, then choose **Connect by IP** in the left column. The
+   `IPv4:port` in the **LocalSend** tab, then choose **Connect by IP** in **Nearby devices**. The
    default peer port is `53317`. TextLT selects the peer for this session.
 3. Send a message from the composer or pick a regular file with **Send File…**.
    An ordinary `.txt` attachment arrives as a file. Messages over 16,384

@@ -13,8 +13,8 @@ def mouse(button, x, y, suffix="M"):
 
 
 def field_position(term, label, value):
-    _, row = term.position(label)
-    return term.rows[row - 1].index(value) + 1, row
+    column, row = term.position(label)
+    return term.rows[row - 1].index(value, column - 1 + len(label)) + 1, row
 
 
 def run(binary):
@@ -48,6 +48,8 @@ def run(binary):
         with Terminal(str(Path(binary).resolve()), root, env, 128, 36) as term:
             term.click("Options")
             term.send((ESC + "[B") * 6 + "\r")
+            term.click_at(*term.wait_for("New…"))
+            term.click("Join IRC")
             term.click_at(*term.wait_for("IRC Settings"))
             term.wait_for("Saved connections")
             term.position("Test Connection")

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -67,6 +68,7 @@ public:
                      std::filesystem::path localsend_identity, std::function<void()> open_textlt_config,
                      std::function<void()> open_telegram_settings,
                      std::function<void()> open_irc_settings,
+                     std::function<void()> open_diagnostics,
                      std::function<bool(const std::string&)> write_clipboard,
                      NotificationCallback notify);
     ~ConnectWorkspace() override;
@@ -121,6 +123,7 @@ public:
 
 private:
     using PeerKey = std::pair<std::string, std::string>;
+    enum class Panel { Inbox, New, Manage, TextLT, LocalSend, Telegram, Irc };
 
     struct Message {
         std::string id;
@@ -149,6 +152,8 @@ private:
         bool waiting_for_pin = false;
         std::string pin;
         int scroll = 0;
+        std::size_t activity = 0;
+        bool unread = false;
     };
 
     struct IrcLeaveControl {
@@ -166,6 +171,23 @@ private:
     Conversation& Get(const connect::PeerIdentity& peer);
     Conversation* Selected();
     void Select(const PeerKey& key);
+    void OpenConversation(const PeerKey& key, bool take_focus = true);
+    void CloseConversation(const PeerKey& key);
+    void MarkActivity(Conversation& chat);
+    void ShowPanel(Panel panel);
+    bool InboxEvent(ftxui::Event event);
+    bool TabsEvent(ftxui::Event event);
+    bool WorkspaceControlsEvent(ftxui::Event event);
+    ftxui::Components WorkspaceControls() const;
+    void ToggleSplit();
+    void OpenTabMenu(const PeerKey& key, int x, int y);
+    void ExecuteTabCommand(const std::string& command);
+    std::size_t AttentionCount() const;
+    bool InboxOnly() const;
+    bool NeedsConnectionAction();
+    void OpenSelectedConnectionSetup();
+    std::string ConversationLabel(const PeerKey& key, int width) const;
+    std::string ConversationAttention(const Conversation& chat) const;
     connect::BrowserTheme BrowserTheme() const;
     void LoadSettings();
     void LoadNativeConnections();
@@ -186,6 +208,7 @@ private:
     bool IsIrcServerSelected() const;
     bool CanJoinIrcChannel() const;
     bool CanSendIrcMessage() const;
+    IrcLeaveControl& LeaveControl(const PeerKey& key);
     void RefreshLocalSendPeers();
     void ConnectLocalSendByIp();
     void StopProvider(std::string_view provider);
@@ -221,14 +244,19 @@ private:
     void ExecuteMessageCommand(const std::string& command);
     bool NavigatorEvent(ftxui::Event event);
     bool MessengerNavigatorEvent(ftxui::Event event);
+    bool SetupPeerEvent(ftxui::Event event, const std::vector<PeerRow>& rows,
+                        ConnectColumn column, int visible_rows, int scroll_max);
     void FocusColumn(ftxui::Component component, ConnectColumn column);
     void UpdateNavigatorScrollLimits();
     void UpdateMessengerScrollLimits();
-    void EnsureSelectedPeerVisible();
-    void EnsureSelectedMessengerPeerVisible();
     ftxui::Element RenderNavigator(int width);
     ftxui::Element RenderMessengerNavigator(int width);
     ftxui::Element RenderChat(int width);
+    ftxui::Element RenderHistory(Conversation& chat, int width, bool interactive);
+    ftxui::Element RenderPassiveChat(int width);
+    ftxui::Element RenderInbox(int width);
+    ftxui::Element RenderConversationTabs(int width);
+    ftxui::Element RenderSetup(int width);
 
     const Theme& theme_;
     std::function<void()> redraw_;
@@ -238,7 +266,9 @@ private:
     NotificationCallback notify_;
     std::function<void()> open_telegram_settings_;
     ContextMenuComponent message_menu_;
+    ContextMenuComponent tab_menu_;
     std::optional<std::size_t> message_menu_index_;
+    std::optional<PeerKey> tab_menu_peer_;
     const std::filesystem::path localsend_identity_;
     std::string local_ipv4_;
     Settings settings_;
@@ -267,6 +297,26 @@ private:
     std::map<PeerKey, Conversation> conversations_;
     std::set<PeerKey> auto_accept_peers_;
     std::optional<PeerKey> selected_;
+    std::optional<PeerKey> split_peer_;
+    std::optional<PeerKey> requested_irc_target_;
+    std::optional<PeerKey> setup_peer_;
+    bool active_on_right_ = false;
+    bool inbox_open_ = false;
+    Panel panel_ = Panel::Inbox;
+    std::size_t activity_ = 0;
+    std::vector<PeerKey> open_conversations_;
+    std::vector<PeerRow> tab_rows_;
+    std::vector<PeerRow> inbox_rows_;
+    int inbox_index_ = 0;
+    int passive_history_rows_ = 0;
+    ftxui::Box inbox_box_{1, 0, 1, 0};
+    ftxui::Box tabs_box_{1, 0, 1, 0};
+    ftxui::Box toolbar_box_{1, 0, 1, 0};
+    ftxui::Box setup_box_{1, 0, 1, 0};
+    ftxui::Box passive_chat_box_{1, 0, 1, 0};
+    ftxui::Component inbox_navigator_, tabs_navigator_, inbox_button_, new_button_, manage_button_;
+    ftxui::Component split_button_, close_split_button_, back_button_, diagnostics_button_, connection_button_;
+    std::array<ftxui::Component, 4> provider_buttons_;
     std::string draft_;
     int cursor_ = 0;
     std::string pin_;
@@ -293,7 +343,7 @@ private:
     ftxui::Component toggle_telegram_, telegram_settings_;
     ftxui::Component toggle_irc_, irc_settings_, irc_target_input_, irc_join_, irc_private_;
     ftxui::Component copy_server_responses_;
-    std::vector<IrcLeaveControl> irc_leave_controls_;
+    std::deque<IrcLeaveControl> irc_leave_controls_;
     std::string irc_target_;
     ftxui::Component active_;
     ConnectNavigationState navigation_state_;

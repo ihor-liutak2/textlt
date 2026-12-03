@@ -240,7 +240,7 @@ connect::ProviderResult ConnectWorkspace::ActivateNativeConnection(std::size_t i
     if (native_running_ && SaveSettings()) {
         const PeerKey peer{connect::kTextLTProviderId, profile.peer_id};
         Get({peer.first, peer.second}).name = profile.name;
-        Select(peer);
+        OpenConversation(peer, false);
         status_ = "Connecting to " + profile.name + " at " + profile.address + ":" + std::to_string(profile.port);
         return {true, status_};
     }

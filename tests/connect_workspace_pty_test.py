@@ -1,5 +1,6 @@
 import errno
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,7 @@ class Terminal:
         self.rows = []
         self.process, self.fd = start_pty([binary], root, environment, columns, rows)
         try:
-            self.read(timeout=8)
+            self.wait_for("Options")
         except BaseException:
             self.close()
             raise
@@ -47,11 +48,12 @@ class Terminal:
     def __exit__(self, *_):
         self.close()
 
-    def read(self, timeout=2):
+    def read(self, timeout=2, settle=0.15):
         chunks = []
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if not select.select([self.fd], [], [], deadline - time.monotonic())[0]:
+            remaining = max(0, deadline - time.monotonic())
+            if not select.select([self.fd], [], [], min(settle, remaining) if chunks else remaining)[0]:
                 break
             try:
                 chunk = os.read(self.fd, 65536)
@@ -65,7 +67,7 @@ class Terminal:
         if chunks:
             plain = ANSI.sub(b"", b"".join(chunks)).decode("utf-8", errors="replace")
             rows = [row for row in re.split(r"[\r\n]+", plain) if row]
-            if rows:
+            if len(rows) >= self.height:
                 self.rows = rows[-self.height:]
         return b"".join(chunks)
 
@@ -150,27 +152,29 @@ def run(binary):
                     "WAYLAND_SOCKET"):
             environment.pop(key, None)
 
+        private_config = config / "textlt"
+        private_config.mkdir(parents=True)
+        (private_config / "telegram-settings.json").write_text(json.dumps({
+            "authorized_chat_ids": ["1", "2"],
+            "known_chats": [{"id": "1", "title": "Maya"}, {"id": "2", "title": "Build Room"}],
+        }))
+        (private_config / "irc-settings.json").write_text(json.dumps({
+            "connections": [{"id": "fixture", "name": "Local Hub", "server": "localhost",
+                             "port": 6667, "tls": False, "nickname": "tester", "username": "tester"}],
+        }))
+
         with Terminal(str(Path(binary).resolve()), root, environment, 128, 36) as term:
             term.click("Options")
             term.send("\x1b[B" * 6 + "\r")
-            local_x, local_y = term.wait_for("Local Connections")
-            messenger_x, messenger_y = term.position("Messengers")
-            conversation_x, conversation_y = term.position("Conversation")
-            assert local_x < messenger_x < conversation_x, (
-                (local_x, local_y), (messenger_x, messenger_y),
-                (conversation_x, conversation_y), term.rows,
-            )
-            assert local_y == messenger_y == conversation_y, term.rows
+            term.wait_for("Conversations")
+            term.position("Open a conversation")
+            assert not any("Online apps" in row or "Server responses" in row for row in term.rows)
 
-            term.click("Local Connections")
-            term.send("\t" * 5)
-            term.send("\t" * 3)
-            term.send("focus-draft")
-            term.wait_for("focus-draft")
-            term.click("Messengers")
-            term.send("\t" * 3)
-            term.send("-mouse")
-            term.wait_for("focus-draft-mouse")
+            term.click("New…")
+            term.position("Pair a TextLT device")
+            term.position("Send to a nearby device")
+            term.position("Join IRC")
+            term.click("Open a Telegram chat")
             term.click("Settings")
             term.wait_for("Telegram Settings")
             term.position("Test Connection")
@@ -183,33 +187,72 @@ def run(binary):
             term.send("replacement-token")
             term.wait_for("replacement-token")
             term.send(ESC)
-            term.wait_for("Messengers")
+            term.wait_for("Back to Chats")
 
-            term.resize(80, 36)
-            local_x, local_y = term.wait_for("Local Connections")
-            messenger_x, messenger_y = term.position("Messengers")
-            conversation_x, conversation_y = term.position("Conversation")
-            assert local_y == messenger_y < conversation_y
-            assert conversation_x < local_x < messenger_x
-            assert any("focus-draft-mouse" in row for row in term.rows)
+            term.click("Back to Chats")
+            term.click("Maya")
+            term.send("maya-draft")
+            term.wait_for("maya-draft")
+            term.click("Build Room")
+            term.send("build-draft")
+            term.wait_for("build-draft")
+            assert not any("maya-draft" in row for row in term.rows)
 
-            # A local-navigation wheel event must not scroll or clear the
-            # selected conversation's draft.
-            term.wheel_down(local_x + 4, local_y + 4)
-            assert any("focus-draft-mouse" in row for row in term.rows)
-            term.wheel_down(messenger_x + 4, messenger_y + 4)
-            assert any("focus-draft-mouse" in row for row in term.rows)
+            term.click("New…")
+            term.click("Join IRC")
+            term.click("Local Hub")
+            term.click("Channel or nickname")
+            term.send("FixtureNick")
+            term.click("Open Private Chat")
+            term.wait_for("Type a message")
+            term.send("irc-draft")
+            term.wait_for("irc-draft")
 
-            term.resize(32, 30)
-            local_x, local_y = term.wait_for("Local Connections")
-            messenger_x, messenger_y = term.position("Messengers")
-            conversation_x, conversation_y = term.position("Conversation")
-            assert local_y < messenger_y < conversation_y
-            assert max(local_x, messenger_x, conversation_x) - min(
-                local_x, messenger_x, conversation_x
-            ) <= 2, ((local_x, local_y), (messenger_x, messenger_y),
-                     (conversation_x, conversation_y), term.rows)
-            assert any("focus-draft-mouse" in row for row in term.rows)
+            term.click("Open in Split")
+            term.wait_for("build-draft")
+            left = term.position("irc-draft")
+            right = term.position("build-draft")
+            assert left[0] < right[0] and left[1] == right[1], term.rows
+            term.click_at(*right)
+            term.send("-active")
+            term.wait_for("build-draft-active")
+            term.position("irc-draft")
+
+            # Click the first tab, keeping the other pane and its draft visible.
+            term.click("Maya")
+            term.wait_for("maya-draft")
+            term.position("irc-draft")
+            assert not any("build-draft-active" in row for row in term.rows)
+
+            term.resize(70, 24)
+            term.wait_for("maya-draft")
+            assert not any("irc-draft" in row or "Manage connections" in row for row in term.rows)
+            term.click(" Chats ")
+            term.wait_for("Conversations")
+            term.click("Build Room")
+            term.wait_for("build-draft-active")
+
+            term.resize(128, 36)
+            term.wait_for("irc-draft")
+            term.position("Close Split")
+
+            term.click("Close Split")
+            term.wait_for("build-draft-active")
+            assert not any("irc-draft" in row for row in term.rows)
+            # Closing the active tab keeps its draft available in the inbox.
+            x, y = term.position("Build Room")
+            close_x = term.rows[y - 1].index("×", x - 1) + 1
+            term.click_at(close_x, y)
+            assert not any("build-draft-active" in row for row in term.rows)
+            term.click("Build Room")
+            term.wait_for("build-draft-active")
+
+            x, y = term.position("Maya")
+            term.send(f"{ESC}[<2;{x};{y}M{ESC}[<2;{x};{y}m")
+            term.wait_for("Open conversation")
+            term.send(ESC + "[B" + "\r")
+            term.wait_for("maya-draft")
+            term.position("build-draft-active")
 
 
 if __name__ == "__main__":

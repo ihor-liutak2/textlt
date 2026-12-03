@@ -4,11 +4,7 @@
 
 namespace textlt::connect_ui {
 
-enum class ConnectLayoutMode {
-    ThreeColumns,
-    CompactNavigationRow,
-    StackedNavigation,
-};
+inline constexpr int kConnectSplitMinWidth = 76;
 
 enum class ConnectColumn {
     LocalConnections,
@@ -17,46 +13,23 @@ enum class ConnectColumn {
 };
 
 struct ConnectWorkspaceLayout {
-    ConnectLayoutMode mode = ConnectLayoutMode::ThreeColumns;
-    int local_width = 1;
-    int messenger_width = 1;
+    int inbox_width = 0;
     int conversation_width = 1;
-    int navigation_height = 1;
-    int local_navigation_height = 1;
-    int messenger_navigation_height = 1;
+    int split_width = 0;
 };
 
-inline ConnectWorkspaceLayout ComputeConnectWorkspaceLayout(int columns, int rows) {
-    const int width = std::max(1, columns);
-    const int height = std::max(1, rows);
+inline ConnectWorkspaceLayout ComputeConnectWorkspaceLayout(int columns, bool split_requested) {
+    const int width = std::max(1, columns - 2);
     ConnectWorkspaceLayout layout;
-
-    if (width >= 96) {
-        layout.mode = ConnectLayoutMode::ThreeColumns;
-        // Keep two-column gutters at the outside edges and between each pane.
-        const int pane_width = std::max(1, width - 8);
-        layout.local_width = std::max(18, pane_width / 5);
-        layout.messenger_width = layout.local_width;
-        layout.conversation_width =
-            std::max(1, pane_width - layout.local_width - layout.messenger_width);
-        return layout;
+    const bool split = split_requested && columns >= kConnectSplitMinWidth;
+    if (columns >= (split ? 108 : 82)) {
+        layout.inbox_width = 30;
     }
-
-    if (width >= 40) {
-        layout.mode = ConnectLayoutMode::CompactNavigationRow;
-        layout.local_width = std::max(1, width / 2);
-        layout.messenger_width = std::max(1, width - layout.local_width);
-        layout.conversation_width = width;
-        layout.navigation_height = std::clamp(height / 3, 6, 12);
-        return layout;
+    layout.conversation_width = width - (layout.inbox_width ? layout.inbox_width + 2 : 0);
+    if (split) {
+        layout.split_width = (layout.conversation_width - 2) / 2;
+        layout.conversation_width -= layout.split_width + 2;
     }
-
-    layout.mode = ConnectLayoutMode::StackedNavigation;
-    layout.local_width = width;
-    layout.messenger_width = width;
-    layout.conversation_width = width;
-    layout.local_navigation_height = std::clamp(height / 4, 7, 10);
-    layout.messenger_navigation_height = std::clamp(height / 5, 6, 8);
     return layout;
 }
 

@@ -752,6 +752,7 @@ TextltApp::TextltApp()
         [this] { OpenTextLTConfigModal(); },
         [this] { OpenTelegramSettingsModal(); },
         [this] { OpenIrcSettingsModal(); },
+        [this] { OpenConnectSettingsModal(ConnectSettingsTab::Diagnostics); },
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
         notify);
     connect_workspace_->RegisterContentHandler(MakeNoteConnectHandler(*notes_component));
