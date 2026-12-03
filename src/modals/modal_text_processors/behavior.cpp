@@ -1,4 +1,5 @@
 void TextProcessorsModalContent::Open(QuickFileKind file_kind) {
+    CloseJsonPopup();
     quick_file_kind_ = file_kind;
     pending_quick_command_.reset();
     quick_mode_ = false;
@@ -10,6 +11,7 @@ void TextProcessorsModalContent::Open(QuickFileKind file_kind) {
 
 void TextProcessorsModalContent::Close() {
     pending_quick_command_.reset();
+    CloseJsonPopup();
     status_ = "Select a text processor.";
     status_is_error_ = false;
     report_text_.clear();
@@ -51,6 +53,12 @@ void TextProcessorsModalContent::Reload() {
 }
 
 void TextProcessorsModalContent::ApplySelected() {
+    if (!PromptForJsonParameters(SelectedParser(), [this] { ApplySelectedWithInputs(); })) {
+        ApplySelectedWithInputs();
+    }
+}
+
+void TextProcessorsModalContent::ApplySelectedWithInputs() {
     const TextParserDefinition* parser = SelectedParser();
     if (parser == nullptr) {
         status_ = "No text processor selected.";
@@ -73,6 +81,7 @@ void TextProcessorsModalContent::ApplySelected() {
 
 void TextProcessorsModalContent::ApplyConfigured(const TextParserDefinition& parser,
     const std::unordered_map<std::string, std::string>& params, int repeat_count, ProcessorTarget target) {
+    report_text_.clear();
     std::string error;
     std::string input_text;
     if (!target_text_provider_ ||
@@ -97,10 +106,14 @@ void TextProcessorsModalContent::ApplyConfigured(const TextParserDefinition& par
         report_text_ = result.text;
         status_ = "Analysis completed: " + parser.name + ".";
         status_is_error_ = false;
+        if (IsJsonProcessor(parser)) ShowJsonReport(parser.name);
         return;
     }
-
-    report_text_.clear();
+    if (IsJsonProcessor(parser) && input_text == result.text) {
+        status_ = "No changes.";
+        status_is_error_ = false;
+        return;
+    }
     if (!replace_target_text_ ||
         !replace_target_text_(target, result.text, error)) {
         status_ = error.empty() ? "Cannot replace target text." : error;
@@ -151,14 +164,7 @@ void TextProcessorsModalContent::TogglePinned() {
 }
 
 bool TextProcessorsModalContent::HandleEvent(ftxui::Event event) {
-    if (quick_mode_) return false;
-    bool input_focused = repeat_input_ && repeat_input_->Focused();
-    input_focused = input_focused || (whole_document_checkbox_ && whole_document_checkbox_->Focused());
-    for (const auto& input : param_inputs_) {
-        input_focused = input_focused || (input && input->Focused());
-    }
-
-    if (input_focused && !event.is_mouse()) {
+    if (quick_mode_ || (!event.is_mouse() && !processor_grid_component_->Focused())) {
         return false;
     }
 
@@ -265,6 +271,7 @@ void TextProcessorsModalContent::SetGroup(std::string group) {
     parser_list_top_row_ = 0;
     report_text_.clear();
     RebuildParserList();
+    processor_grid_component_->TakeFocus();
     status_ = "Showing " + active_group_ + " processors: " +
         std::to_string(filtered_parsers_.size()) + ".";
     status_is_error_ = false;
@@ -375,8 +382,15 @@ bool TextProcessorsModalContent::ValidateCurrentInputs(
         return false;
     }
 
-    for (size_t index = 0; index < parser->params.size() && index < param_values_.size(); ++index) {
-        const TextParserParam& param = parser->params[index];
+    return ReadParameters(*parser, params, error);
+}
+
+bool TextProcessorsModalContent::ReadParameters(
+    const TextParserDefinition& parser,
+    std::unordered_map<std::string, std::string>& params,
+    std::string& error) const {
+    for (size_t index = 0; index < parser.params.size() && index < param_values_.size(); ++index) {
+        const TextParserParam& param = parser.params[index];
         const std::string type = NormalizedParamType(param.type);
         std::string value = param_values_[index];
 

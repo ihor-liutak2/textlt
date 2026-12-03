@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "app_resources.hpp"
+#include "editor/clipboard_controller.hpp"
 #include "ftxui/component/mouse.hpp"
 #include "ftxui/screen/screen.hpp"
 #include "json_utils.hpp"
@@ -21,10 +22,11 @@ void Require(bool condition, const char* message) {
     }
 }
 
-void Click(textlt::TextProcessorsModal& modal, const std::string& label) {
+void Click(textlt::TextProcessorsModal& modal, const std::string& label, bool from_top = false) {
     ftxui::Screen frame(104, 34);
     ftxui::Render(frame, modal.View()->Render());
-    for (int y = frame.dimy() - 1; y >= 0; --y) {
+    for (int row = 0; row < frame.dimy(); ++row) {
+        const int y = from_top ? row : frame.dimy() - 1 - row;
         for (int x = 0; x + static_cast<int>(label.size()) <= frame.dimx(); ++x) {
             size_t i = 0;
             while (i < label.size() && frame.PixelAt(x + static_cast<int>(i), y).character == label.substr(i, 1)) ++i;
@@ -40,9 +42,193 @@ void Click(textlt::TextProcessorsModal& modal, const std::string& label) {
     throw std::runtime_error("Button missing: " + label);
 }
 
+std::string RenderPanel(textlt::TextProcessorsModal& modal) {
+    ftxui::Screen frame(104, 34);
+    ftxui::Render(frame, modal.View()->Render());
+    std::string rendered;
+    for (int y = 0; y < frame.dimy(); ++y) {
+        for (int x = 0; x < frame.dimx(); ++x) rendered += frame.PixelAt(x, y).character;
+        rendered += '\n';
+    }
+    return rendered;
+}
+
+void TestQuickJsonTab() {
+    using namespace ftxui;
+    using textlt::QuickFileKind;
+    using textlt::ProcessorTarget;
+    std::string document = R"({"z":[1,2],"a":true})";
+    std::string copied;
+    auto target = ProcessorTarget::Document;
+    int reads = 0;
+    int writes = 0;
+    textlt::TextProcessorsModal modal(nullptr,
+        [&](ProcessorTarget actual, std::string& text, std::string&) {
+            Require(actual == target, "JSON Quick command uses the correct target");
+            text = document;
+            ++reads;
+            return true;
+        },
+        [&](ProcessorTarget actual, const std::string& text, std::string&) {
+            Require(actual == target, "JSON Quick writes to the same target");
+            document = text;
+            ++writes;
+            return true;
+        },
+        [&](const std::string& text) {
+            copied = text;
+            return true;
+        });
+    const auto event = [&](Event input) { modal.View()->OnEvent(input); };
+    const auto show_json = [&] {
+        modal.OpenQuick(true, QuickFileKind::Json);
+        event(Event::Character('j'));
+    };
+
+    for (auto file : {QuickFileKind::Plain, QuickFileKind::Code, QuickFileKind::Markdown}) {
+        modal.OpenQuick(true, file);
+        event(Event::Character('j'));
+        Require(RenderPanel(modal).find("J JSON") == std::string::npos, "JSON tab stays hidden for other file types");
+    }
+
+    show_json();
+    const auto panel = RenderPanel(modal);
+    Require(panel.find("C Code") != std::string::npos, "JSON files still have the Code tab");
+    Require(panel.find("Target · Whole document") != std::string::npos, "JSON tab defaults to the whole document");
+    for (const char* command : {"Format / Beautify", "Validate", "Minify", "Search Key", "Search Value",
+                                "Access by JSON Pointer", "Filter Array", "Sort Keys", "Escape JSON String",
+                                "Compare JSON"}) {
+        Require(panel.find(command) != std::string::npos, command);
+    }
+
+    event(Event::Character('1'));
+    Require(!modal.IsOpen() && writes == 1 && document.find("\n  \"z\"") != std::string::npos,
+        "Format runs immediately and preserves key order");
+
+    show_json();
+    Click(modal, "Search Key");
+    Require(RenderPanel(modal).find("Enter the exact object key") != std::string::npos && reads == 1,
+        "Search Key prompts before processing");
+    event(Event::Character('z'));
+    event(Event::Return);
+    event(Event::Return);
+    Require(textlt::Json::parse(copied) == textlt::Json::array({"/z"}) && writes == 1,
+        "Search Key returns a copyable report");
+    event(Event::Escape);
+    Require(modal.IsOpen(), "Esc returns from the report to Quick Text Formatting");
+
+    event(Event::ArrowDown);
+    event(Event::Return);
+    event(Event::Character('t'));
+    event(Event::Return);
+    Require(RenderPanel(modal).find("Match value") != std::string::npos && writes == 1,
+        "A failed Search Value stays in the popup for correction");
+    event(Event::Backspace);
+    event(textlt::ClipboardController::PasteEvent("true"));
+    event(Event::Return);
+    event(Event::Return);
+    Require(textlt::Json::parse(copied) == textlt::Json::array({"/a"}),
+        "The corrected Search Value produces a report");
+    event(Event::Escape);
+    event(Event::Character('0'));
+    event(Event::Escape);
+    Require(modal.IsOpen() && writes == 1, "Esc cancels comparison without leaving the Quick Panel");
+
+    target = ProcessorTarget::Selection;
+    modal.OpenQuick(false, QuickFileKind::Json);
+    Click(modal, "J JSON", true);
+    event(Event::Character('3'));
+    Require(!modal.IsOpen() && writes == 2 && document == R"({"z":[1,2],"a":true})",
+        "JSON tab can be clicked and Minify uses the selection");
+}
+
+void TestJsonPopup() {
+    using namespace ftxui;
+    std::string document = R"({"z":[1],"a":true})";
+    std::string copied;
+    auto target = textlt::ProcessorTarget::Selection;
+    int writes = 0;
+    textlt::TextProcessorsModal modal(nullptr,
+        [&](textlt::ProcessorTarget actual, std::string& text, std::string&) {
+            Require(actual == target, "JSON reads the selected target");
+            text = document;
+            return true;
+        },
+        [&](textlt::ProcessorTarget actual, const std::string& text, std::string&) {
+            Require(actual == target, "JSON replaces the selected target");
+            document = text;
+            ++writes;
+            return true;
+        },
+        [&](const std::string& text) {
+            copied = text;
+            return true;
+        });
+
+    const auto event = [&](Event input) { modal.View()->OnEvent(input); };
+    const auto paste = [&](const std::string& input) {
+        event(textlt::ClipboardController::PasteEvent(input));
+    };
+
+    modal.Open();
+    Click(modal, "Code", true);
+    Click(modal, "JSON", true);
+    Click(modal, "Delete Element");
+    event(Event::ArrowDown);
+    event(Event::ArrowLeft);
+    event(Event::Return);
+    paste("/z/-");
+    event(Event::Tab);
+    event(Event::TabReverse);
+    event(Event::Tab);
+    paste("{\n  \"b\": 2,\n  \"a\": 1\n}");
+    event(Event::Return);
+    Require(!modal.IsOpen() && writes == 1, "Keyboard submits both JSON parameters");
+    Require(textlt::Json::parse(document).dump() == R"({"z":[1,{"b":2,"a":1}],"a":true})",
+        "JSON insert preserves key order and accepts multiline paste");
+
+    target = textlt::ProcessorTarget::Document;
+    modal.Open();
+    Click(modal, "Whole document", true);
+    Click(modal, "Access by JSON Pointer");
+    Click(modal, "Apply");
+    paste("/missing");
+    event(Event::Return);
+    Require(modal.IsOpen() && writes == 1, "A failed JSON pointer leaves the document intact");
+    // The failed popup stays active and retains the input. Correct it in place.
+    for (int i = 0; i < 8; ++i) event(Event::Backspace);
+    paste("/z/1");
+    event(Event::Return);
+    event(Event::Return);
+    Require(copied == "{\n  \"b\": 2,\n  \"a\": 1\n}" && writes == 1, "Copy returns the complete report");
+    event(Event::Escape);
+    Require(modal.IsOpen(), "Escape closes only the JSON report");
+
+    Click(modal, "Delete Element");
+    Click(modal, "Apply");
+    event(Event::Escape);
+    Require(modal.IsOpen() && writes == 1, "Escape cancels JSON input without editing");
+    event(Event::Escape);
+    Require(!modal.IsOpen(), "Escape returns to the editor from Text Processors");
+
+    modal.Open();
+    document = "{";
+    Click(modal, "Validate");
+    event(Event::Return);
+    Require(modal.IsOpen() && writes == 1, "Invalid JSON validation never replaces the document");
+    document = "true";
+    event(Event::Return);
+    event(Event::Return);
+    Require(copied == "Valid JSON." && writes == 1, "Valid JSON validation reports the result");
+    event(Event::Escape);
+    Click(modal, "Minify");
+    event(Event::Return);
+    Require(modal.IsOpen() && writes == 1, "Unchanged JSON skips document replacement");
+}
+
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() /
         ("textlt-quick-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -65,6 +251,18 @@ int main() try {
     const auto resources = textlt::FindTextProcessorsDirectory();
     std::cerr << "Processor resources: " << resources << '\n';
     Require(resources == defaults, "Expected the test processor resources");
+
+    if (argc == 2 && std::string(argv[1]) == "--quick-json") {
+        TestQuickJsonTab();
+        fs::remove_all(root);
+        return 0;
+    }
+
+    if (argc == 2 && std::string(argv[1]) == "--json") {
+        TestJsonPopup();
+        fs::remove_all(root);
+        return 0;
+    }
 
     auto expected_target = textlt::ProcessorTarget::Selection;
     std::string result;
@@ -91,7 +289,8 @@ int main() try {
     for (int y = 13; y <= 17; ++y) {
         std::cerr << "Footer row " << y << " [" << row_text(y) << "]\n";
     }
-    Require(row_text(13).find_first_not_of(' ') == std::string::npos, "Footer padding is blank");
+    Require(row_text(13).find("Strip Markdown formatting") != std::string::npos,
+        "All ten slots fit above the footer");
     Require(row_text(14).find("────") != std::string::npos &&
             row_text(15).find("Press 1") != std::string::npos &&
             row_text(16).find("────") != std::string::npos, "Status must appear between dividers");
@@ -114,6 +313,7 @@ int main() try {
     modal.Close();
     modal.Open();
     Click(modal, "Add to Quick Panel");
+    modal.View()->OnEvent(ftxui::Event::Character('1'));
     modal.Close();
     // Saving the same processor again must keep each slot's own settings.
     const auto user_config = textlt::TextParserManager::UserConfigFilePath();
@@ -122,7 +322,10 @@ int main() try {
     config["parsers"][0]["repeat_default"] = 3;
     Require(textlt::WriteJsonAtomically(user_config, config), "Save updated test processor");
     modal.Open();
-    for (int i = 0; i < 10; ++i) Click(modal, "Add to Quick Panel");
+    for (char digit : std::string("234567890")) {
+        Click(modal, "Add to Quick Panel");
+        modal.View()->OnEvent(ftxui::Event::Character(digit));
+    }
     auto slots = textlt::LoadJsonValue(path);
     Require(slots.size() == 10 && slots.at(9).at("id") == "append", "Ten saved slots expected");
     Require(slots.at(0).at("params").at("suffix") == "!", "First slot retains its suffix");

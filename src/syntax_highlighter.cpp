@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 
 #include "lexers/c_family_lexer.hpp"
 #include "lexers/config_script_lexer.hpp"
@@ -174,7 +175,9 @@ Language LanguageFromPath(const std::string& path) {
     if (extension == ".java") {
         return Language::Java;
     }
-    if (extension == ".json") {
+    constexpr std::string_view json_extension = ".json";
+    if (std::equal(extension.begin(), extension.end(), json_extension.begin(), json_extension.end(),
+                   [](unsigned char ch, char expected) { return std::tolower(ch) == expected; })) {
         return Language::Json;
     }
     if (extension == ".jsonc") {
@@ -279,6 +282,7 @@ SyntaxHighlighter::FileKind SyntaxHighlighter::ClassifyFile(const std::string& f
     switch (LanguageFromPath(file_path)) {
         case Language::Plain: return FileKind::Plain;
         case Language::Markdown: return FileKind::Markdown;
+        case Language::Json: return FileKind::Json;
         default: return FileKind::Code;
     }
 }

@@ -1,6 +1,6 @@
 namespace {
 
-enum QuickTab : size_t { Quick, Word, Paragraph, Markdown, Code };
+enum QuickTab : size_t { Quick, Word, Paragraph, Markdown, Code, JsonTab };
 
 struct QuickTabSpec {
     char key;
@@ -14,6 +14,7 @@ constexpr std::array kQuickTabs = {
     QuickTabSpec{'p', "P Paragraph", "quick_paragraph_commands.json"},
     QuickTabSpec{'m', "M Markdown", "quick_markdown_commands.json"},
     QuickTabSpec{'c', "C Code", "quick_code_commands.json"},
+    QuickTabSpec{'j', "J JSON", "quick_json_commands.json"},
 };
 
 char QuickSlotKey(size_t index) {
@@ -27,6 +28,7 @@ int QuickDigitIndex(char digit) {
 } // namespace
 
 void TextProcessorsModalContent::BuildQuickControls() {
+    quick_tab_boxes_.resize(kQuickTabs.size());
     ftxui::MenuOption menu = ftxui::MenuOption::Vertical();
     menu.on_enter = [this] { ActivateQuickSlot(quick_selected_); };
     menu.entries_option.transform = [this](const ftxui::EntryState& state) {
@@ -35,7 +37,7 @@ void TextProcessorsModalContent::BuildQuickControls() {
         Element row = hbox({
             text(std::string(" ") + QuickSlotKey(state.index)) | size(WIDTH, EQUAL, 4),
             text(state.label), filler(),
-        });
+        }) | reflect(quick_slot_boxes_[state.index]);
         return state.active ? row | bgcolor(theme.modal_selected_item_bg) | color(theme.modal_selected_item_fg)
                             : row | color(theme.modal_text_color);
     };
@@ -121,6 +123,16 @@ bool TextProcessorsModalContent::LoadQuickSlots() {
               {"builtin_trim_trailing_spaces"},
               {"builtin_convert_4_spaces_to_2"},
               {"builtin_convert_2_spaces_to_4"}}},
+            {{{"builtin_json_format", "Format / Beautify"},
+              {"builtin_json_validate"},
+              {"builtin_json_minify"},
+              {"builtin_json_find_key", "Search Key"},
+              {"builtin_json_find_value", "Search Value"},
+              {"builtin_json_pointer"},
+              {"builtin_json_filter_array"},
+              {"builtin_json_sort_keys"},
+              {"builtin_json_escape_string"},
+              {"builtin_json_compare", "Compare JSON"}}},
         }};
         const auto& tab_defaults = defaults[quick_tab_];
         for (size_t i = 0; i < tab_defaults.size() && tab_defaults[i].id; ++i) {
@@ -179,7 +191,7 @@ void TextProcessorsModalContent::RefreshQuickLabels() {
             continue;
         }
         std::string label = slot->name;
-        if (const auto* parser = manager_.FindParser(slot->id)) {
+        if (const auto* parser = manager_.FindParser(slot->id); parser && !IsJsonProcessor(*parser)) {
             for (const auto& param : parser->params) {
                 const auto saved = slot->params.find(param.id);
                 if (saved != slot->params.end() && (param.id != "mode" || label == parser->name)) {
@@ -240,7 +252,8 @@ void TextProcessorsModalContent::ActivateQuickSlot(int index) {
 bool TextProcessorsModalContent::QuickTabVisible(size_t tab) const {
     return tab <= Paragraph ||
         (tab == Markdown && quick_file_kind_ == QuickFileKind::Markdown) ||
-        (tab == Code && quick_file_kind_ == QuickFileKind::Code);
+        (tab == Code && (quick_file_kind_ == QuickFileKind::Code || quick_file_kind_ == QuickFileKind::Json)) ||
+        (tab == JsonTab && quick_file_kind_ == QuickFileKind::Json);
 }
 
 void TextProcessorsModalContent::SwitchQuickTab(size_t tab) {
@@ -254,6 +267,8 @@ void TextProcessorsModalContent::SwitchQuickTab(size_t tab) {
     quick_target_ = quick_has_selection_ ? ProcessorTarget::Selection : ProcessorTarget::Paragraph;
     if (tab == Code) {
         quick_target_ = ProcessorTarget::Lines;
+    } else if (tab == JsonTab && !quick_has_selection_) {
+        quick_target_ = ProcessorTarget::Document;
     } else if (!quick_has_selection_) {
         if (tab == Word) quick_target_ = ProcessorTarget::Word;
         if (tab == Paragraph || tab == Markdown) quick_target_ = ProcessorTarget::ParagraphBlock;
@@ -284,6 +299,7 @@ void TextProcessorsModalContent::UpdateQuickHint() {
 }
 
 void TextProcessorsModalContent::OpenQuick(bool use_paragraph, QuickFileKind file_kind) {
+    CloseJsonPopup();
     quick_mode_ = true;
     pending_quick_command_.reset();
     quick_file_kind_ = file_kind;
@@ -315,6 +331,23 @@ void TextProcessorsModalContent::RunQuick(int index) {
     if (!parser) {
         status_ = "Processor unavailable: " + slot->name;
         status_is_error_ = true;
+        return;
+    }
+    if (IsJsonProcessor(*parser) && !parser->params.empty()) {
+        for (size_t index = 0; index < parser->params.size() && index < param_values_.size(); ++index) {
+            const auto& param = parser->params[index];
+            const auto saved = slot->params.find(param.id);
+            param_values_[index] = saved == slot->params.end() ? param.default_value : saved->second;
+            param_cursors_[index] = static_cast<int>(param_values_[index].size());
+        }
+        PromptForJsonParameters(parser, [this, parser, repeat = slot->repeat, target = quick_target_] {
+            std::unordered_map<std::string, std::string> params;
+            if (!ReadParameters(*parser, params, status_)) {
+                status_is_error_ = true;
+                return;
+            }
+            ApplyConfigured(*parser, params, repeat, target);
+        });
         return;
     }
     ApplyConfigured(*parser, slot->params, slot->repeat, quick_target_);
@@ -387,6 +420,14 @@ bool TextProcessorsModalContent::HandleQuickKey(ftxui::Event event) {
                 if (QuickTabVisible(tab) && quick_tab_boxes_[tab].Contain(mouse.x, mouse.y)) {
                     SwitchQuickTab(tab);
                     return true;
+                }
+            }
+            if (quick_tab_ == JsonTab && !AssigningQuickSlot()) {
+                for (size_t index = 0; index < quick_slot_boxes_.size(); ++index) {
+                    if (quick_slot_boxes_[index].Contain(mouse.x, mouse.y)) {
+                        ActivateQuickSlot(static_cast<int>(index));
+                        return true;
+                    }
                 }
             }
         }

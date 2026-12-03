@@ -2,6 +2,7 @@
 
 #include "connect_workspace.hpp"
 #include "modals/delete_confirmation_popup.hpp"
+#include "modals/editor_popup.hpp"
 
 #include "keyboard_shortcuts.hpp"
 #include <algorithm>
@@ -322,28 +323,17 @@ ftxui::Element TextltApp::RenderGoToLinePanel() {
     const std::string label = page_mode ? " Page " : " Line ";
 
     const Element input = goto_line_input_component_
-        ? goto_line_input_component_->Render() |
-              size(WIDTH, EQUAL, 14) |
-              borderStyled(LIGHT, current_theme_.modal_border)
+        ? RenderEditorPopupInput(goto_line_input_component_->Render() | size(WIDTH, EQUAL, 14), current_theme_)
         : text("") | size(WIDTH, EQUAL, 14);
-
-    const Element title_element = hbox({
-        text(" " + title + " ") | bold |
-            color(current_theme_.modal_border) |
-            size(WIDTH, EQUAL, kPanelBodyWidth - 6),
-        filler(),
-        goto_line_close_button_ ? goto_line_close_button_->Render() : text("■"),
-    }) | size(WIDTH, EQUAL, kPanelBodyWidth);
     const Element body = hbox({
         vbox({text(""), text(label) | color(current_theme_.modal_text_color)}),
         input,
         vbox({text(""), text(" / " + std::to_string(maximum_value) + "  ") | color(current_theme_.modal_text_color)}),
         vbox({text(""), goto_line_go_button_ ? goto_line_go_button_->Render() : text("Go")}),
-    }) | size(WIDTH, EQUAL, kPanelBodyWidth);
-
-    return window(title_element, body) |
-        bgcolor(current_theme_.modal_background) |
-        color(current_theme_.modal_border);
+    });
+    return RenderEditorPopup(title,
+        goto_line_close_button_ ? goto_line_close_button_->Render() : text("■"),
+        body, kPanelBodyWidth, current_theme_);
 }
 
 ftxui::Element TextltApp::RenderRenameProjectPanel() {

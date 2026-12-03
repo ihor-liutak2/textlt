@@ -25,6 +25,15 @@ bool ContainsStyledText(const std::string& line,
 } // namespace
 
 int main() {
+    using textlt::SyntaxHighlighter;
+    using FileKind = SyntaxHighlighter::FileKind;
+    if (SyntaxHighlighter::ClassifyFile("example.json") != FileKind::Json ||
+        SyntaxHighlighter::ClassifyFile("example.JSON") != FileKind::Json ||
+        SyntaxHighlighter::ClassifyFile("example.jsonc") != FileKind::Code ||
+        SyntaxHighlighter::ClassifyFile("example.txt") != FileKind::Plain) {
+        return 1;
+    }
+
     using Style = textlt::SyntaxHighlighter::Style;
 
     std::cerr << "Kotlin syntax\n";

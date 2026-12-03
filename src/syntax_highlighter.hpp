@@ -11,7 +11,7 @@ namespace textlt {
 
 class SyntaxHighlighter {
 public:
-    enum class FileKind { Plain, Markdown, Code };
+    enum class FileKind { Plain, Markdown, Code, Json };
     static FileKind ClassifyFile(const std::string& file_path);
 
     enum class Style {

@@ -31,7 +31,7 @@ ftxui::Element TextProcessorsModalContent::Render() {
         text("Processors") | bold | color(theme.modal_accent),
         RenderProcessorGrid() | flex,
     }) | flex);
-    if (!report_text_.empty()) {
+    if (!report_text_.empty() && json_popup_layer_ == NoJsonPopup) {
         rows.push_back(separator() | color(theme.modal_border));
         rows.push_back(RenderReportPreview());
     }
@@ -169,6 +169,11 @@ ftxui::Element TextProcessorsModalContent::RenderParameterFields() const {
         rows.push_back(text("No parameters for this processor.") |
             dim |
             color(theme.modal_text_color));
+        return vbox(rows);
+    }
+
+    if (IsJsonProcessor(*parser)) {
+        rows.push_back(text("Apply to enter parameters.") | dim | color(theme.modal_text_color));
         return vbox(rows);
     }
 

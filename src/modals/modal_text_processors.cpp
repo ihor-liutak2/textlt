@@ -17,11 +17,19 @@
 #include "ftxui/dom/elements.hpp"
 
 #include "ui_button.hpp"
+#include "editor_popup.hpp"
 
 namespace textlt {
 namespace {
 
 constexpr int kProcessorListVisibleRows = 16;
+constexpr int kJsonReportRows = 12;
+
+bool IsJsonProcessor(const TextParserDefinition& parser) {
+    return parser.engine == TextParserEngine::Builtin &&
+        parser.builtin_id.rfind("builtin_json_", 0) == 0;
+}
+
 const std::vector<std::string> kProcessorGroups = {
     "All",
     "Cleanup",
@@ -29,6 +37,7 @@ const std::vector<std::string> kProcessorGroups = {
     "Paragraphs",
     "Case",
     "Code",
+    "JSON",
     "Punctuation",
     "Tables",
     "Markdown",
@@ -115,11 +124,13 @@ TextProcessorsModalContent::TextProcessorsModalContent(
     const Theme* theme,
     TargetTextProvider target_text_provider,
     ReplaceTargetCallback replace_target_text,
-    CloseCallback on_close)
+    CloseCallback on_close,
+    CopyCallback copy_text)
     : theme_(theme),
       target_text_provider_(std::move(target_text_provider)),
       replace_target_text_(std::move(replace_target_text)),
-      on_close_(std::move(on_close)) {
+      on_close_(std::move(on_close)),
+      copy_text_(std::move(copy_text)) {
     text_tab_button_ = MakeTextButton("Text", [this] { SetScope(TextParserScope::Text); });
     paragraph_tab_button_ = MakeTextButton("Paragraph", [this] { SetScope(TextParserScope::Paragraph); });
     code_tab_button_ = MakeTextButton("Code", [this] { SetScope(TextParserScope::Code); });
@@ -129,35 +140,10 @@ TextProcessorsModalContent::TextProcessorsModalContent(
     }
 
     processor_grid_component_ = ftxui::CatchEvent(
-        ftxui::Renderer([this] {
-            return RenderProcessorGrid();
-        }),
-        [this](ftxui::Event event) {
-            if (event.is_mouse()) {
-                const ftxui::Mouse& mouse = event.mouse();
-                if (mouse.button == ftxui::Mouse::WheelDown) {
-                    MoveParserSelection(3);
-                    return true;
-                }
-                if (mouse.button == ftxui::Mouse::WheelUp) {
-                    MoveParserSelection(-3);
-                    return true;
-                }
-                if (mouse.button == ftxui::Mouse::Left &&
-                    mouse.motion == ftxui::Mouse::Pressed) {
-                    for (int index = 0; index < processor_cell_count_; ++index) {
-                        if (processor_cell_indices_[index] >= 0 &&
-                            processor_cell_boxes_[index].Contain(mouse.x, mouse.y)) {
-                            MoveParserSelectionToIndex(processor_cell_indices_[index]);
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        });
+        ftxui::Renderer([this](bool) { return RenderProcessorGrid(); }),
+        [this](ftxui::Event event) { return HandleEvent(std::move(event)); });
 
-    for (size_t index = 0; index < 4; ++index) {
+    for (size_t index = 0; index < param_values_.size(); ++index) {
         ftxui::InputOption option;
         option.multiline = false;
         option.cursor_position = &param_cursors_[index];
@@ -198,16 +184,28 @@ TextProcessorsModalContent::TextProcessorsModalContent(
         paragraph_tab_button_,
         code_tab_button_,
     };
-    controls.insert(controls.end(), group_tab_buttons_.begin(), group_tab_buttons_.end());
+    for (size_t index = 0; index < group_tab_buttons_.size(); ++index) {
+        controls.push_back(ftxui::Maybe(group_tab_buttons_[index], [this, index] {
+            const auto groups = AvailableGroupsForCurrentScope();
+            return kProcessorGroups[index] == "All" ||
+                std::find(groups.begin(), groups.end(), kProcessorGroups[index]) != groups.end();
+        }));
+    }
     controls.push_back(repeat_input_);
     controls.insert(controls.end(), {
         whole_document_checkbox_,
         processor_grid_component_,
     });
-    controls.insert(controls.end(), param_inputs_.begin(), param_inputs_.end());
+    for (size_t index = 0; index < param_inputs_.size(); ++index) {
+        controls.push_back(ftxui::Maybe(param_inputs_[index], [this, index] {
+            const auto* parser = SelectedParser();
+            return parser && !IsJsonProcessor(*parser) && index < parser->params.size();
+        }));
+    }
 
     container_ = ftxui::Container::Vertical(controls);
     BuildQuickControls();
+    BuildJsonPopupControls();
 }
 
 ftxui::Component TextProcessorsModalContent::MakeTextButton(
@@ -228,5 +226,6 @@ ftxui::Component TextProcessorsModalContent::MakeTextButton(
 #include "modal_text_processors/quick.cpp"
 #include "modal_text_processors/behavior.cpp"
 #include "modal_text_processors/render.cpp"
+#include "modal_text_processors/json_popup.cpp"
 #include "modal_text_processors/display_utils.cpp"
 #include "modal_text_processors/wrapper.cpp"

@@ -565,6 +565,8 @@ add_executable(textlt_quick_text_panel_test
 target_include_directories(textlt_quick_text_panel_test PRIVATE src third_party)
 target_link_libraries(textlt_quick_text_panel_test PRIVATE ftxui::component lua55)
 add_test(NAME textlt_quick_text_panel_test COMMAND textlt_quick_text_panel_test)
+add_test(NAME textlt_json_processor_popup_test COMMAND textlt_quick_text_panel_test --json)
+add_test(NAME textlt_quick_json_tab_test COMMAND textlt_quick_text_panel_test --quick-json)
 
 add_executable(textlt_builtin_text_processors_test
   tests/builtin_text_processors_test.cpp
@@ -689,6 +691,7 @@ target_include_directories(textlt_syntax_highlighter_test PRIVATE
 
 target_include_directories(textlt_builtin_text_processors_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 
 target_include_directories(textlt_app_command_registry_test PRIVATE

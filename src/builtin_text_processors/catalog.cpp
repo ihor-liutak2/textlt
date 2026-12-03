@@ -1,5 +1,5 @@
 std::vector<TextParserDefinition> CreateBuiltinTextProcessors() {
-  return {
+  std::vector<TextParserDefinition> processors = {
       GroupedBuiltinDefinition(
           "builtin_indent_lines",
           "Indent lines",
@@ -573,4 +573,8 @@ std::vector<TextParserDefinition> CreateBuiltinTextProcessors() {
           "Suspicious punctuation report",
           "Reports repeated punctuation, spaces before punctuation, and missing spaces after punctuation."),
   };
+  for (auto& processor : CreateJsonProcessors()) {
+    processors.push_back(std::move(processor));
+  }
+  return processors;
 }

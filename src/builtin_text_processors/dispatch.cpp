@@ -9,6 +9,10 @@ BuiltinTextProcessorResult ApplyBuiltinTextProcessor(
     const TextParserDefinition& definition,
     const std::string& input_text,
     const std::unordered_map<std::string, std::string>& params) {
+  constexpr char json_prefix[] = "builtin_json_";
+  if (definition.builtin_id.compare(0, sizeof(json_prefix) - 1, json_prefix) == 0) {
+    return ApplyJsonProcessor(definition.builtin_id.substr(sizeof(json_prefix) - 1), input_text, params);
+  }
   if (definition.builtin_id == "builtin_indent_lines") {
     std::size_t indent_width = 4;
     std::string error;

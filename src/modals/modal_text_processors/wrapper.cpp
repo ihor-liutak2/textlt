@@ -1,17 +1,36 @@
 TextProcessorsModal::TextProcessorsModal(
     const Theme* theme,
     TargetTextProvider target_text_provider,
-    ReplaceTargetCallback replace_target_text)
+    ReplaceTargetCallback replace_target_text,
+    CopyCallback copy_text)
     : theme_(theme) {
     content_ = std::make_shared<TextProcessorsModalContent>(
         theme_,
         std::move(target_text_provider),
         std::move(replace_target_text),
-        [this] { Close(); });
+        [this] { Close(); },
+        std::move(copy_text));
 
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
-    view_ = ftxui::CatchEvent(modal_, [this](ftxui::Event event) {
-        return HandleQuickEvent(std::move(event));
+    auto layers = ftxui::Container::Tab({
+        modal_, content_->json_parameter_controls_, content_->json_report_controls_,
+    }, &content_->json_popup_layer_);
+    auto renderer = ftxui::Renderer(layers, [this] {
+        using namespace ftxui;
+        Element body = modal_->Render();
+        if (content_->json_popup_layer_ == TextProcessorsModalContent::NoJsonPopup) return body;
+        return dbox({body | center, content_->RenderJsonPopup() | clear_under | center});
+    });
+    view_ = ftxui::CatchEvent(renderer, [this](ftxui::Event event) {
+        if (content_->json_popup_layer_ != TextProcessorsModalContent::NoJsonPopup) {
+            return content_->HandleJsonPopupEvent(std::move(event));
+        }
+        if (HandleQuickEvent(event)) return true;
+        if (open_ && event == ftxui::Event::Escape) {
+            Close();
+            return true;
+        }
+        return false;
     });
     modal_->SetBodyFrameScrolling(false);
     SetProcessorFooter();
@@ -35,17 +54,23 @@ void TextProcessorsModal::SetProcessorFooter() {
             }
         }, ButtonRole::Cancel},
         {"Add to Quick Panel", [this] {
-            if (!content_->BeginQuickAssignment()) return;
-            modal_->SetFooterButtons({
-                {"Cancel", [this] {
-                    content_->CancelQuickAssignment();
-                    RestoreProcessorControls();
-                }, ButtonRole::Cancel},
-            }, 0, true);
-            content_->GetMainComponent()->TakeFocus();
+            if (!content_->PromptForJsonParameters(content_->SelectedParser(), [this] { StartQuickAssignment(); })) {
+                StartQuickAssignment();
+            }
         }},
         {"Close", [this] { Close(); }},
     });
+}
+
+void TextProcessorsModal::StartQuickAssignment() {
+    if (!content_->BeginQuickAssignment()) return;
+    modal_->SetFooterButtons({
+        {"Cancel", [this] {
+            content_->CancelQuickAssignment();
+            RestoreProcessorControls();
+        }, ButtonRole::Cancel},
+    }, 0, true);
+    content_->GetMainComponent()->TakeFocus();
 }
 
 ftxui::Component TextProcessorsModal::View() const {
@@ -101,21 +126,7 @@ bool TextProcessorsModal::HandleQuickEvent(ftxui::Event event) {
 }
 
 bool TextProcessorsModal::OnEvent(ftxui::Event event) {
-    if (!open_ || !modal_) {
-        return false;
-    }
-
-    if (HandleQuickEvent(event)) return true;
-    if (event == ftxui::Event::Escape) {
-        Close();
-        return true;
-    }
-
-    if (content_ && content_->HandleEvent(event)) {
-        return true;
-    }
-
-    return modal_->OnEvent(std::move(event));
+    return open_ && view_->OnEvent(std::move(event));
 }
 
 } // namespace textlt

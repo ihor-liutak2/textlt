@@ -2,6 +2,7 @@
 
 #include <array>
 #include <functional>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,13 +35,15 @@ public:
         ProcessorTarget target,
         const std::string& text,
         std::string& error)>;
+    using CopyCallback = std::function<bool(const std::string&)>;
     using CloseCallback = std::function<void()>;
 
     TextProcessorsModalContent(
         const Theme* theme,
         TargetTextProvider target_text_provider,
         ReplaceTargetCallback replace_target_text,
-        CloseCallback on_close);
+        CloseCallback on_close,
+        CopyCallback copy_text);
 
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return quick_mode_ ? quick_controls_ : container_; }
@@ -68,6 +71,17 @@ public:
     bool HandleEvent(ftxui::Event event);
 
 private:
+    friend class TextProcessorsModal;
+
+    bool PromptForJsonParameters(const TextParserDefinition* parser, std::function<void()> submit);
+    void BuildJsonPopupControls();
+    void ApplySelectedWithInputs();
+    void SubmitJsonParameters();
+    void CloseJsonPopup();
+    void ShowJsonReport(const std::string& title);
+    ftxui::Element RenderJsonPopup() const;
+    bool HandleJsonPopupEvent(ftxui::Event event);
+
     ftxui::Component MakeTextButton(
         std::string label,
         std::function<void()> on_click);
@@ -83,6 +97,8 @@ private:
         std::unordered_map<std::string, std::string>& params,
         int& repeat_count,
         std::string& error) const;
+    bool ReadParameters(const TextParserDefinition& parser,
+        std::unordered_map<std::string, std::string>& params, std::string& error) const;
     int RepeatCountOrDefault() const;
     void MoveParserSelection(int row_delta, int column_delta = 0);
     void MoveParserSelectionToIndex(int index);
@@ -133,7 +149,8 @@ private:
     std::optional<QuickCommand> pending_quick_command_;
     QuickFileKind quick_file_kind_ = QuickFileKind::Plain;
     size_t quick_tab_ = 0;
-    std::array<ftxui::Box, 5> quick_tab_boxes_{};
+    std::vector<ftxui::Box> quick_tab_boxes_;
+    std::array<ftxui::Box, std::tuple_size<QuickSlots>::value> quick_slot_boxes_{};
     bool quick_has_selection_ = false;
     bool quick_slots_loaded_ = false;
     std::vector<std::string> quick_labels_;
@@ -149,6 +166,22 @@ private:
     TargetTextProvider target_text_provider_;
     ReplaceTargetCallback replace_target_text_;
     CloseCallback on_close_;
+    CopyCallback copy_text_;
+    enum JsonPopupLayer { NoJsonPopup, JsonParameters, JsonReport };
+    int json_popup_layer_ = NoJsonPopup;
+    const TextParserDefinition* json_param_parser_ = nullptr;
+    std::function<void()> json_submit_;
+    std::vector<ftxui::Component> json_inputs_;
+    ftxui::Component json_parameter_controls_;
+    ftxui::Component json_report_controls_;
+    ftxui::Component json_apply_button_;
+    ftxui::Component json_close_button_;
+    ftxui::Component json_copy_button_;
+    ftxui::Component json_report_close_button_;
+    std::string json_report_title_;
+    std::vector<std::string> json_report_lines_;
+    int json_report_top_ = 0;
+    std::string json_copy_status_;
 
     TextParserManager manager_;
     TextParserScope active_scope_ = TextParserScope::Text;
@@ -186,11 +219,13 @@ class TextProcessorsModal {
 public:
     using TargetTextProvider = TextProcessorsModalContent::TargetTextProvider;
     using ReplaceTargetCallback = TextProcessorsModalContent::ReplaceTargetCallback;
+    using CopyCallback = TextProcessorsModalContent::CopyCallback;
 
     TextProcessorsModal(
         const Theme* theme,
         TargetTextProvider target_text_provider,
-        ReplaceTargetCallback replace_target_text);
+        ReplaceTargetCallback replace_target_text,
+        CopyCallback copy_text = {});
 
     ftxui::Component View() const;
 
@@ -202,6 +237,7 @@ public:
 
 private:
     void SetProcessorFooter();
+    void StartQuickAssignment();
     bool HandleQuickEvent(ftxui::Event event);
     void RestoreProcessorControls();
     ftxui::Component view_;

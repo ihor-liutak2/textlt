@@ -24,6 +24,7 @@
 #include "file_manager.hpp"
 #include "editor/document_session.hpp"
 #include "modals/delete_confirmation_popup.hpp"
+#include "modals/editor_popup.hpp"
 
 namespace textlt {
 
@@ -50,46 +51,6 @@ public:
         ClipboardController::SetBracketedPasteMode(false);
     }
 };
-
-ftxui::ButtonOption MakePopupFlatButtonOption(
-    std::string label,
-    std::function<void()> on_click,
-    const Theme* theme,
-    ButtonRole role = ButtonRole::Default) {
-    ButtonSpec base_spec = ButtonSpecFromLabel(
-        std::move(label),
-        role,
-        ButtonVariant::Minimal,
-        ButtonSize::Compact);
-
-    ftxui::ButtonOption option = ftxui::ButtonOption::Simple();
-    option.label = ButtonCaptionText(base_spec);
-    option.on_click = std::move(on_click);
-    option.transform = [theme, base_spec = std::move(base_spec)](const ftxui::EntryState& state) {
-        const Theme fallback_theme;
-        const Theme& resolved_theme = theme ? *theme : fallback_theme;
-        return RenderModalFlatButton(resolved_theme, base_spec, state.focused || state.active);
-    };
-    return option;
-}
-
-ftxui::ButtonOption MakePopupHeaderCloseButtonOption(
-    std::function<void()> on_click, const Theme* theme) {
-    ButtonSpec spec = ButtonSpecFromLabel(
-        "■", ButtonRole::Cancel,
-        ButtonVariant::ColoredBrackets, ButtonSize::Compact);
-    ftxui::ButtonOption option = ftxui::ButtonOption::Simple();
-    option.label = ButtonCaptionText(spec);
-    option.on_click = std::move(on_click);
-    option.transform = [theme, spec = std::move(spec)](
-                           const ftxui::EntryState& state) {
-        const Theme fallback_theme;
-        const Theme& resolved_theme = theme ? *theme : fallback_theme;
-        return RenderModalFlatButton(
-            resolved_theme, spec, state.focused || state.active);
-    };
-    return option;
-}
 
 } // namespace
 
@@ -380,7 +341,8 @@ TextltApp::TextltApp()
               const std::string& text,
               std::string& error) {
               return ReplaceTextProcessorTargetText(target, text, error);
-          }),
+          },
+          [this](const std::string& text) { return clipboard_controller_.WriteText(text); }),
       remote_connections_modal_(
           &current_theme_,
           &remote_config_store_,

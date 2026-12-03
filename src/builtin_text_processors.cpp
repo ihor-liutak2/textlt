@@ -1,15 +1,20 @@
 #include "builtin_text_processors.hpp"
 
+#include "json_utils.hpp"
 #include "text_transformer.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iomanip>
+#include <iterator>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -63,5 +68,6 @@ std::string ToLowerAscii(std::string value);
 #include "builtin_text_processors/table_processors.cpp"
 #include "builtin_text_processors/markdown_processors.cpp"
 #include "builtin_text_processors/analysis_extra_processors.cpp"
+#include "builtin_text_processors/json_processors.cpp"
 #include "builtin_text_processors/catalog.cpp"
 #include "builtin_text_processors/dispatch.cpp"
