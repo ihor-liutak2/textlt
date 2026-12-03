@@ -109,13 +109,11 @@ MenuBarComponent::MenuBarComponent(
               {" Paste ", "edit.paste"},
               {" Toggle Comment ", "edit.toggle_comment"},
               {" Toggle Case ", "edit.toggle_case"},
-              {" Convert Indents: 4 -> 2 Spaces ", "edit.convert_indents_4_to_2"},
-              {" Convert Indents: 2 -> 4 Spaces ", "edit.convert_indents_2_to_4"},
               {" Find... ", "edit.find"},
               {" Replace... ", "edit.replace"},
+              {" Text Statistics... ", "edit.statistics", false, true},
               {" Go to Line... ", "editor.go_to_line"},
               {" Search in Files...", "search.files"},
-              {" Text Processors...", "text_processors.open"},
           },
           {
               {" Toggle Line Numbers ", "view.toggle_line_numbers"},
@@ -428,14 +426,12 @@ std::string MenuBarComponent::CommandIdAt(int menu_index, int item_index) const 
     if (menu_index >= static_cast<int>(dropdown_items_.size())) {
         return "";
     }
-    const auto& items = dropdown_items_[menu_index];
-    if (item_index >= static_cast<int>(items.size())) {
-        return "";
+    for (const DropdownItem& item : dropdown_items_[menu_index]) {
+        if (IsItemVisible(item) && item_index-- == 0) {
+            return item.separator ? "" : item.command_id;
+        }
     }
-    if (items[item_index].separator) {
-        return "";
-    }
-    return items[item_index].command_id;
+    return "";
 }
 
     
@@ -494,6 +490,16 @@ void MenuBarComponent::SetActionsMenuVisible(bool visible) {
 
 void MenuBarComponent::SetConnectMenuVisible(bool visible) {
     SetContextualMenu("Connect", connect_dropdown_items_, connect_menu_visible_, visible);
+}
+
+void MenuBarComponent::SetTextViewActive(bool active) {
+    if (text_view_active_ == active) return;
+    text_view_active_ = active;
+    RefreshCurrentDropdownEntries();
+}
+
+bool MenuBarComponent::IsItemVisible(const DropdownItem& item) const {
+    return !item.text_view_only || text_view_active_;
 }
 
 void MenuBarComponent::SetContextualMenu(const std::string& label,
@@ -641,6 +647,7 @@ void MenuBarComponent::RefreshCurrentDropdownEntries() {
     next_command_ids.reserve(next_items.size());
     next_separators.reserve(next_items.size());
     for (const DropdownItem& item : next_items) {
+        if (!IsItemVisible(item)) continue;
         next_entries.push_back(item.label);
         next_command_ids.push_back(item.command_id);
         next_separators.push_back(item.separator);

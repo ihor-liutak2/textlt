@@ -232,6 +232,9 @@ ftxui::Element TextltApp::Render() {
     if (sidebar_shortcuts_modal_.IsOpen()) {
         layers.push_back(sidebar_shortcuts_modal_.View()->Render() | clear_under | center);
     }
+    if (ActiveLayer() == UiLayer::TextStatistics) {
+        layers.push_back(text_statistics_modal_.View()->Render() | clear_under | center);
+    }
     if (custom_processor_builder_modal_.IsOpen()) {
         layers.push_back(custom_processor_builder_modal_.View()->Render() | clear_under | center);
     }
@@ -383,6 +386,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::Help: return help_dialog_.IsOpen();
         case UiLayer::KeyboardShortcuts: return keyboard_shortcuts_modal_.IsOpen();
         case UiLayer::SidebarShortcuts: return sidebar_shortcuts_modal_.IsOpen();
+        case UiLayer::TextStatistics: return true;
         case UiLayer::CustomProcessorBuilder: return custom_processor_builder_modal_.IsOpen();
         case UiLayer::Theme: return theme_dialog_.IsOpen();
         case UiLayer::ThemeColors: return theme_colors_modal_.IsOpen();

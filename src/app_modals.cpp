@@ -221,7 +221,7 @@ void TextltApp::OpenSidebarShortcutModal() {
     if (menu_bar_) {
         menu_bar_->CloseDropdown();
     }
-    sidebar_shortcuts_modal_.Open();
+    sidebar_shortcuts_modal_.Open(workspace_mode_ == WorkspaceMode::Documents);
     active_action_ = "Opened Quick Commands";
     SetActiveLayer(UiLayer::SidebarShortcuts);
     screen_.PostEvent(ftxui::Event::Custom);
@@ -230,6 +230,24 @@ void TextltApp::OpenSidebarShortcutModal() {
 void TextltApp::CloseSidebarShortcutModal() {
     sidebar_shortcuts_modal_.Close();
     SetActiveLayer(UiLayer::Main);
+    FocusEditor();
+    screen_.PostEvent(ftxui::Event::Custom);
+}
+
+void TextltApp::OpenTextStatisticsModal() {
+    if (workspace_mode_ != WorkspaceMode::Documents) return;
+    const auto editor = ActiveEditor();
+    const auto session = editor ? editor->GetSession() : nullptr;
+    if (!session) return;
+
+    menu_bar_->CloseDropdown();
+    text_statistics_modal_.SetText(session->buffer.ToText("\n"), editor->GetSelectedText());
+    SetActiveLayer(UiLayer::TextStatistics);
+    text_statistics_modal_.View()->TakeFocus();
+    screen_.PostEvent(ftxui::Event::Custom);
+}
+
+void TextltApp::CloseTextStatisticsModal() {
     FocusEditor();
     screen_.PostEvent(ftxui::Event::Custom);
 }

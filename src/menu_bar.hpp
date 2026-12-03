@@ -34,6 +34,7 @@ public:
     void SetNotesMenuVisible(bool visible);
     void SetActionsMenuVisible(bool visible);
     void SetConnectMenuVisible(bool visible);
+    void SetTextViewActive(bool active);
     void SetNotesTrashSelected(bool trash_selected);
     void SetFileMenuLabels(bool is_favorite, bool comparing);
     void SetOptionLabels(
@@ -58,6 +59,7 @@ private:
         std::string label;
         std::string command_id;
         bool separator = false;
+        bool text_view_only = false;
         std::string base_label;
     };
 
@@ -66,6 +68,7 @@ private:
     void RefreshCurrentDropdownEntries();
     void RebuildDropdownComponents();
     bool SetItemLabel(const std::string& command_id, std::string label);
+    bool IsItemVisible(const DropdownItem& item) const;
     std::string ComposeLabel(const DropdownItem& item) const;
     int MenuIndex(const std::string& label) const;
     bool IsCurrentSeparator(int item_index) const;
@@ -92,6 +95,7 @@ private:
     bool notes_menu_visible_ = true;
     bool actions_menu_visible_ = true;
     bool connect_menu_visible_ = true;
+    bool text_view_active_ = true;
     bool notes_trash_selected_ = false;
 
     ftxui::Box menu_box_{1, 0, 1, 0};

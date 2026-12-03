@@ -1,32 +1,15 @@
 #include "find_replace/literal_matcher.hpp"
 
 #include "unicode_case.hpp"
+#include "unicode_word.hpp"
 
 namespace textlt {
 namespace {
 
-struct WordRange {
-    std::uint32_t first;
-    std::uint32_t last;
-};
-
-#include "find_replace/unicode_word_ranges.inc"
-
-bool IsWordCodepoint(std::uint32_t codepoint) {
-    if (codepoint < 0x80) {
-        return (codepoint >= 'a' && codepoint <= 'z') ||
-            (codepoint >= 'A' && codepoint <= 'Z') ||
-            (codepoint >= '0' && codepoint <= '9') || codepoint == '_';
-    }
-    const auto range = std::lower_bound(std::begin(kWordRanges), std::end(kWordRanges),
-        codepoint, [](const WordRange& entry, std::uint32_t value) { return entry.last < value; });
-    return range != std::end(kWordRanges) && codepoint >= range->first;
-}
-
 bool IsWordAt(std::string_view text, std::size_t index) {
     std::uint32_t codepoint = 0;
     std::size_t length = 0;
-    return unicode::DecodeUtf8At(text, index, codepoint, length) && IsWordCodepoint(codepoint);
+    return unicode::DecodeUtf8At(text, index, codepoint, length) && unicode::IsWordCodepoint(codepoint);
 }
 
 bool IsWordBefore(std::string_view text, std::size_t index) {
@@ -37,7 +20,7 @@ bool IsWordBefore(std::string_view text, std::size_t index) {
     std::uint32_t codepoint = 0;
     std::size_t length = 0;
     return unicode::DecodeUtf8At(text, before, codepoint, length) &&
-        length == index - before && IsWordCodepoint(codepoint);
+        length == index - before && unicode::IsWordCodepoint(codepoint);
 }
 
 void AppendFolded(std::string& output, std::uint32_t codepoint) {

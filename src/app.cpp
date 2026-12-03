@@ -312,6 +312,7 @@ TextltApp::TextltApp()
           &current_theme_,
           [this](const std::string& command_id) { RunCommand(command_id); },
           [this] { CloseSidebarShortcutModal(); }),
+      text_statistics_modal_(&current_theme_, [this] { CloseTextStatisticsModal(); }),
       custom_processor_builder_modal_(
           &current_theme_,
           [this](ClipboardController::PasteCallback deliver) { clipboard_controller_.ReadText(std::move(deliver)); },
@@ -912,6 +913,7 @@ TextltApp::TextltApp()
         textlt_config_modal_.View(),
         telegram_settings_modal_.View(),
         irc_settings_modal_.View(),
+        text_statistics_modal_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

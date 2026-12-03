@@ -155,6 +155,7 @@ void TextltApp::InitializeCommands() {
     add("edit.convert_indents_2_to_4", "Convert Indents 2 to 4", "Edit", "", [this] { CommandEditConvertIndents2To4(); });
     add("edit.find", "Find", "Edit", "Ctrl+F", [this] { CommandEditFind(); });
     add("edit.replace", "Replace", "Edit", "Ctrl+R", [this] { CommandEditReplace(); });
+    add("edit.statistics", "Text Statistics", "Edit", "", [this] { OpenTextStatisticsModal(); });
     add("search.files", "Search in Files", "Edit", "", [this] { CommandSearchFiles(); });
     add("text_processors.open", "Text Processors", "Edit", "", [this] { CommandTextProcessors(); });
     add("custom_processor_builder.open", "Custom Processor Builder", "Text Processors", "", [this] { CommandCustomProcessorBuilder(); });

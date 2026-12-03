@@ -26,27 +26,7 @@ SidebarShortcutModalContent::SidebarShortcutModalContent(
     CloseCallback close_callback)
     : theme_(theme),
       run_callback_(std::move(run_callback)),
-      close_callback_(std::move(close_callback)),
-      entries_({
-          {'B', "Toggle sidebar", "sidebar.toggle_file_explorer"},
-          {'O', "Opened files (Text)", "sidebar.show_opened_files", true},
-          {'F', "Favorites (Text)", "sidebar.show_favorites", true},
-          {'D', "Folder (Text)", "sidebar.show_project", true},
-          {'P', "Projects (Text)", "sidebar.show_projects", true},
-          {'N', "Notes view", "notes.toggle", true},
-          {'A', "Actions view", "actions.open", true},
-          {'C', "Connect", "connect.open", true},
-          {'M', "File manager", "file.open"},
-          {'R', "Recent files", "file.recent"},
-          {'S', "Search in files", "search.files"},
-          {'T', "Text processors", "text_processors.open"},
-          {'G', "Git", "git.open"},
-      }) {
-    for (const Entry& entry : entries_) {
-        entry_labels_.push_back(EntryLabel(entry.key, entry.label));
-    }
-    entry_boxes_.resize(entries_.size());
-
+      close_callback_(std::move(close_callback)) {
     ftxui::MenuOption option = ftxui::MenuOption::Vertical();
     option.on_enter = [this] { TriggerEntry(static_cast<size_t>(selected_entry_)); };
     option.entries_option.transform = [this](const ftxui::EntryState& state) {
@@ -67,7 +47,30 @@ SidebarShortcutModalContent::SidebarShortcutModalContent(
     });
 }
 
-void SidebarShortcutModalContent::Open() {
+void SidebarShortcutModalContent::Open(bool text_view) {
+    entries_ = {
+        {'B', "Toggle sidebar", "sidebar.toggle_file_explorer"},
+        {'O', "Opened files (Text)", "sidebar.show_opened_files", true},
+        {'F', "Favorites (Text)", "sidebar.show_favorites", true},
+        {'D', "Folder (Text)", "sidebar.show_project", true},
+        {'P', "Projects (Text)", "sidebar.show_projects", true},
+        {'N', "Notes view", "notes.toggle", true},
+        {'A', "Actions view", "actions.open", true},
+        {'C', "Connect", "connect.open", true},
+        {'M', "File manager", "file.open"},
+        {'R', "Recent files", "file.recent"},
+        {'S', "Search in files", "search.files"},
+        {'T', "Text processors", "text_processors.open"},
+        {'G', "Git", "git.open"},
+    };
+    if (text_view) {
+        entries_.push_back({'W', "Text statistics", "edit.statistics"});
+    }
+    entry_labels_.clear();
+    for (const Entry& entry : entries_) {
+        entry_labels_.push_back(EntryLabel(entry.key, entry.label));
+    }
+    entry_boxes_.assign(entries_.size(), ftxui::Box{1, 0, 1, 0});
     selected_entry_ = 0;
     last_clicked_entry_ = -1;
     if (container_) {
@@ -179,11 +182,11 @@ ftxui::Component SidebarShortcutModal::View() const {
     return modal_;
 }
 
-void SidebarShortcutModal::Open() {
+void SidebarShortcutModal::Open(bool text_view) {
     open_ = true;
     if (content_) {
         content_->SetTheme(theme_);
-        content_->Open();
+        content_->Open(text_view);
     }
     if (modal_) {
         modal_->SetTheme(theme_);

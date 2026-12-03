@@ -30,12 +30,14 @@ public:
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return container_; }
     std::string GetTitle() override { return "Quick Commands"; }
-    ModalSizePreference GetModalSizePreference() const override { return {34, 15}; }
+    ModalSizePreference GetModalSizePreference() const override {
+        return {34, static_cast<int>(entries_.size()) + 2};
+    }
     ModalFrameStyle GetModalFrameStyle() const override { return ModalFrameStyle::TitleInBorder; }
     std::string GetFooterText() const override { return {}; }
 
     void SetTheme(const Theme* theme) { theme_ = theme; }
-    void Open();
+    void Open(bool text_view);
     void Close();
     bool HandleEvent(ftxui::Event event);
 
@@ -72,7 +74,7 @@ public:
         SidebarShortcutModalContent::CloseCallback close_callback);
 
     ftxui::Component View() const;
-    void Open();
+    void Open(bool text_view);
     void Close();
     bool IsOpen() const;
     bool OnEvent(ftxui::Event event);

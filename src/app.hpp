@@ -28,6 +28,7 @@
 #include "modals/assistant_modals.hpp"
 #include "modals/help_dialog.hpp"
 #include "modals/modal_sidebar_shortcuts.hpp"
+#include "modals/modal_text_statistics.hpp"
 #include "modals/modal_keyboard_shortcuts.hpp"
 #include "modals/modal_custom_processor_builder.hpp"
 #include "modals/modal_ai_settings.hpp"
@@ -124,6 +125,7 @@ private:
         TextLTConfig,
         TelegramSettings,
         IrcSettings,
+        TextStatistics,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -202,6 +204,8 @@ private:
     void CloseKeyboardShortcutsModal();
     void OpenSidebarShortcutModal();
     void CloseSidebarShortcutModal();
+    void OpenTextStatisticsModal();
+    void CloseTextStatisticsModal();
     void OpenCustomProcessorBuilderModal();
     void CloseCustomProcessorBuilderModal();
     void OpenTtsModal();
@@ -508,6 +512,7 @@ private:
     HelpDialog help_dialog_;
     KeyboardShortcutsModal keyboard_shortcuts_modal_;
     SidebarShortcutModal sidebar_shortcuts_modal_;
+    TextStatisticsModal text_statistics_modal_;
     CustomProcessorBuilderModal custom_processor_builder_modal_;
     RecentFilesModal recent_files_modal_;
 
