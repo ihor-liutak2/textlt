@@ -7,12 +7,12 @@
 #include <string>
 #include <vector>
 
+#include "editor/document_file_controller.hpp"
 #include "ftxui/component/component.hpp"
 #include "ftxui/component/event.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "modal_interface.hpp"
 #include "modal_window.hpp"
-#include "editor/document_file_controller.hpp"
 #include "theme.hpp"
 
 namespace textlt {
@@ -32,8 +32,12 @@ public:
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return renderer_; }
     std::string GetTitle() override { return "Recent Files"; }
-    ModalSizePreference GetModalSizePreference() const override { return {72, 18}; }
-    std::string GetFooterText() const override { return status_; }
+    ftxui::Element RenderTitle() override;
+    ModalFrameStyle GetModalFrameStyle() const override { return ModalFrameStyle::TitleInBorder; }
+    ModalSizePreference GetModalSizePreference() const override;
+    bool FooterTextAboveButtons() const override { return true; }
+    std::string GetFooterText() const override;
+    bool HasFiles() const { return !entries_.empty(); }
 
     void SetTheme(const Theme* theme) { theme_ = theme; }
     void Refresh();
@@ -47,6 +51,7 @@ private:
     };
 
     bool OnEvent(ftxui::Event event);
+    void MoveSelection(int delta);
     int EntryIndexAtMouse(const ftxui::Mouse& mouse) const;
 
     const Theme* theme_ = nullptr;
@@ -56,9 +61,9 @@ private:
     std::vector<DocumentFileController::RecentFileEntry> entries_;
     std::vector<FolderGroup> groups_;
     std::vector<ftxui::Box> entry_boxes_;
+    ftxui::Box list_box_{1, 0, 1, 0};
     int selected_entry_ = 0;
-    std::filesystem::path selected_full_path_;
-    std::string status_ = "Enter or double-click opens selected file";
+    std::string status_;
     int last_clicked_entry_ = -1;
     std::chrono::steady_clock::time_point last_click_time_;
     ftxui::Component renderer_;

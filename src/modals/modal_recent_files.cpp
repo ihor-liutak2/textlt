@@ -5,9 +5,11 @@
 #include <system_error>
 #include <utility>
 
-#include "ftxui/component/component_options.hpp"
+#include "file_manager.hpp"
 #include "ftxui/component/event.hpp"
 #include "ftxui/dom/elements.hpp"
+#include "ftxui/screen/terminal.hpp"
+#include "ui_horizontal_scroll.hpp"
 
 namespace textlt {
 
@@ -31,7 +33,7 @@ void RecentFilesModalContent::Refresh() {
     groups_.clear();
     entry_boxes_.clear();
     selected_entry_ = 0;
-    selected_full_path_.clear();
+    status_.clear();
     last_clicked_entry_ = -1;
     last_click_time_ = {};
 
@@ -63,14 +65,7 @@ void RecentFilesModalContent::Refresh() {
         }
     }
 
-    if (entries_.empty()) {
-        status_ = "No recent files";
-        return;
-    }
-
-    selected_full_path_ = entries_.front().full_path;
     entry_boxes_.resize(entries_.size());
-    status_ = "Enter or double-click opens selected file";
 }
 
 void RecentFilesModalContent::OpenSelected() {
@@ -108,66 +103,90 @@ void RecentFilesModalContent::OpenSelected() {
     status_ = error.empty() ? "Unable to open file" : error;
 }
 
+ftxui::Element RecentFilesModalContent::RenderTitle() {
+    using namespace ftxui;
+    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    return text(" " + GetTitle() + " ") | bold | color(theme.modal_accent);
+}
+
+ModalSizePreference RecentFilesModalContent::GetModalSizePreference() const {
+    const auto terminal = ftxui::Terminal::Size();
+    return {std::min(terminal.dimx, 72), std::min(terminal.dimy, 18)};
+}
+
+std::string RecentFilesModalContent::GetFooterText() const {
+    if (!status_.empty()) {
+        return status_;
+    }
+    if (!HasFiles()) {
+        return "Esc closes";
+    }
+    if (GetModalSizePreference().width < 62) {
+        return "Enter opens · Esc closes";
+    }
+    return "Enter or double-click opens selected file · Esc closes";
+}
+
 ftxui::Element RecentFilesModalContent::Render() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    const Color file_color = FileListTextColor(theme);
 
     if (entries_.empty()) {
         return vbox({
             filler(),
-            text("No recent files") | center | color(theme.modal_text_color),
+            text("No recent files") | bold | center,
+            text("Files you open will appear here.") | dim | center,
             filler(),
-        }) | bgcolor(theme.modal_input_bg) | color(theme.modal_input_fg);
+        }) | bgcolor(theme.background) | color(file_color);
     }
 
     Elements rows;
     rows.reserve(entries_.size() + groups_.size());
+    const int folder_width = std::max(1, GetModalSizePreference().width - 4);
     for (const FolderGroup& group : groups_) {
-        rows.push_back(
-            text(" " + group.folder_path.string()) |
-            dim |
-            color(theme.modal_accent));
+        std::string folder = FileManager::PathToUtf8(group.folder_path);
+        const int path_width = string_width(folder);
+        if (path_width > folder_width) {
+            folder = "…" + VisibleLabel(folder, path_width - folder_width + 1, folder_width - 1);
+        }
+        rows.push_back(text(" " + folder) | size(HEIGHT, EQUAL, 1) | dim);
         for (size_t offset = 0; offset < group.entry_count; ++offset) {
             const size_t index = group.first_entry + offset;
             const DocumentFileController::RecentFileEntry& entry = entries_[index];
             const bool selected = static_cast<int>(index) == selected_entry_;
-            Element row =
-                text("  " + entry.file_name) |
-                bold |
-                size(WIDTH, GREATER_THAN, 1) |
-                reflect(entry_boxes_[index]);
+            Element row = hbox({
+                text(selected ? " › " : "   "),
+                text(entry.file_name) | xflex,
+            }) | size(HEIGHT, EQUAL, 1) | reflect(entry_boxes_[index]);
             if (selected) {
-                row = row |
+                row = row | focus |
                     bgcolor(theme.modal_selected_item_bg) |
                     color(theme.modal_selected_item_fg);
-            } else {
-                row = row | color(theme.modal_text_color);
             }
             rows.push_back(row);
         }
     }
 
     return vbox(std::move(rows)) |
-        yframe |
         vscroll_indicator |
-        bgcolor(theme.modal_input_bg) |
-        color(theme.modal_input_fg);
+        yframe |
+        reflect(list_box_) |
+        bgcolor(theme.background) |
+        color(file_color);
+}
+
+void RecentFilesModalContent::MoveSelection(int delta) {
+    if (HasFiles()) {
+        selected_entry_ = std::clamp(
+            selected_entry_ + delta, 0, static_cast<int>(entries_.size()) - 1);
+        last_clicked_entry_ = -1;
+    }
 }
 
 bool RecentFilesModalContent::OnEvent(ftxui::Event event) {
-    if (event == ftxui::Event::ArrowDown) {
-        if (selected_entry_ + 1 < static_cast<int>(entries_.size())) {
-            ++selected_entry_;
-            selected_full_path_ = entries_[selected_entry_].full_path;
-        }
-        return true;
-    }
-
-    if (event == ftxui::Event::ArrowUp) {
-        if (selected_entry_ > 0) {
-            --selected_entry_;
-            selected_full_path_ = entries_[selected_entry_].full_path;
-        }
+    if (event == ftxui::Event::ArrowDown || event == ftxui::Event::ArrowUp) {
+        MoveSelection(event == ftxui::Event::ArrowDown ? 1 : -1);
         return true;
     }
 
@@ -176,17 +195,27 @@ bool RecentFilesModalContent::OnEvent(ftxui::Event event) {
         return true;
     }
 
-    if (event.is_mouse() &&
-        event.mouse().button == ftxui::Mouse::Left &&
-        event.mouse().motion == ftxui::Mouse::Pressed) {
-        const int clicked_entry = EntryIndexAtMouse(event.mouse());
+    if (!event.is_mouse()) {
+        return false;
+    }
+    const auto& mouse = event.mouse();
+    if (!HasFiles() || !list_box_.Contain(mouse.x, mouse.y)) {
+        return false;
+    }
+    if (mouse.button == ftxui::Mouse::WheelDown || mouse.button == ftxui::Mouse::WheelUp) {
+        renderer_->TakeFocus();
+        MoveSelection(mouse.button == ftxui::Mouse::WheelDown ? 1 : -1);
+        return true;
+    }
+    if (mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
+        const int clicked_entry = EntryIndexAtMouse(mouse);
         if (clicked_entry >= 0) {
+            renderer_->TakeFocus();
             const auto now = std::chrono::steady_clock::now();
             const auto duration =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     now - last_click_time_).count();
             selected_entry_ = clicked_entry;
-            selected_full_path_ = entries_[selected_entry_].full_path;
             if (duration < 300 && clicked_entry == last_clicked_entry_) {
                 last_clicked_entry_ = -1;
                 last_click_time_ = {};
@@ -197,6 +226,7 @@ bool RecentFilesModalContent::OnEvent(ftxui::Event event) {
             last_click_time_ = now;
             return true;
         }
+        last_clicked_entry_ = -1;
     }
 
     return false;
@@ -222,12 +252,18 @@ RecentFilesModal::RecentFilesModal(
         std::move(on_open),
         [this] { Close(); });
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
-    modal_->SetFooterText("Enter or double-click opens selected file. Escape closes.");
     modal_->SetFooterButtons({
-        {"Refresh", [this] { content_->Refresh(); }},
-        {"Close", [this] { Close(); }},
-    });
+        {"Refresh", [this] {
+             content_->Refresh();
+             content_->GetMainComponent()->TakeFocus();
+         }, ButtonRole::Utility, {}},
+        {"Open", [this] { content_->OpenSelected(); },
+         ButtonRole::Primary, [this] { return content_->HasFiles(); }},
+        {"Close", [this] { Close(); }, ButtonRole::Cancel, {}},
+    }, 1);
     modal_->SetBodyFrameScrolling(false);
+    modal_->SetCycleBodyWithFooter(true);
+    modal_->SetWrapFooterButtons(true);
 }
 
 ftxui::Component RecentFilesModal::View() const {
