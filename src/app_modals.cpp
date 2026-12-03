@@ -344,11 +344,15 @@ void TextltApp::OpenTextProcessorsModal(bool quick) {
         menu_bar_->CloseDropdown();
     }
 
+    auto editor = std::static_pointer_cast<EditorComponent>(text_editor_);
+    const auto session = editor ? editor->GetSession() : document_workspace_.ActiveSessionPtr();
+    const auto file_kind = session ? SyntaxHighlighter::ClassifyFile(
+        session->lexer_path.empty() ? session->CurrentFilePath() : session->lexer_path)
+        : QuickFileKind::Plain;
     if (quick) {
-        auto editor = std::static_pointer_cast<EditorComponent>(text_editor_);
-        text_processors_modal_.OpenQuick(!editor || !editor->HasSelection());
+        text_processors_modal_.OpenQuick(!editor || !editor->HasSelection(), file_kind);
     } else {
-        text_processors_modal_.Open();
+        text_processors_modal_.Open(file_kind);
     }
     active_action_ = quick ? "Opened Quick Text Formatting" : "Opened Text Processors";
     SetActiveLayer(UiLayer::TextProcessors);
@@ -431,6 +435,10 @@ bool TextltApp::GetTextProcessorTargetText(
     if (target == ProcessorTarget::Paragraph) {
         return session.GetCurrentParagraphText(text, error);
     }
+    if (target == ProcessorTarget::Word || target == ProcessorTarget::ParagraphBlock ||
+        target == ProcessorTarget::Lines) {
+        return session.GetFormattingRangeText(target, text, error);
+    }
     if (!session.GetTextProcessorTargetText(target == ProcessorTarget::Document, text, error)) {
         active_action_ = error;
         screen_.PostEvent(ftxui::Event::Custom);
@@ -457,6 +465,9 @@ bool TextltApp::ReplaceTextProcessorTargetText(
     bool applied;
     if (target == ProcessorTarget::Paragraph) {
         applied = session.ReplaceCurrentParagraphText(text, error);
+    } else if (target == ProcessorTarget::Word || target == ProcessorTarget::ParagraphBlock ||
+        target == ProcessorTarget::Lines) {
+        applied = session.ReplaceFormattingRangeText(target, text, error);
     } else {
         applied = session.ReplaceTextProcessorTargetText(target == ProcessorTarget::Document, text, error);
     }
@@ -472,6 +483,9 @@ bool TextltApp::ReplaceTextProcessorTargetText(
 
     switch (target) {
         case ProcessorTarget::Document: active_action_ = "Applied text processor to whole document"; break;
+        case ProcessorTarget::Word: active_action_ = "Applied text processor to word at caret"; break;
+        case ProcessorTarget::Lines: active_action_ = "Applied text processor to lines"; break;
+        case ProcessorTarget::ParagraphBlock:
         case ProcessorTarget::Paragraph: active_action_ = "Applied text processor to current paragraph"; break;
         case ProcessorTarget::Selection: active_action_ = "Applied text processor to selected text"; break;
     }

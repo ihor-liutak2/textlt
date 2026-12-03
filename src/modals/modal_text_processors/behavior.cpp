@@ -1,4 +1,6 @@
-void TextProcessorsModalContent::Open() {
+void TextProcessorsModalContent::Open(QuickFileKind file_kind) {
+    quick_file_kind_ = file_kind;
+    pending_quick_command_.reset();
     quick_mode_ = false;
     Reload();
     if (processor_grid_component_) {
@@ -7,6 +9,7 @@ void TextProcessorsModalContent::Open() {
 }
 
 void TextProcessorsModalContent::Close() {
+    pending_quick_command_.reset();
     status_ = "Select a text processor.";
     status_is_error_ = false;
     report_text_.clear();

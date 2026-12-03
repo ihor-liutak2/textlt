@@ -13,6 +13,8 @@
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/screen/box.hpp"
 
+#include "editor/text_processor_target.hpp"
+#include "syntax_highlighter.hpp"
 #include "modal_interface.hpp"
 #include "modal_window.hpp"
 #include "text_parser_manager.hpp"
@@ -20,7 +22,7 @@
 
 namespace textlt {
 
-enum class ProcessorTarget { Selection, Paragraph, Document };
+using QuickFileKind = SyntaxHighlighter::FileKind;
 
 class TextProcessorsModalContent : public IModalContent {
 public:
@@ -52,10 +54,12 @@ public:
     bool FooterTextAboveButtons() const override { return quick_mode_; }
 
     void SetTheme(const Theme* theme) { theme_ = theme; }
-    void Open();
+    void Open(QuickFileKind file_kind = QuickFileKind::Plain);
     void Close();
-    void OpenQuick(bool use_paragraph);
-    void AddToQuickPanel();
+    void OpenQuick(bool use_paragraph, QuickFileKind file_kind = QuickFileKind::Plain);
+    bool BeginQuickAssignment();
+    void CancelQuickAssignment();
+    bool AssigningQuickSlot() const { return pending_quick_command_.has_value(); }
     void PromptRemoveQuick();
     bool HandleQuickKey(ftxui::Event event);
     void Reload();
@@ -111,6 +115,12 @@ private:
     };
     using QuickSlots = std::array<std::optional<QuickCommand>, 10>;
     void BuildQuickControls();
+    bool QuickTabVisible(size_t tab) const;
+    void SwitchQuickTab(size_t tab);
+    void UpdateQuickHint();
+    std::string QuickTargetLabel() const;
+    void AssignQuickSlot(int index);
+    void ActivateQuickSlot(int index);
     bool LoadQuickSlots();
     bool SaveQuickSlots(const QuickSlots& slots);
     void RefreshQuickLabels();
@@ -120,6 +130,12 @@ private:
     void ApplyConfigured(const TextParserDefinition& parser,
         const std::unordered_map<std::string, std::string>& params, int repeat_count, ProcessorTarget target);
     QuickSlots quick_slots_;
+    std::optional<QuickCommand> pending_quick_command_;
+    QuickFileKind quick_file_kind_ = QuickFileKind::Plain;
+    size_t quick_tab_ = 0;
+    std::array<ftxui::Box, 5> quick_tab_boxes_{};
+    bool quick_has_selection_ = false;
+    bool quick_slots_loaded_ = false;
     std::vector<std::string> quick_labels_;
     int quick_selected_ = 0;
     bool quick_mode_ = false;
@@ -178,14 +194,16 @@ public:
 
     ftxui::Component View() const;
 
-    void Open();
-    void OpenQuick(bool use_paragraph);
+    void Open(QuickFileKind file_kind = QuickFileKind::Plain);
+    void OpenQuick(bool use_paragraph, QuickFileKind file_kind = QuickFileKind::Plain);
     void Close();
     bool IsOpen() const;
     bool OnEvent(ftxui::Event event);
 
 private:
     void SetProcessorFooter();
+    bool HandleQuickEvent(ftxui::Event event);
+    void RestoreProcessorControls();
     ftxui::Component view_;
     bool open_ = false;
     const Theme* theme_ = nullptr;

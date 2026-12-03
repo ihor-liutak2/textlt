@@ -275,6 +275,14 @@ std::vector<SyntaxHighlighter::Token> TokenizePlain(const std::string& line) {
 
 } // namespace
 
+SyntaxHighlighter::FileKind SyntaxHighlighter::ClassifyFile(const std::string& file_path) {
+    switch (LanguageFromPath(file_path)) {
+        case Language::Plain: return FileKind::Plain;
+        case Language::Markdown: return FileKind::Markdown;
+        default: return FileKind::Code;
+    }
+}
+
 ftxui::Color SyntaxHighlighter::ColorForStyle(Style style, const Theme& theme) {
     switch (style) {
         case Style::Keyword: return theme.syntax_keyword;

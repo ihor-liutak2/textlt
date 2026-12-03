@@ -10,6 +10,8 @@
 #include "text_transformer.hpp"
 #include "editor/editor_cursor_state.hpp"
 #include "editor/text_buffer.hpp"
+#include "editor/text_processor_target.hpp"
+#include "editor_utils.hpp"
 
 namespace textlt {
 
@@ -173,6 +175,9 @@ public:
     bool GetCurrentParagraphText(std::string& text, std::string& error) const;
     bool ReplaceCurrentParagraphText(const std::string& text, std::string& error);
 
+    bool GetFormattingRangeText(ProcessorTarget target, std::string& text, std::string& error) const;
+    bool ReplaceFormattingRangeText(ProcessorTarget target, const std::string& text, std::string& error);
+
     static DocumentType DetermineDocumentType(const std::filesystem::path& path);
 
 private:
@@ -184,6 +189,9 @@ private:
     void SelectWholeTextProcessorBuffer();
     void ClearTextProcessorSelection();
     std::string SelectedTextFromBuffer() const;
+    std::string TextInRange(utils::Position start, utils::Position end) const;
+    bool ResolveFormattingRange(ProcessorTarget target, utils::Position& start,
+        utils::Position& end, std::string& error) const;
     bool DeleteTextProcessorSelection();
     bool InsertTextProcessorText(const std::string& text);
 };

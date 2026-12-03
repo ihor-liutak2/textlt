@@ -397,7 +397,11 @@ std::string DocumentSession::SelectedTextFromBuffer() const {
         {SelectionState().anchor_x, SelectionState().anchor_y},
         {CursorCol(), CursorRow()},
         lines);
+    return TextInRange(start, end);
+}
 
+std::string DocumentSession::TextInRange(utils::Position start, utils::Position end) const {
+    const auto& lines = buffer.Lines();
     if (start.y == end.y) {
         return lines[start.y].substr(start.x, end.x - start.x);
     }
@@ -538,6 +542,85 @@ bool DocumentSession::ReplaceTextProcessorTargetText(
         buffer.MarkDirty();
     }
     return changed;
+}
+
+bool DocumentSession::ResolveFormattingRange(ProcessorTarget target, utils::Position& start,
+    utils::Position& end, std::string& error) const {
+    const auto& lines = buffer.Lines();
+    if (lines.empty()) {
+        error = "The active document is empty.";
+        return false;
+    }
+
+    const size_t row = std::min(CursorRow(), lines.size() - 1);
+    const auto& line = lines[row];
+    start = {0, row};
+    end = {line.size(), row};
+
+    if (target == ProcessorTarget::Lines) {
+        if (HasSelection()) {
+            auto [first, last] = utils::OrderedSelection(
+                {SelectionState().anchor_x, SelectionState().anchor_y}, {CursorCol(), CursorRow()}, lines);
+            start.y = first.y;
+            end.y = last.y - (last.y > first.y && last.x == 0 ? 1 : 0);
+            end.x = lines[end.y].size();
+        }
+        return true;
+    }
+
+    if (target == ProcessorTarget::Word) {
+        const size_t column = std::min(CursorCol(), line.size());
+        if (column == line.size() || !utils::IsWordCharacter(line[column])) {
+            error = "No word at caret.";
+            return false;
+        }
+        start.x = utils::FindWordDeleteStart(line, column + 1);
+        end.x = utils::FindWordDeleteEnd(line, column);
+        return true;
+    }
+
+    const auto blank = [](const std::string& value) {
+        return std::all_of(value.begin(), value.end(), [](unsigned char ch) { return std::isspace(ch); });
+    };
+    if (blank(line)) {
+        error = "The cursor is on an empty paragraph.";
+        return false;
+    }
+    while (start.y > 0 && !blank(lines[start.y - 1])) --start.y;
+    while (end.y + 1 < lines.size() && !blank(lines[end.y + 1])) ++end.y;
+    end.x = lines[end.y].size();
+    return true;
+}
+
+bool DocumentSession::GetFormattingRangeText(ProcessorTarget target, std::string& text, std::string& error) const {
+    utils::Position start, end;
+    if (!ResolveFormattingRange(target, start, end, error)) return false;
+    text = TextInRange(start, end);
+    return true;
+}
+
+bool DocumentSession::ReplaceFormattingRangeText(ProcessorTarget target, const std::string& text,
+    std::string& error) {
+    utils::Position start, end;
+    if (!ResolveFormattingRange(target, start, end, error)) return false;
+    if (read_only) {
+        error = "Document is read-only.";
+        return false;
+    }
+    if (text == TextInRange(start, end)) return true;
+
+    history.EndTypingGroup();
+    const auto before = CurrentTextProcessorState();
+    SelectionState() = {true, start.x, start.y};
+    CursorState().selection_anchor_mode = false;
+    CursorRow() = end.y;
+    CursorCol() = end.x;
+    DeleteTextProcessorSelection();
+    if (!text.empty()) InsertTextProcessorText(text);
+    history.PushSnapshot(before);
+    buffer.MarkDirty();
+    ClampCursor();
+    return true;
 }
 
 bool DocumentSession::GetCurrentParagraphText(std::string& text, std::string& error) const {
