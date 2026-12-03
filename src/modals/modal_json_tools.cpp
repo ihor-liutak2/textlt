@@ -327,7 +327,7 @@ void JsonToolsModal::RunProcessor(const std::string& operation) {
         }
         if (Session().Run(operation, params, error_)) {
             status_ = operation == "validate" ? Session().Result() : tool->name + " completed.";
-            if (tool->output == TextParserOutput::ReplaceText) showing_matches_ = false;
+            if (tool->output == TextParserOutput::TransformText) showing_matches_ = false;
             RefreshLists();
             RefreshPreviews();
         }

@@ -311,15 +311,27 @@ bool WaitUntil(const std::function<bool()>& predicate, std::chrono::milliseconds
 }
 
 bool TestSettingsPersistence(const std::filesystem::path& root) {
-    const char* old_home_value = std::getenv("HOME");
-    const std::optional<std::string> old_home =
-        old_home_value ? std::optional<std::string>(old_home_value) : std::nullopt;
-    const char* old_xdg_value = std::getenv("XDG_CONFIG_HOME");
-    const std::optional<std::string> old_xdg =
-        old_xdg_value ? std::optional<std::string>(old_xdg_value) : std::nullopt;
-    const char* old_appdata_value = std::getenv("APPDATA");
-    const std::optional<std::string> old_appdata =
-        old_appdata_value ? std::optional<std::string>(old_appdata_value) : std::nullopt;
+#ifdef _WIN32
+    const auto read_environment = [](const char* name) -> std::optional<std::string> {
+        char* value = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
+            std::free(value);
+            return std::nullopt;
+        }
+        std::string result(value);
+        std::free(value);
+        return result;
+    };
+#else
+    const auto read_environment = [](const char* name) -> std::optional<std::string> {
+        const char* value = std::getenv(name);
+        return value ? std::optional<std::string>(value) : std::nullopt;
+    };
+#endif
+    const std::optional<std::string> old_home = read_environment("HOME");
+    const std::optional<std::string> old_xdg = read_environment("XDG_CONFIG_HOME");
+    const std::optional<std::string> old_appdata = read_environment("APPDATA");
 
     const auto set_home = [](const std::filesystem::path& path) {
 #ifdef _WIN32

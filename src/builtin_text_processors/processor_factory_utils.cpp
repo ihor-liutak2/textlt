@@ -156,7 +156,7 @@ TextParserDefinition BuiltinDefinition(
       std::move(description),
       TextParserScope::Code,
       "Code",
-      TextParserOutput::ReplaceText,
+      TextParserOutput::TransformText,
       std::move(params));
 }
 
@@ -172,7 +172,7 @@ TextParserDefinition GroupedBuiltinDefinition(
       std::move(description),
       TextParserScope::Code,
       std::move(group),
-      TextParserOutput::ReplaceText,
+      TextParserOutput::TransformText,
       std::move(params));
 }
 
@@ -188,7 +188,7 @@ TextParserDefinition TextBuiltinDefinition(
       std::move(description),
       TextParserScope::Text,
       std::move(group),
-      TextParserOutput::ReplaceText,
+      TextParserOutput::TransformText,
       std::move(params));
 }
 
@@ -204,7 +204,7 @@ TextParserDefinition ParagraphBuiltinDefinition(
       std::move(description),
       TextParserScope::Paragraph,
       std::move(group),
-      TextParserOutput::ReplaceText,
+      TextParserOutput::TransformText,
       std::move(params));
 }
 

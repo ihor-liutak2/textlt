@@ -21,6 +21,12 @@
 #include <utility>
 #include <vector>
 
+// Windows headers define ReplaceText as an ANSI/Unicode API alias. Keep the
+// parser output enum member visible in this translation unit.
+#ifdef ReplaceText
+#undef ReplaceText
+#endif
+
 namespace textlt {
 namespace {
 

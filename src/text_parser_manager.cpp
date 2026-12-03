@@ -163,7 +163,7 @@ TextParserOutput ParseOutput(const std::string& value) {
   if (lower == "report" || lower == "analysis") {
     return TextParserOutput::Report;
   }
-  return TextParserOutput::ReplaceText;
+  return TextParserOutput::TransformText;
 }
 
 std::string NormalizeGroupName(std::string group) {

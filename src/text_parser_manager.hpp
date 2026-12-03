@@ -21,7 +21,7 @@ enum class TextParserEngine {
 };
 
 enum class TextParserOutput {
-  ReplaceText,
+  TransformText,
   Report,
 };
 
@@ -41,7 +41,7 @@ struct TextParserDefinition {
   std::string description;
   std::string group = "Custom";
   TextParserEngine engine = TextParserEngine::Lua;
-  TextParserOutput output = TextParserOutput::ReplaceText;
+  TextParserOutput output = TextParserOutput::TransformText;
   std::filesystem::path script_path;
   std::string builtin_id;
   int repeat_default = 1;
@@ -54,7 +54,7 @@ struct TextParserApplyResult {
   bool success = false;
   std::string text;
   std::string error;
-  TextParserOutput output = TextParserOutput::ReplaceText;
+  TextParserOutput output = TextParserOutput::TransformText;
 };
 
 class TextParserManager {
