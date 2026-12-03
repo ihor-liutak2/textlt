@@ -46,6 +46,7 @@
 #include "modals/modal_theme_colors.hpp"
 #include "modals/modal_search_files.hpp"
 #include "modals/modal_files.hpp"
+#include "modals/modal_json_tools.hpp"
 #include "modals/modal_text_processors.hpp"
 #include "menu_bar.hpp"
 #include "remote/modal_remote_connections.hpp"
@@ -126,6 +127,7 @@ private:
         TelegramSettings,
         IrcSettings,
         TextStatistics,
+        JsonTools,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -148,6 +150,7 @@ private:
     ftxui::Element RenderDeleteSidebarItemPopup();
     bool HandleDeleteSidebarItemEvent(ftxui::Event event);
     void DeleteSidebarItem();
+    void OpenJsonToolsModal();
     void OpenTextProcessorsModal(bool quick = false);
     void CloseTextProcessorsModal();
     void OpenRemoteConnectionsModal();
@@ -519,6 +522,7 @@ private:
     SearchFilesModal search_files_modal_;
     FilesModal files_modal_;
     TextProcessorsModal text_processors_modal_;
+    JsonToolsModal json_tools_modal_;
     RemoteConnectionsModal remote_connections_modal_;
     RemoteFilesModal remote_files_modal_;
     GitModal git_modal_;

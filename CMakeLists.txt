@@ -334,6 +334,8 @@ add_executable(textlt
   src/modals/modal_files.cpp
   src/modals/modal_keyboard_shortcuts.cpp
   src/modals/modal_custom_processor_builder.cpp
+  src/json_tools.cpp
+  src/modals/modal_json_tools.cpp
   src/modals/modal_text_processors.cpp
   src/piper_manager.cpp
   src/tts_audio_player.cpp
@@ -567,6 +569,15 @@ target_link_libraries(textlt_quick_text_panel_test PRIVATE ftxui::component lua5
 add_test(NAME textlt_quick_text_panel_test COMMAND textlt_quick_text_panel_test)
 add_test(NAME textlt_json_processor_popup_test COMMAND textlt_quick_text_panel_test --json)
 add_test(NAME textlt_quick_json_tab_test COMMAND textlt_quick_text_panel_test --quick-json)
+
+add_executable(textlt_json_tools_test
+  tests/json_tools_test.cpp
+  src/json_tools.cpp
+  src/builtin_text_processors.cpp
+  src/text_transformer.cpp
+)
+target_include_directories(textlt_json_tools_test PRIVATE src third_party)
+add_test(NAME textlt_json_tools_test COMMAND textlt_json_tools_test)
 
 add_executable(textlt_builtin_text_processors_test
   tests/builtin_text_processors_test.cpp
@@ -975,6 +986,10 @@ if(UNIX)
   # included in release packages.
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME textlt_json_tools_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/json_tools_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_json_tools_pty_test PROPERTIES TIMEOUT 60)
     add_test(NAME textlt_find_replace_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/find_replace_pty_test.py $<TARGET_FILE:textlt>)

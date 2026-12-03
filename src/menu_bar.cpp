@@ -132,6 +132,7 @@ MenuBarComponent::MenuBarComponent(
               {" Theme... ", "theme.open"},
               {" View Layout... ", "view.layout"},
               {" Distraction Mode... ", "distraction.open_options"},
+              {" JSON Tools ", "json_tools.open"},
           },
           {
               {" New Note ", "notes.new"},

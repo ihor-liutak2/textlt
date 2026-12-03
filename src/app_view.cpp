@@ -248,6 +248,9 @@ ftxui::Element TextltApp::Render() {
     if (files_modal_.IsOpen()) {
         layers.push_back(files_modal_.View()->Render() | clear_under | center);
     }
+    if (json_tools_modal_.IsOpen()) {
+        layers.push_back(json_tools_modal_.View()->Render() | clear_under | center);
+    }
     if (text_processors_modal_.IsOpen()) {
         layers.push_back(text_processors_modal_.View()->Render() | clear_under | center);
     }
@@ -385,6 +388,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::RecentFiles: return recent_files_modal_.IsOpen();
         case UiLayer::SearchFiles: return search_files_modal_.IsOpen();
         case UiLayer::Files: return files_modal_.IsOpen();
+        case UiLayer::JsonTools: return json_tools_modal_.IsOpen();
         case UiLayer::TextProcessors: return text_processors_modal_.IsOpen();
         case UiLayer::RemoteConnections: return remote_connections_modal_.IsOpen();
         case UiLayer::RemoteFiles: return remote_files_modal_.IsOpen();

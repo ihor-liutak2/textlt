@@ -844,6 +844,26 @@ TextltApp::TextltApp()
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
         [this] { CloseTextLTConfigModal(); });
 
+    json_tools_modal_.Configure(current_theme_,
+        [this](ProcessorTarget target, std::string& text, std::string& error) {
+            return GetTextProcessorTargetText(target, text, error);
+        },
+        [this](ProcessorTarget target, const std::string& text, std::string& error) {
+            return ReplaceTextProcessorTargetText(target, text, error);
+        },
+        [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
+        [this](const std::string& text) {
+            CommandFileNew();
+            auto editor = std::static_pointer_cast<EditorComponent>(text_editor_);
+            editor->GetSession()->lexer_path = "Result.json";
+            editor->InsertText(text, true);
+            screen_.PostEvent(ftxui::Event::Custom);
+        },
+        [this] {
+            FocusEditor();
+            screen_.PostEvent(ftxui::Event::Custom);
+        });
+
     root_container_ = ftxui::Container::Tab({
         main_container_,
         help_dialog_.View(),
@@ -877,6 +897,7 @@ TextltApp::TextltApp()
         telegram_settings_modal_.View(),
         irc_settings_modal_.View(),
         text_statistics_modal_.View(),
+        json_tools_modal_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

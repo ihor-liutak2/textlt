@@ -357,6 +357,14 @@ void TextltApp::CloseFilesModal() {
     screen_.PostEvent(ftxui::Event::Custom);
 }
 
+void TextltApp::OpenJsonToolsModal() {
+    CloseDropdown();
+    if (json_tools_modal_.Open()) {
+        SetActiveLayer(UiLayer::JsonTools);
+        screen_.PostEvent(ftxui::Event::Custom);
+    }
+}
+
 void TextltApp::OpenTextProcessorsModal(bool quick) {
     if (menu_bar_) {
         menu_bar_->CloseDropdown();

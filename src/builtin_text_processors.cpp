@@ -1,6 +1,6 @@
 #include "builtin_text_processors.hpp"
 
-#include "json_utils.hpp"
+#include "json_processing.hpp"
 #include "text_transformer.hpp"
 
 #include <algorithm>

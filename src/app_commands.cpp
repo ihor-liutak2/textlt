@@ -164,6 +164,7 @@ void TextltApp::InitializeCommands() {
     add("view.toggle_line_numbers", "Toggle Line Numbers", "Options", "", [this] { CommandViewToggleLineNumbers(); });
     add("sidebar.toggle_file_explorer", "Toggle File Explorer", "Options", "", [this] { CommandSidebarToggleFileExplorer(); });
     add("sidebar.ctrl_b_file_explorer", "Quick Commands", "Options", "Ctrl+B", [this] { OpenSidebarShortcutModal(); });
+    add("json_tools.open", "JSON Tools", "Options", "", [this] { OpenJsonToolsModal(); });
     add("text_processors.quick", "Quick Text Formatting", "Options", "Alt+B", [this] { OpenTextProcessorsModal(true); });
     add("sidebar.show_project", "Folder Sidebar", "Options", "", [this] { ShowProjectSidebar(); });
     add("sidebar.show_projects", "Projects Sidebar", "Options", "", [this] { ShowProjectsSidebar(); });
