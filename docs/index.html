@@ -62,7 +62,7 @@
                  <small class="text-secondary">TextLT · Editor demo</small>
                  <small class="text-secondary">40 seconds</small>
                </figcaption>
-               <video id="editorDemo" class="screenshot" controls muted loop playsinline preload="none" width="1470" height="740"
+               <video class="screenshot" controls autoplay muted loop playsinline preload="auto" width="1470" height="740"
                       poster="media/videos/editor-demo-poster.webp" aria-label="TextLT editor demo"
                       aria-describedby="editor-demo-description">
                  <source src="media/videos/editor-demo.mp4" type="video/mp4">
@@ -131,6 +131,21 @@
             </figcaption>
           </figure>
         </div>
+        <section id="demos" class="glass-card p-3 p-lg-4 mt-4" aria-labelledby="demosHeading">
+          <div class="row align-items-center g-4">
+            <div class="col-lg-5">
+              <a class="d-block hero-card" href="notes-demo.html" aria-label="Watch the TextLT Notes demo">
+                <img class="screenshot" src="media/videos/notes-demo-poster.webp" width="1470" height="740"
+                     alt="" loading="lazy" decoding="async">
+              </a>
+            </div>
+            <div class="col-lg-7">
+              <h2 id="demosHeading" class="h3">Pick up where you left off</h2>
+              <p class="text-secondary">Back to a project after a break? Find the decision you made last time and jump straight to the checklist in Notes.</p>
+              <a class="btn btn-outline-accent" href="notes-demo.html">Watch the 45-second Notes demo</a>
+            </div>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -309,11 +324,6 @@ bash "$INSTALLER"</code></pre>
   </footer>
 
   <script>
-    const editorDemo = document.getElementById("editorDemo");
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      editorDemo.autoplay = true;
-    }
-
     const release = "v1.1.2";
     const releaseUrl = `https://github.com/ihor-liutak2/textlt/releases/tag/${release}`;
     const siteBase = "https://ihor-liutak2.github.io/textlt";
