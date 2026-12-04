@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Watch how TextLT Actions keeps release commands ready to copy and run in your shell.">
+  <title>Keep release commands ready to run with TextLT Actions</title>
+  <link rel="canonical" href="https://ihor-liutak2.github.io/textlt/actions-demo.html">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+  <link href="site.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous" defer></script>
+  <script src="navigation.js" defer></script>
+</head>
+<body>
+  <a class="skip-link btn btn-accent visually-hidden-focusable" href="#main-content">Skip to content</a>
+  <header class="sticky-top">
+    <nav id="siteNav" class="navbar navbar-expand-lg site-nav" aria-label="Main navigation" data-page="actions-demo"></nav>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <section class="pt-5 pb-4" aria-labelledby="actionsDemoTitle">
+      <div class="container">
+        <h1 id="actionsDemoTitle" class="display-4 fw-bold mb-3">Keep release commands <span class="text-gradient">ready to run</span></h1>
+        <p class="lead text-secondary mb-4">Your patch is ready. Open the project’s release card, copy its build and test command, and paste it into your shell.</p>
+        <figure class="hero-card mb-0">
+          <figcaption class="terminal-top d-flex flex-wrap justify-content-between gap-2 px-3 py-2">
+            <span class="text-secondary">TextLT Actions · Release checks</span>
+            <span class="text-secondary">60 seconds · English captions</span>
+          </figcaption>
+          <video class="screenshot" controls autoplay muted loop playsinline preload="auto" width="1470" height="740"
+                 poster="media/videos/actions-demo-poster.webp" aria-label="TextLT Actions demo"
+                 aria-describedby="actionsDemoSummary">
+            <source src="media/videos/actions-demo.mp4" type="video/mp4">
+            <a href="media/videos/actions-demo.mp4">Watch the TextLT Actions demo</a>
+          </video>
+        </figure>
+        <p id="actionsDemoSummary" class="text-secondary mt-3 mb-0">The silent demo opens the <strong>Pre-release checks</strong> card, copies <strong>Build &amp; test</strong>, and pastes the command into a shell. The build succeeds and all three tests pass. Back in Actions, <strong>Rerun failed</strong> copies a separate command for the next time a test fails.</p>
+      </div>
+    </section>
+
+    <section class="pb-5 pt-4" aria-labelledby="tryActionsTitle">
+      <div class="container">
+        <div class="glass-card p-4">
+          <h2 id="tryActionsTitle" class="h4">Try it with your own project</h2>
+          <ol class="text-secondary mb-4">
+            <li>Open the project’s <strong>Actions</strong> group and choose a page for your commands.</li>
+            <li>Choose <strong>Actions → Add Action</strong>. Give the card a title and each command a short caption.</li>
+            <li>Click a caption to copy its command, then paste it into the shell where you want to run it.</li>
+          </ol>
+          <div class="d-flex flex-wrap gap-3">
+            <a class="btn btn-accent" href="./#install">Install TextLT</a>
+            <a class="btn btn-outline-accent" href="./#actions-demo">Back to demos</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer py-4">
+    <div class="container footer-layout">
+      <div>
+        <div class="fw-bold">TextLT</div>
+        <small class="text-secondary">Independent, local-first text and document editing.</small>
+      </div>
+      <div class="d-flex flex-wrap gap-3 small">
+        <a class="link-soft" href="./">Home</a>
+        <a class="link-soft" href="features.html#actions">Actions features</a>
+        <a class="link-soft" href="https://github.com/ihor-liutak2/textlt">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
