@@ -8,8 +8,8 @@ from editor_context_menu_pty_test import ESC, Terminal, mouse
 
 
 def click(term, label):
-    x, y = term.position(label)
-    term.click_at((x + 1, y))
+    x, y = term.wait_for(label)
+    term.click_at((x + len(label) // 2, y))
 
 
 def first_result(term):
@@ -31,7 +31,7 @@ def run(binary):
         env = dict(os.environ, HOME=directory, TERM="xterm-256color", COLORTERM="truecolor",
                    XDG_CONFIG_HOME=str(config.parent), XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
-        with Terminal(binary, root, path, env) as term:
+        with Terminal(binary, root, path, env, trace=True) as term:
             term.send("\x06")
             term.position("Current document")
             term.send("needle")
@@ -55,7 +55,7 @@ def run(binary):
             term.position("left needle right")
             assert not any("Delete 105 matches?" in row for row in term.rows)
             term.send("\r")
-            term.position("Delete 105 matches?")
+            term.wait_for("Delete 105 matches?")
             term.send(ESC)
             term.position("left needle right")
 
@@ -68,24 +68,24 @@ def run(binary):
 
             term.send("\x12")
             click(term, " Replace All ")
-            term.position("Delete 105 matches?")
+            term.wait_for("Delete 105 matches?")
             apply_x, apply_y = term.position(" Apply ")
             editor_x, editor_y = term.position("left needle right")
             term.click_at((editor_x + 7, editor_y))
             term.send("X")
-            term.position("104 matches")
+            term.wait_for("104 matches")
             assert not any("Delete 105 matches?" in row for row in term.rows)
             term.click_at((apply_x + 1, apply_y))
             term.position("104 matches")
             term.click_at((editor_x + 7, editor_y))
             term.send("\x1a")
-            term.position("105 matches")
+            term.wait_for("105 matches")
 
             click(term, " Replace All ")
-            term.position("Delete 105 matches?")
+            term.wait_for("Delete 105 matches?")
             click(term, " Apply ")
-            term.position("0 matches")
-            term.position("left  right")
+            term.wait_for("0 matches")
+            term.wait_for("left  right")
 
             # Ctrl+F works from Replace, and case folding uses UTF-8.
             term.send("\x06")
