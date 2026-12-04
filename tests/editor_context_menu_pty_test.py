@@ -10,6 +10,7 @@ import select
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -30,10 +31,15 @@ def mouse(button, point, suffix="M"):
 
 
 class Terminal:
-    def __init__(self, binary, root, path, environment):
+    def __init__(self, binary, root, path, environment, *, trace=False):
         self.rows = []
+        self.trace = trace
+        self.started = time.monotonic()
         paths = path if isinstance(path, (list, tuple)) else [path]
         self.process, self.fd = start_pty([binary, *map(str, paths)], root, environment, WIDTH, HEIGHT)
+        self.log(f"started pid={self.process.pid}, terminal={WIDTH}x{HEIGHT}, "
+                 f"platform={sys.platform}, Python={sys.version.split()[0]}, "
+                 f"Unicode={unicodedata.unidata_version}")
         try:
             self.read(timeout=5, settle=0.8)
         except BaseException:
@@ -45,6 +51,10 @@ class Terminal:
 
     def __exit__(self, *_):
         self.close()
+
+    def log(self, message):
+        if self.trace:
+            print(f"[PTY +{time.monotonic() - self.started:.3f}s] {message}", flush=True)
 
     def close(self):
         if self.fd is None:
@@ -78,10 +88,20 @@ class Terminal:
             rows = [row for row in re.split(r"[\r\n]+", plain) if row]
             if len(rows) >= HEIGHT:
                 self.rows = rows[-HEIGHT:]
+            if self.trace:
+                updated = len(rows) >= HEIGHT
+                screen = self.rows if updated else rows
+                numbered = "\n".join(f"{y:2d} {row.rstrip()}" for y, row in enumerate(screen, 1))
+                self.log(f"read {len(output)} bytes in {len(chunks)} chunks, "
+                         f"{len(rows)} rows, cached screen {'updated' if updated else 'unchanged'}"
+                         f"\n{numbered}")
             return output
+        if self.trace:
+            self.log(f"read returned no output (process status={self.process.poll()})")
         return b""
 
     def send(self, payload):
+        self.log(f"send {payload!r}")
         os.write(self.fd, payload.encode())
         return self.read()
 
@@ -91,6 +111,7 @@ class Terminal:
                 prefix = row[:row.index(text)]
                 columns = sum(2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
                               for char in prefix if not unicodedata.combining(char))
+                self.log(f"found {text!r} at ({columns + 1}, {row_number})")
                 return columns + 1, row_number
         raise AssertionError(f"Missing {text!r}:\n" + "\n".join(self.rows))
 
@@ -98,6 +119,7 @@ class Terminal:
         return self.click_at(self.position(text))
 
     def wait_for(self, text, timeout=5):
+        self.log(f"wait up to {timeout}s for {text!r}")
         deadline = time.monotonic() + timeout
         while not any(text in row for row in self.rows):
             remaining = deadline - time.monotonic()
@@ -532,7 +554,7 @@ def run_scenario(binary, scenario):
             with Terminal(binary, root, path, environment) as term:
                 test_compare_exit(term)
         elif scenario == "git_commit_paste":
-            with Terminal(binary, root, path, environment) as term:
+            with Terminal(binary, root, path, environment, trace=True) as term:
                 test_git_commit_paste(term, clipboard)
             message = subprocess.check_output([git, "log", "-1", "--format=%B"], cwd=root,
                                               env=environment, text=True)
