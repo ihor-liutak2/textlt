@@ -70,7 +70,8 @@ def run(binary):
             assert all("Confirm Delete" not in row for row in term.rows), term.rows
             term.send(F8)
             term.wait_for("Confirm Delete")
-            term.click("Delete")
+            button_row = next(row for row in term.rows if "Delete" in row and "Cancel" in row)
+            term.click_at((button_row.index("Delete") + 1, term.rows.index(button_row) + 1))
             term.wait_for("Deleted item.")
             assert not item.exists()
 

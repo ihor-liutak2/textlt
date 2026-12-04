@@ -68,6 +68,17 @@ bool FilesModal::OnEvent(ftxui::Event event) {
         return content_->HandleEvent(std::move(event));
     }
 
+    // The focused filename/path input consumes Escape before ModalWindow can
+    // see it. Let Escape close the picker unless a confirmation popup is open,
+    // in which case FilesModalContent handles it as a popup cancellation.
+    if (event == ftxui::Event::Escape) {
+        if (content_ && content_->HasPendingOperation()) {
+            return content_->HandleEvent(std::move(event));
+        }
+        Close();
+        return true;
+    }
+
     if (content_ && event.is_mouse() &&
         event.mouse().button == ftxui::Mouse::Right &&
         event.mouse().motion == ftxui::Mouse::Pressed &&
