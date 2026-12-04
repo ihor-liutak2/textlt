@@ -59,16 +59,16 @@
                   <span class="dot dot-yellow"></span>
                   <span class="dot dot-green"></span>
                 </span>
-                 <small class="text-secondary">TextLT · Blueprint</small>
-                 <small class="text-secondary">15-second editor demo</small>
+                 <small class="text-secondary">TextLT · Editor demo</small>
+                 <small class="text-secondary">40 seconds</small>
                </figcaption>
-               <video class="screenshot" controls muted playsinline preload="none" width="1470" height="740"
+               <video id="editorDemo" class="screenshot" controls muted loop playsinline preload="none" width="1470" height="740"
                       poster="media/videos/editor-demo-poster.webp" aria-label="TextLT editor demo"
                       aria-describedby="editor-demo-description">
                  <source src="media/videos/editor-demo.mp4" type="video/mp4">
                  <a href="media/videos/editor-demo.mp4">Watch the TextLT editor demo</a>
                </video>
-               <p id="editor-demo-description" class="visually-hidden">In this silent demo, TextLT finds three instances of Thursday in an announcement, previews and applies a replacement with Friday, then uses the editor’s context menu to uppercase the title.</p>
+               <p id="editor-demo-description" class="visually-hidden">In this silent demo, TextLT replaces three instances of Thursday with Friday and uppercases the announcement title through the context menu. In the Pantone Emerald Mint theme, it opens a checklist from the file manager, arranges the two files in equal columns, and marks the date update complete.</p>
             </figure>
           </div>
         </div>
@@ -309,6 +309,11 @@ bash "$INSTALLER"</code></pre>
   </footer>
 
   <script>
+    const editorDemo = document.getElementById("editorDemo");
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      editorDemo.autoplay = true;
+    }
+
     const release = "v1.1.2";
     const releaseUrl = `https://github.com/ihor-liutak2/textlt/releases/tag/${release}`;
     const siteBase = "https://ihor-liutak2.github.io/textlt";
