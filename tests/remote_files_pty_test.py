@@ -47,7 +47,9 @@ def run(binary):
             term.click(item.name)
             term.send(F8)
             term.wait_for("Confirm Delete")
-            term.wait_for("Type DELETE to confirm")
+            term.wait_for(item.name)
+            term.wait_for("Delete")
+            term.wait_for("Cancel")
             close_buttons = [(row.index("■") + 1, y)
                              for y, row in enumerate(term.rows, 1) if "■" in row]
             assert len(close_buttons) == 2, term.rows
@@ -62,14 +64,13 @@ def run(binary):
             # Focus returns to the original pane and selection after cancellation.
             term.send(F8)
             term.wait_for("Confirm Delete")
-            term.send("\r")
-            term.wait_for("Type DELETE to confirm deletion.")
+            term.wait_for(item.name)
             assert item.exists()
             term.send(ESC)
             assert all("Confirm Delete" not in row for row in term.rows), term.rows
             term.send(F8)
             term.wait_for("Confirm Delete")
-            term.send("delete\r")
+            term.click("Delete")
             term.wait_for("Deleted item.")
             assert not item.exists()
 
