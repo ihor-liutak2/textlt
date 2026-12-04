@@ -383,7 +383,9 @@ def test_failed_osc52_falls_back(binary, path, environment, clipboard):
 
 def test_git_commit_paste(term, clipboard):
     term.click("Tools")
-    term.click_at(term.wait_for("Git..."))
+    git_item = term.wait_for("Git...")
+    term.click_at((git_item[0] + 3, git_item[1]))
+    term.wait_for(" Branches ")
 
     # Single-line Git popup inputs use the same double-click selection.
     term.click(" Branches ")
