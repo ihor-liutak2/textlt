@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="TextLT is a native C++ terminal workspace for editing documents, organizing notes, and reusing text. Connect them through projects and process text locally.">
-  <title>TextLT — Native C++ Terminal Workspace</title>
+  <meta name="description" content="TextLT is a terminal editor with familiar menus, mouse editing, and file tabs. Edit documents, organize Notes, reuse text with Actions, and share files with Connect. About 25 MB of RAM in a small Linux workspace.">
+  <title>TextLT — A Terminal Editor with Familiar Controls</title>
   <link rel="canonical" href="https://ihor-liutak2.github.io/textlt/">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <link href="site.css" rel="stylesheet">
@@ -26,30 +26,17 @@
               <span id="heroReleaseBadge" class="badge rounded-pill badge-soft">Latest release</span>
             </div>
             <h1 class="display-4 fw-bold lh-1 mb-4">
-              Text, documents, and notes. <span class="text-gradient">One terminal.</span>
+              A terminal editor with <span class="text-gradient">familiar controls.</span>
             </h1>
             <p class="lead text-secondary mb-4">
-              TextLT is a native C++ terminal workspace for editing documents, organizing notes, and reusing text. Keep related work together in Projects and transform text locally with built-in or Lua processors.
+              Open a file, click where you want to edit, and start typing. TextLT brings the menus, mouse selection, and file tabs you know from desktop apps into your terminal.
             </p>
             <div class="d-flex flex-wrap gap-3">
               <a class="btn btn-accent btn-lg" href="#install">Install TextLT</a>
               <a class="btn btn-outline-accent btn-lg" href="#showcase">See TextLT in action</a>
               <a class="btn btn-link link-soft" href="whats-new-1.1.2.html">What's new in v1.1.2</a>
             </div>
-            <div class="row g-3 mt-4">
-              <div class="col-6">
-                <div class="mini-stat">
-                  <div class="fw-bold">Modeless</div>
-                  <small class="text-secondary">Open a file and start typing</small>
-                </div>
-              </div>
-              <div class="col-6">
-                <div class="mini-stat" style="border-left-color: var(--tl-cyan);">
-                  <div class="fw-bold">Mouse and keyboard</div>
-                  <small class="text-secondary">Drag to select or use shortcuts</small>
-                </div>
-              </div>
-            </div>
+            <p class="small text-secondary mt-4 mb-0"><strong class="text-body">About 25 MB of RAM</strong> in a small Linux workspace while switching between Text, Notes, Actions, and Connect.</p>
           </div>
           <div class="col-lg-7">
             <figure class="hero-card mb-0">
@@ -79,19 +66,28 @@
       <div class="container">
         <div class="row justify-content-center text-center mb-5">
           <div class="col-lg-8">
-            <h2 class="display-6 fw-bold">Edit, organize, and reuse text</h2>
-            <p class="text-secondary fs-5">Use Documents (Docs) for your files, Notes for ideas and drafts, and Actions for text you’ll need again.</p>
+            <h2 class="display-6 fw-bold">More than a place to type</h2>
+            <p class="text-secondary fs-5">Keep a project’s files, notes, and reusable text together. Use Connect when you’re ready to share.</p>
           </div>
         </div>
         <div class="row g-4">
           <div class="col-md-6 col-lg-4">
-            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">⌨</div><h3 class="h5">Edit files in Docs</h3><p class="text-secondary mb-0">Work with plain text or open source files with syntax highlighting. Right-click a selection to change its case, adjust indentation, or find the same text.</p></div>
+            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">⌨</div><h3 class="h5">Edit text and code in Docs</h3><p class="text-secondary mb-0">Open files in tabs or side by side. Read code with syntax highlighting, use Find and Replace, and right-click a selection for common edits.</p></div>
           </div>
           <div class="col-md-6 col-lg-4">
-            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">✎</div><h3 class="h5">Draft in Notes</h3><p class="text-secondary mb-0">Keep project notes in groups. Format headings and lists from the right-click menu, and give longer drafts room in two or three columns.</p></div>
+            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">✎</div><h3 class="h5">Pick up where you left off in Notes</h3><p class="text-secondary mb-0">Record decisions, track next steps in a checklist, and jump to a heading from the sidebar’s Content tab.</p></div>
           </div>
           <div class="col-md-6 col-lg-4">
-            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">⎘</div><h3 class="h5">Copy from Actions</h3><p class="text-secondary mb-0">Save messages, checklists, or commands in named blocks. Click a caption or choose it from the context menu to copy the whole block.</p></div>
+            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">⎘</div><h3 class="h5">Reuse text with Actions</h3><p class="text-secondary mb-0">Save replies, templates, and commands in named blocks. Copy the whole block with one click when you need it again.</p></div>
+          </div>
+          <div class="col-md-6 col-lg-4">
+            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">⇄</div><h3 class="h5">Share with Connect</h3><p class="text-secondary mb-0">Send text and files from a conversation. Keep drafts when switching tabs, or follow two conversations side by side.</p></div>
+          </div>
+          <div class="col-md-6 col-lg-4">
+            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">▣</div><h3 class="h5">Switch between Projects</h3><p class="text-secondary mb-0">Switch to the right folder, Git context, Notes group, and Actions group together when you move to another project.</p></div>
+          </div>
+          <div class="col-md-6 col-lg-4">
+            <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">{ }</div><h3 class="h5">Process text and JSON locally</h3><p class="text-secondary mb-0">Format, query, and compare JSON with 30 built-in processors. Use text processors for common edits, or write your own in Lua.</p></div>
           </div>
           <div class="col-md-6 col-lg-4">
             <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">▤</div><h3 class="h5">Find your files</h3><p class="text-secondary mb-0">Browse folders in the Files dialog, then use the sidebar to jump between projects, open files, and favorites.</p></div>
@@ -103,6 +99,7 @@
             <div class="feature-card"><div class="feature-icon mb-3" aria-hidden="true">⚙</div><h3 class="h5">Make shortcuts your own</h3><p class="text-secondary mb-0">Look up menu and editing shortcuts, change the bindings you use most, or reset a shortcut to its default.</p></div>
           </div>
         </div>
+        <p class="text-center mt-4 mb-0"><a class="link-soft" href="features.html">Explore all TextLT features</a></p>
       </div>
     </section>
 
