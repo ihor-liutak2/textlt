@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -181,6 +182,12 @@ public:
     }
     static ftxui::Box OverviewBox(const NotesWorkspaceComponent& component) {
         return component.overview_box_;
+    }
+    static ftxui::Box TileAreaBox(const NotesWorkspaceComponent& component) {
+        return component.tile_area_box_;
+    }
+    static ftxui::Box SidebarRowBox(const NotesWorkspaceComponent& component, size_t index) {
+        return component.sidebar_row_boxes_.at(index);
     }
     static NoteSession& Session(NotesWorkspaceComponent& component) {
         return component.session_;
@@ -461,8 +468,6 @@ void TestNotesContextMenu(const std::filesystem::path& root) {
         return ftxui::Box{left, right, top, bottom};
     };
 
-    render();
-    Expect(!right_click(50, 10) && !workspace.HasOpenContextMenu(), "Notes overview never opens the editor menu");
     Access::NewNote(workspace);
     Access::SeedEditorDocument(workspace, 97);
     auto& session = Access::Session(workspace);
@@ -587,6 +592,134 @@ void TestNotesContextMenu(const std::filesystem::path& root) {
         session.Selection().second.block == session.Note()->blocks.size() - 1, "Menu Select All uses the Notes session");
 }
 
+void TestNoteTileMenu(const std::filesystem::path& root) {
+    using namespace textlt::notes;
+    using Access = NotesWorkspaceActionsTestAccess;
+    using ftxui::Event;
+    using ftxui::Mouse;
+
+    int text_copies = 0;
+    NotesWorkspaceComponent workspace(nullptr, {}, [&](const std::string&) {
+        ++text_copies;
+        return true;
+    }, root);
+    const auto render = [&] { return Access::RenderWorkspaceScreen(workspace, 110, 30); };
+    const auto mouse = [&](Mouse::Button button, Mouse::Motion motion, int x, int y) {
+        return Access::MouseAt(workspace, button, motion, x, y);
+    };
+    const auto open_menu = [&](const ftxui::Box& box) {
+        Expect(!box.IsEmpty() && mouse(Mouse::Right, Mouse::Pressed, box.x_min, box.y_min) &&
+            workspace.HasOpenContextMenu() && !workspace.IsEditing(), "Right-click opens the tile menu");
+        return render();
+    };
+    const auto choose = [&](const std::string& label) {
+        const auto [x, y] = FindMenuLabel(render(), label);
+        Expect(mouse(Mouse::Left, Mouse::Pressed, x, y) &&
+            mouse(Mouse::Left, Mouse::Released, x, y) &&
+            !workspace.HasOpenContextMenu(), "Click runs the tile menu command " + label);
+    };
+    const auto select_group = [&](size_t row) {
+        render();
+        const auto box = Access::SidebarRowBox(workspace, row);
+        Expect(Access::Click(workspace, box.x_min, box.y_min), "Click a Notes sidebar group");
+        render();
+    };
+
+    Access::NewGroup(workspace, "Source");
+    const std::string source_group = workspace.Sections().front().id;
+    const NoteBlock block{GenerateUuid(), NoteBlockType::CheckItem, 1, true, {{"Ready"}}};
+    std::string error;
+    Expect(workspace.ImportNote("Original", {block}, error), "Create a structured note in Source");
+    const std::string original_id = workspace.EditingNote()->id;
+    workspace.OnEvent(Event::Escape);
+    Access::NewNoteWithTitle(workspace, "Other");
+    render();
+    render();
+
+    auto menu = open_menu(Access::CardBox(workspace, 1));
+    const auto [paste_x, paste_y] = FindMenuLabel(menu, "Paste");
+    Expect(menu.PixelAt(paste_x, paste_y).dim && workspace.SelectedNote()->id == original_id,
+        "Paste is disabled without a note clipboard, and right-click selects the clicked tile");
+    choose("Pin");
+    Expect(workspace.SelectedNote()->id == original_id && workspace.SelectedNote()->pinned,
+        "Pin acts on the clicked note and keeps it selected");
+    const auto selected_tile = [&] {
+        for (size_t i = 0; i < Access::CardBoxCount(workspace); ++i) {
+            const auto box = Access::CardBox(workspace, i);
+            if (box.IsEmpty()) continue;
+            open_menu(box);
+            if (workspace.SelectedNote()->id == original_id) return;
+            workspace.OnEvent(Event::Escape);
+        }
+        Expect(false, "Original note tile is visible");
+    };
+    selected_tile();
+    choose("Copy");
+    Expect(text_copies == 0, "Whole-note Copy leaves the text clipboard alone");
+    Access::NewGroup(workspace, "Destination");
+    const std::string destination = workspace.Sections().back().id;
+    render();
+    menu = open_menu(Access::TileAreaBox(workspace));
+    const auto [copy_x, copy_y] = FindMenuLabel(menu, "Copy");
+    Expect(menu.PixelAt(copy_x, copy_y).dim, "No tile is required to paste into an empty group");
+    choose("Paste");
+    const auto* copy = workspace.SelectedNote();
+    Expect(copy && copy->id != original_id && copy->section_id == destination &&
+        copy->title == "Original" && !copy->pinned && copy->blocks.size() == 1 &&
+        copy->blocks.front().id != block.id && copy->blocks.front().type == block.type &&
+        copy->blocks.front().checked && copy->blocks.front().indent == block.indent &&
+        BlockText(copy->blocks.front()) == "Ready", "Paste creates an independent structured note");
+
+    select_group(1);
+    selected_tile();
+    choose("Cut");
+    Expect(workspace.SelectedNote()->section_id == source_group && Access::NoteCount(workspace) == 3,
+        "Cut leaves the source in place until paste");
+    select_group(2);
+    const auto blocked_write = root / "items" / (original_id + ".tlnote.tmp");
+    std::filesystem::create_directory(blocked_write);
+    open_menu(Access::CardBox(workspace, 0));
+    choose("Paste");
+    Expect(workspace.StatusText().find("Note paste failed") == 0 &&
+        Access::NoteCount(workspace) == 3, "A failed move leaves the clipboard available for retry");
+    std::filesystem::remove(blocked_write);
+    open_menu(Access::CardBox(workspace, 0));
+    choose("Paste");
+    Expect(workspace.SelectedNote()->id == original_id && workspace.SelectedNote()->section_id == destination &&
+        workspace.SelectedNote()->pinned && Access::NoteCount(workspace) == 3,
+        "Cut and paste moves the same note, including its pin, without duplicating it");
+
+    selected_tile();
+    choose("Cut");
+    select_group(0);
+    open_menu(Access::TileAreaBox(workspace));
+    choose("Paste");
+    Expect(workspace.SelectedNote()->id == original_id && !workspace.SelectedNote()->section_id,
+        "Pasting in Home removes the note's group");
+    selected_tile();
+    choose("Unpin");
+    Expect(!workspace.SelectedNote()->pinned, "The tile menu toggles a pinned note");
+    selected_tile();
+    choose("Delete");
+    Expect(workspace.OnEvent(Event::Return) && Access::NoteCount(workspace) == 3,
+        "Delete confirms and moves the note to Trash");
+
+    NoteRepository reloaded(root);
+    Expect(reloaded.Load(error), "Reload the notes repository after tile actions");
+    const auto& notes = reloaded.Notes();
+    const auto original = std::find_if(notes.begin(), notes.end(), [&](const NoteDocument& note) {
+        return note.id == original_id;
+    });
+    Expect(original != notes.end() && !original->section_id && !original->pinned && original->deleted_at,
+        "Home assignment, unpinning, and trashing persist on disk");
+
+    select_group(2);
+    open_menu(Access::TileAreaBox(workspace));
+    choose("New Note");
+    Expect(workspace.IsEditing() && workspace.EditingNote()->section_id == destination,
+        "New Note opens the editor with a note in the current group");
+}
+
 void TestNoteNotifications(const std::filesystem::path& root) {
     using textlt::NotificationType;
     using namespace textlt::notes;
@@ -683,6 +816,7 @@ int main() {
     std::error_code cleanup_error;
     fs::remove_all(root, cleanup_error);
     TestNotesContextMenu(root / "context-menu");
+    TestNoteTileMenu(root / "tile-menu");
     TestNoteNotifications(root / "notifications");
     TestFindReplace(root / "find-replace");
 

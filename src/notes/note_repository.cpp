@@ -98,7 +98,15 @@ bool NoteRepository::Save(NoteDocument& note, std::string& error) {
 
 bool NoteRepository::SaveSections(std::string& error) const { return NoteSerializer::SaveSections(sections_, root_ / "sections.json", error); }
 
-bool NoteRepository::MoveToTrash(NoteDocument& note, std::string& error) { note.deleted_at = UtcNow(); note.updated_at = *note.deleted_at; ++note.revision; return Save(note, error); }
+bool NoteRepository::MoveToTrash(NoteDocument& note, std::string& error) {
+    NoteDocument updated = note;
+    updated.deleted_at = UtcNow();
+    updated.updated_at = *updated.deleted_at;
+    ++updated.revision;
+    if (!Save(updated, error)) return false;
+    note = std::move(updated);
+    return true;
+}
 bool NoteRepository::Restore(NoteDocument& note, std::string& error) { note.deleted_at.reset(); note.updated_at = UtcNow(); ++note.revision; return Save(note, error); }
 
 bool NoteRepository::PermanentlyDelete(const std::string& id, std::string& error) {

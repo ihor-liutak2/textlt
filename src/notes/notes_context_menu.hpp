@@ -16,6 +16,7 @@ public:
     enum class Command {
         Undo, Redo, Cut, Copy, Paste, SelectAll,
         NormalText, Heading1, Heading2, Heading3, BulletedList, NumberedList,
+        NewNote, CopyNote, CutNote, PasteNote, PinNote, DeleteNote,
     };
 
     struct Item {

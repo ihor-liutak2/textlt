@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "ftxui/component/component_base.hpp"
@@ -173,7 +174,7 @@ private:
     void OpenGroupPicker();
     void SelectGroupFromPicker(size_t index);
     void CycleSortMode();
-    void TogglePin();
+    void TogglePin(NoteDocument& note);
     void MoveActiveNoteToNextSection();
     void DeleteOrRestoreActiveNote();
     void TouchAndSave();
@@ -182,7 +183,11 @@ private:
     void Notify(NotificationType type, const std::string& message);
     bool HandleOverviewEvent(ftxui::Event event);
     bool HandleEditorEvent(ftxui::Event event);
+    bool OpenTileContextMenu(int x, int y);
     void ExecuteContextCommand(NotesContextMenu::Command command);
+    void CopyNoteToClipboard(bool cut);
+    void PasteNoteFromClipboard();
+    std::optional<size_t> CutNoteIndex() const;
     void CopySelectionToClipboard(bool cut);
     void PasteText(const std::string& text);
     void PasteFromClipboard();
@@ -223,6 +228,8 @@ private:
     NoteRepository repository_;
     NoteSession session_;
     NotesContextMenu context_menu_;
+    // Copy stores a snapshot. Cut keeps the persistent ID of the note to move.
+    std::variant<std::monostate, NoteDocument, std::string> note_clipboard_;
     std::vector<SidebarEntry> sidebar_entries_;
     std::vector<size_t> visible_notes_;
     std::vector<NoteSearchResult> note_search_matches_;
@@ -288,6 +295,7 @@ private:
     ftxui::Box sort_box_;
     ftxui::Box search_box_;
     ftxui::Box overview_box_;
+    ftxui::Box tile_area_box_{0, -1, 0, -1};
     ftxui::Box editor_view_box_;
     ftxui::Box editor_scrollbar_box_;
     ftxui::Box new_note_box_;

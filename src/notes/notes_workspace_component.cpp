@@ -137,7 +137,11 @@ NotesWorkspaceComponent::NotesWorkspaceComponent(
     repository_.Load(load_warning_); RebuildSidebar(); RebuildVisibleNotes();
 }
 
-void NotesWorkspaceComponent::Open() { TakeFocus(); if (!load_warning_.empty()) Notify("Notes warning: " + load_warning_); }
+void NotesWorkspaceComponent::Open() {
+    TakeFocus();
+    context_menu_.Close();
+    if (!load_warning_.empty()) Notify("Notes warning: " + load_warning_);
+}
 
 void NotesWorkspaceComponent::SetSidebarVisible(bool visible) {
     if (sidebar_visible_ == visible) return;
@@ -476,6 +480,10 @@ bool NotesWorkspaceComponent::NoteMatchesFilter(const NoteDocument& note) const 
 }
 
 void NotesWorkspaceComponent::RebuildVisibleNotes() {
+    if (!editing_) context_menu_.Close();
+    if (std::holds_alternative<std::string>(note_clipboard_) && !CutNoteIndex()) {
+        note_clipboard_ = std::monostate{};
+    }
     visible_notes_.clear(); const auto& notes = repository_.Notes();
     for (size_t index = 0; index < notes.size(); ++index) if (NoteMatchesFilter(notes[index])) visible_notes_.push_back(index);
     std::stable_sort(visible_notes_.begin(), visible_notes_.end(), [&](size_t left, size_t right) {
@@ -904,14 +912,26 @@ void NotesWorkspaceComponent::TouchAndSave() { std::string error; Save(error); }
 
 void NotesWorkspaceComponent::CloseEditor() { TouchAndSave(); editing_ = false; session_.SetNote(nullptr); note_search_matches_.clear(); note_search_active_ = 0; ResetEditorViewport(); active_note_id_.reset(); RebuildSidebar(); RebuildVisibleNotes(); focus_ = FocusArea::Cards; }
 
-void NotesWorkspaceComponent::TogglePin() {
-    if (!session_.Note() || session_.Note()->deleted_at) return;
-    auto& note = *session_.Note();
-    note.pinned = !note.pinned;
-    if (note.pinned) note.pinned_at = UtcNow(); else note.pinned_at.reset(); note.updated_at = UtcNow(); ++note.revision;
+void NotesWorkspaceComponent::TogglePin(NoteDocument& note) {
+    if (note.deleted_at) return;
+    NoteDocument updated = note;
+    updated.pinned = !updated.pinned;
+    updated.updated_at = UtcNow();
+    updated.pinned_at = updated.pinned ? std::optional{updated.updated_at} : std::nullopt;
+    ++updated.revision;
     std::string error;
-    if (!repository_.Save(note, error)) Notify(NotificationType::Error, "Pin save failed: " + error);
-    else Notify(NotificationType::Success, note.pinned ? "Note pinned" : "Note unpinned");
+    if (!repository_.Save(updated, error)) {
+        Notify(NotificationType::Error, "Pin save failed: " + error);
+        return;
+    }
+    note = std::move(updated);
+    if (!editing_) {
+        const auto index = visible_notes_[selected_card_];
+        RebuildVisibleNotes();
+        const auto selected = std::find(visible_notes_.begin(), visible_notes_.end(), index);
+        selected_card_ = static_cast<int>(selected - visible_notes_.begin());
+    }
+    Notify(NotificationType::Success, note.pinned ? "Note pinned" : "Note unpinned");
 }
 
 void NotesWorkspaceComponent::MoveActiveNoteToNextSection() {
@@ -1038,6 +1058,84 @@ void NotesWorkspaceComponent::PasteFromClipboard() {
     });
 }
 
+std::optional<size_t> NotesWorkspaceComponent::CutNoteIndex() const {
+    const auto* id = std::get_if<std::string>(&note_clipboard_);
+    if (!id) return std::nullopt;
+    const auto& notes = repository_.Notes();
+    const auto found = std::find_if(notes.begin(), notes.end(), [&](const NoteDocument& note) {
+        return note.id == *id && !note.deleted_at;
+    });
+    if (found == notes.end()) return std::nullopt;
+    return static_cast<size_t>(found - notes.begin());
+}
+
+void NotesWorkspaceComponent::CopyNoteToClipboard(bool cut) {
+    const auto* note = SelectedNote();
+    if (!note) return;
+    if (cut) {
+        note_clipboard_ = note->id;
+        Notify("Note cut. Paste it in Home or a group to move it.");
+    } else {
+        note_clipboard_ = *note;
+        Notify("Note copied");
+    }
+}
+
+void NotesWorkspaceComponent::PasteNoteFromClipboard() {
+    if (trash_selected_ || editing_) return;
+    const auto cut = CutNoteIndex();
+    const auto* copy = std::get_if<NoteDocument>(&note_clipboard_);
+    if (!cut && !copy) return;
+    const auto& sections = repository_.Sections();
+    const auto destination = selected_section_id_.empty()
+        ? std::nullopt : std::optional{selected_section_id_};
+    if (destination && std::none_of(sections.begin(), sections.end(), [&](const NoteSection& section) {
+            return section.id == *destination && !section.deleted_at;
+        })) {
+        Notify(NotificationType::Error, "The Notes destination no longer exists");
+        return;
+    }
+
+    auto& notes = repository_.Notes();
+    if (cut && notes[*cut].section_id == destination) {
+        note_clipboard_ = std::monostate{};
+        Notify("Note is already in " + SectionName(notes[*cut]));
+        return;
+    }
+
+    NoteDocument pasted = cut ? notes[*cut] : MakeNewNote(repository_.DeviceId());
+    if (copy) {
+        pasted.title = copy->title;
+        pasted.blocks = copy->blocks;
+        for (auto& block : pasted.blocks) block.id = GenerateUuid();
+    } else {
+        pasted.updated_at = UtcNow();
+        ++pasted.revision;
+    }
+    pasted.section_id = destination;
+    const std::string group = SectionName(pasted);
+    std::string error;
+    if (!repository_.Save(pasted, error)) {
+        Notify(NotificationType::Error, "Note paste failed: " + error);
+        return;
+    }
+
+    const size_t pasted_index = cut.value_or(notes.size());
+    if (cut) {
+        notes[*cut] = std::move(pasted);
+        note_clipboard_ = std::monostate{};
+    } else {
+        notes.push_back(std::move(pasted));
+    }
+    RebuildSidebar();
+    RebuildVisibleNotes();
+    const auto selected = std::find(visible_notes_.begin(), visible_notes_.end(), pasted_index);
+    if (selected != visible_notes_.end()) {
+        selected_card_ = static_cast<int>(selected - visible_notes_.begin());
+    }
+    Notify(NotificationType::Success, std::string(cut ? "Note moved to " : "Note copied to ") + group);
+}
+
 void NotesWorkspaceComponent::ExecuteContextCommand(NotesContextMenu::Command command) {
     using Command = NotesContextMenu::Command;
     switch (command) {
@@ -1053,7 +1151,48 @@ void NotesWorkspaceComponent::ExecuteContextCommand(NotesContextMenu::Command co
         case Command::Heading3: ToggleHeading(3); break;
         case Command::BulletedList: SetBlockType(NoteBlockType::BulletItem); break;
         case Command::NumberedList: SetBlockType(NoteBlockType::NumberedItem); break;
+        case Command::NewNote: NewNote(); break;
+        case Command::CopyNote: CopyNoteToClipboard(false); break;
+        case Command::CutNote: CopyNoteToClipboard(true); break;
+        case Command::PasteNote: PasteNoteFromClipboard(); break;
+        case Command::PinNote:
+            if (!editing_ && SelectedNote()) {
+                TogglePin(repository_.Notes()[visible_notes_[selected_card_]]);
+            }
+            break;
+        case Command::DeleteNote: DeleteSelection(); break;
     }
+}
+
+bool NotesWorkspaceComponent::OpenTileContextMenu(int x, int y) {
+    if (!tile_area_box_.Contain(x, y)) return false;
+    const auto tile = std::find_if(card_boxes_.begin(), card_boxes_.end(),
+        [x, y](const ftxui::Box& box) { return box.Contain(x, y); });
+    const size_t index = static_cast<size_t>(tile - card_boxes_.begin());
+    const bool has_tile = index < visible_notes_.size() && tile != card_boxes_.end();
+    if (!has_tile && trash_selected_) return false;
+
+    if (has_tile) selected_card_ = static_cast<int>(index);
+    TakeFocus();
+    focus_ = FocusArea::Cards;
+    const bool writable = !trash_selected_;
+    const bool editable_tile = writable && has_tile;
+    const bool can_paste = std::holds_alternative<NoteDocument>(note_clipboard_) ||
+        CutNoteIndex().has_value();
+    const auto* note = editable_tile ? SelectedNote() : nullptr;
+
+    using Command = NotesContextMenu::Command;
+    context_menu_.Open(x, y, {
+        {"New Note", Command::NewNote, writable},
+        {},
+        {"Copy", Command::CopyNote, editable_tile},
+        {"Cut", Command::CutNote, editable_tile},
+        {"Paste", Command::PasteNote, writable && can_paste},
+        {},
+        {note && note->pinned ? "Unpin" : "Pin", Command::PinNote, editable_tile},
+        {writable ? "Delete" : "Delete Permanently", Command::DeleteNote, has_tile},
+    });
+    return true;
 }
 
 bool NotesWorkspaceComponent::HandleContextMenuEvent(ftxui::Event event) {
@@ -1062,11 +1201,13 @@ bool NotesWorkspaceComponent::HandleContextMenuEvent(ftxui::Event event) {
             [this](NotesContextMenu::Command command) { ExecuteContextCommand(command); });
     }
 
-    const auto* note = EditingNote();
-    if (!note || !event.is_mouse()) return false;
+    if (!event.is_mouse()) return false;
     const auto& mouse = event.mouse();
-    if (mouse.button != ftxui::Mouse::Right || mouse.motion != ftxui::Mouse::Pressed ||
-        !editor_view_box_.Contain(mouse.x, mouse.y) ||
+    if (mouse.button != ftxui::Mouse::Right || mouse.motion != ftxui::Mouse::Pressed) return false;
+    if (!editing_) return OpenTileContextMenu(mouse.x, mouse.y);
+
+    const auto* note = EditingNote();
+    if (!note || !editor_view_box_.Contain(mouse.x, mouse.y) ||
         editor_scrollbar_box_.Contain(mouse.x, mouse.y)) return false;
     const bool in_text_column = std::any_of(editor_column_boxes_.begin(), editor_column_boxes_.end(),
         [&mouse](const ftxui::Box& column) { return column.Contain(mouse.x, mouse.y); });
@@ -1347,7 +1488,10 @@ bool NotesWorkspaceComponent::OnEvent(ftxui::Event event) {
         if (editing_) {
             if (back_box_.Contain(mouse.x, mouse.y)) { CloseEditor(); return true; }
             if (title_box_.Contain(mouse.x, mouse.y)) { OpenTitleEditor(); return true; }
-            if (pin_box_.Contain(mouse.x, mouse.y)) { TogglePin(); return true; }
+            if (pin_box_.Contain(mouse.x, mouse.y)) {
+                if (auto* note = session_.Note()) TogglePin(*note);
+                return true;
+            }
             if (section_box_.Contain(mouse.x, mouse.y)) { OpenGroupPicker(); return true; }
             if (trash_box_.Contain(mouse.x, mouse.y)) {
                 if (session_.Note() && session_.Note()->deleted_at) DeleteOrRestoreActiveNote();
@@ -1703,6 +1847,10 @@ ftxui::Element NotesWorkspaceComponent::RenderCard(
     }) |
         bgcolor(theme.background) |
         size(WIDTH, EQUAL, card_width);
+    if (const auto* cut_id = std::get_if<std::string>(&note_clipboard_);
+        cut_id && *cut_id == note.id) {
+        card = card | dim;
+    }
     if (visible_index < card_boxes_.size()) {
         card = card | reflect(card_boxes_[visible_index]);
     }
@@ -1786,7 +1934,7 @@ ftxui::Element NotesWorkspaceComponent::RenderOverview() {
             search, text(" "), sort, text(" "), add,
         }),
         text(""),
-        vbox(std::move(rows)) | frame | yflex,
+        vbox(std::move(rows)) | frame | yflex | reflect(tile_area_box_),
     }) | flex | bgcolor(theme.background) | reflect(overview_box_);
 }
 
