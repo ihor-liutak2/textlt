@@ -3,19 +3,20 @@ void SearchFilesModalContent::Open() {
     RebuildFilterLabels();
     SyncFilterInputsFromSelection();
 
-    selected_result_ = 0;
-
-    last_clicked_directory_ = -1;
-    last_directory_click_time_ = {};
-
+    const auto previous_root = current_root_path_;
     BuildDirectoryChoices();
     RestoreSelectedDirectoriesForCurrentRoot();
     RefreshDirectoryLabels();
 
-    SelectTab(0);
-}
+    if (previous_root != current_root_path_) {
+        completed_search_.reset();
+        summary_ = {};
+        RebuildResultLabels();
+    }
 
-void SearchFilesModalContent::Close() {
+    options_panel_ = Scope;
+    search_panel_ = Results;
+    SelectTab(Search);
 }
 
 void SearchFilesModalContent::SelectTab(int tab_index) {
@@ -23,84 +24,133 @@ void SearchFilesModalContent::SelectTab(int tab_index) {
     status_.clear();
     last_clicked_filter_ = -1;
     last_clicked_result_ = -1;
+    last_clicked_directory_ = -1;
 
-    if (tab_index == 0) {
+    if (tab_index == Search) {
+        search_panel_ = Results;
         query_input_->TakeFocus();
-    } else if (tab_index == 1 && !summary_.matches.empty()) {
-        result_menu_->TakeFocus();
-    } else if (tab_index == 2) {
-        filter_menu_->TakeFocus();
     } else {
-        const auto& footer = tab_footer_buttons_[tab_index];
-        footer->ChildAt(footer->ChildCount() - 1)->TakeFocus();
+        ShowScopeOptions();
     }
+}
+
+void SearchFilesModalContent::ShowMaskEditor() {
+    options_panel_ = Masks;
+    status_.clear();
+    last_clicked_filter_ = -1;
+    selected_filter_ = static_cast<int>(selected_mask_set_);
+    SyncFilterInputsFromSelection();
+    filter_menu_->TakeFocus();
+}
+
+void SearchFilesModalContent::ShowScopeOptions() {
+    options_panel_ = Scope;
+    status_.clear();
+    mask_picker_button_->TakeFocus();
+}
+
+bool SearchFilesModalContent::HandleFocusEvent(ftxui::Event event) {
+    using namespace ftxui;
+    if (event == Event::Escape && selected_tab_ == Search && search_panel_ == History) {
+        ToggleHistory();
+        return true;
+    }
+    if (event == Event::Escape && selected_tab_ == Options && options_panel_ == Masks) {
+        ShowScopeOptions();
+        return true;
+    }
+    if (event != Event::Tab && event != Event::TabReverse) {
+        return false;
+    }
+
+    Components controls = {options_tab_button_, search_tab_button_};
+    const auto add_actions = [&controls](const Component& actions) {
+        for (size_t i = 0; i < actions->ChildCount(); ++i) {
+            controls.push_back(actions->ChildAt(i));
+        }
+    };
+    if (selected_tab_ == Search) {
+        controls.insert(controls.end(), {
+            query_input_, search_target_button_, run_search_button_, history_button_,
+            search_paste_button_, search_clear_button_,
+        });
+        if (search_panel_ == History && !history_.empty()) {
+            controls.push_back(history_menu_);
+        }
+        if (search_panel_ == Results && !summary_.matches.empty()) {
+            controls.push_back(result_menu_);
+            add_actions(result_actions_);
+        }
+    } else if (options_panel_ == Masks) {
+        controls.insert(controls.end(), {
+            back_to_scope_button_, filter_menu_, filter_name_input_component_,
+            filter_value_input_component_,
+        });
+        add_actions(mask_actions_);
+    } else {
+        controls.insert(controls.end(), {
+            mask_picker_button_, context_before_input_component_, context_after_input_component_,
+            toggle_directory_button_, all_directories_button_, none_directories_button_,
+        });
+        if (!directories_.empty()) {
+            controls.push_back(directory_menu_);
+        }
+    }
+
+    const auto current = std::find_if(controls.begin(), controls.end(), [](const auto& control) {
+        return control->Focused();
+    });
+    const auto direction = event == Event::Tab ? 1 : -1;
+    const auto count = static_cast<std::ptrdiff_t>(controls.size());
+    const auto index = current == controls.end() ? 0
+        : (current - controls.begin() + direction + count) % count;
+    controls[static_cast<size_t>(index)]->TakeFocus();
+    return true;
+}
+
+ModalSizePreference SearchFilesModalContent::GetModalSizePreference() const {
+    const auto terminal = ftxui::Terminal::Size();
+    return {std::min(terminal.dimx, 118), std::min(terminal.dimy, 34)};
 }
 
 ftxui::Element SearchFilesModalContent::RenderTitle() {
-    return ftxui::text(GetTitle());
+    using namespace ftxui;
+    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    return text(" " + GetTitle() + " ") | bold | color(theme.modal_accent);
 }
 
 ftxui::Element SearchFilesModalContent::RenderHeaderRow() {
-    using namespace ftxui;
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-
-    return hbox({
-        search_tab_button_->Render(),
-        text(" "),
-        results_tab_button_->Render(),
-        text(" "),
-        filters_tab_button_->Render(),
-        filler(),
-    }) | bgcolor(theme.modal_background) | color(theme.modal_text_color);
+    return ftxui::hbox({options_tab_button_->Render(), search_tab_button_->Render()});
 }
 
 ftxui::Element SearchFilesModalContent::Render() {
-    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-
-    ftxui::Element body;
-    if (selected_tab_ == 0) {
-        body = RenderSearchTab();
-    } else if (selected_tab_ == 1) {
-        body = RenderResultsTab();
-    } else {
-        body = RenderFiltersTab();
-    }
-
-    return ftxui::vbox({
-        RenderHeaderRow(),
-        ftxui::separator() | ftxui::color(theme.modal_border),
-        body | ftxui::flex,
-    }) |
-    ftxui::bgcolor(theme.modal_background) |
-    ftxui::color(theme.modal_foreground);
-}
-
-std::string SearchFilesModalContent::FooterSummaryText() const {
-    if (selected_tab_ == 0) {
-        return DirectorySummaryText();
-    }
-
-    if (selected_tab_ == 1) {
-        return StatusText();
-    }
-
-    return std::to_string(mask_sets_.size()) + " filter masks";
-}
-
-ftxui::Element SearchFilesModalContent::RenderCustomFooter() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    Elements buttons = {filler()};
-    const auto& footer = tab_footer_buttons_[selected_tab_];
-    for (size_t index = 0; index < footer->ChildCount(); ++index) {
-        buttons.push_back(text(" "));
-        buttons.push_back(footer->ChildAt(index)->Render());
+    const auto terminal = Terminal::Size();
+
+    auto body = selected_tab_ == Search ? RenderSearchTab()
+        : options_panel_ == Scope ? RenderOptionsTab() : RenderMaskEditor();
+    Elements rows = {RenderHeaderRow()};
+    if (terminal.dimy >= 22) {
+        rows.push_back(text(""));
+    }
+    rows.push_back(std::move(body) | flex);
+    if (!status_.empty()) {
+        rows.push_back(text(status_) | color(theme.modal_text_color) | dim);
+    }
+    if (terminal.dimy >= 26) {
+        rows.push_back(text(""));
     }
 
-    return vbox({
-        text(" " + (status_.empty() ? FooterSummaryText() : status_)) |
-            dim | color(theme.modal_text_color),
-        separator() | color(theme.modal_border),
-        hbox(std::move(buttons)),
-    });
+    const std::string padding(terminal.dimx >= 64 ? 2 : 1, ' ');
+    return hbox({text(padding), vbox(std::move(rows)) | flex, text(padding)}) |
+        bgcolor(theme.modal_background) | color(theme.modal_foreground);
+}
+
+ftxui::Element SearchFilesModalContent::RenderActions(const ftxui::Component& actions) const {
+    ftxui::Elements row;
+    for (size_t i = 0; i < actions->ChildCount(); ++i) {
+        row.push_back(actions->ChildAt(i)->Render());
+    }
+    return ftxui::hbox(std::move(row));
 }

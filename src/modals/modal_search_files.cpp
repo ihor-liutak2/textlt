@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <sstream>
 #include <cstdlib>
 #include <fstream>
@@ -13,16 +14,22 @@
 
 #include "ftxui/component/component_options.hpp"
 #include "ftxui/dom/elements.hpp"
+#include "ftxui/screen/string.hpp"
+#include "ftxui/screen/terminal.hpp"
 
 namespace textlt {
 namespace {
 
 constexpr int kMaxContextLines = 5;
+constexpr size_t kSearchHistoryLimit = 10;
+
+const char* SearchTargetLabel(FileSearchTarget target) {
+    return target == FileSearchTarget::Content ? "Contents" : "Filenames";
+}
 
 class ContextInput final : public ftxui::ComponentBase {
 public:
-    ContextInput(size_t& value, const Theme*& theme, std::function<void()> on_enter)
-        : value_(value), theme_(theme), on_enter_(std::move(on_enter)) {}
+    ContextInput(size_t& value, const Theme*& theme) : value_(value), theme_(theme) {}
 
 private:
     bool Focusable() const override { return true; }
@@ -54,7 +61,6 @@ private:
             return false;
         }
         if (event == Event::Return) {
-            on_enter_();
             return true;
         }
         if (event == Event::Backspace || event == Event::Delete) {
@@ -73,7 +79,6 @@ private:
 
     size_t& value_;
     const Theme*& theme_;
-    std::function<void()> on_enter_;
     ftxui::Box box_;
 };
 
@@ -84,8 +89,7 @@ ButtonSpec SearchButtonSpec(std::string label) {
 
     const std::string& caption = spec.caption;
     if (caption == "Open" || caption == "Use Mask" || caption == "Add" ||
-        caption == "Save" || caption == "Search File Contents" ||
-        caption == "Search Filenames") {
+        caption == "Save" || caption == "Search") {
         spec.role = ButtonRole::Primary;
         return spec;
     }
@@ -96,10 +100,6 @@ ButtonSpec SearchButtonSpec(std::string label) {
     if (caption == "Toggle" || caption == "All" || caption == "None") {
         spec.role = ButtonRole::Toggle;
         spec.size = ButtonSize::Compact;
-        return spec;
-    }
-    if (caption == "Close") {
-        spec.role = ButtonRole::Cancel;
         return spec;
     }
     if (caption == "Paste") {

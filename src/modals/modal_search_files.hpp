@@ -2,10 +2,10 @@
 
 #include "editor/clipboard_controller.hpp"
 
-#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <chrono>
@@ -42,24 +42,26 @@ public:
     ftxui::Component GetMainComponent() override { return container_; }
     std::string GetTitle() override { return "Search in Files"; }
     ftxui::Element RenderTitle() override;
-    ModalSizePreference GetModalSizePreference() const override { return {118, 34}; }
+    ModalSizePreference GetModalSizePreference() const override;
     ModalFrameStyle GetModalFrameStyle() const override {
         return ModalFrameStyle::TitleInBorder;
     }
-    bool HasCustomFooter() const override { return true; }
-    int GetCustomFooterHeight() const override { return 3; }
-    ftxui::Element RenderCustomFooter() override;
-
     void Open();
-    void Close();
     void SetTheme(const Theme* theme) { theme_ = theme; }
 
-    bool HandleEvent(ftxui::Event event);
-
 private:
+    enum Tab { Options, Search };
+    enum OptionsPanel { Scope, Masks };
+    enum SearchPanel { Results, History };
+
     struct DirectoryChoice {
         FileSearchRoot root;
         bool selected = false;
+    };
+
+    struct SearchEntry {
+        std::string query;
+        FileSearchTarget target;
     };
 
     ftxui::Component MakeTextButton(
@@ -69,8 +71,10 @@ private:
     ftxui::Component MakeTabButton(
         std::string label,
         int tab_index);
-    ftxui::Component MakeFooterButtons(ftxui::Components buttons);
     void SelectTab(int tab_index);
+    void ShowMaskEditor();
+    void ShowScopeOptions();
+    bool HandleFocusEvent(ftxui::Event event);
 
     void BuildDirectoryChoices();
     void AddDirectoryChoice(
@@ -87,7 +91,11 @@ private:
     std::vector<FileSearchRoot> SelectedRoots() const;
 
     void UseMaskSet(size_t index);
-    void ExecuteSearch(FileSearchTarget target = FileSearchTarget::Content);
+    void ExecuteSearch();
+    void ToggleHistory();
+    void RememberSearch(const SearchEntry& entry);
+    void RecallSearch();
+    bool HandleHistoryMouseEvent(ftxui::Event event);
     void OpenSelectedMatch();
     void PasteSearchQuery();
     void ClearSearchQuery();
@@ -107,16 +115,18 @@ private:
     ftxui::Element RenderSelectedResultPreview() const;
 
     ftxui::Element RenderHeaderRow();
+    ftxui::Element RenderOptionsTab();
     ftxui::Element RenderSearchTab();
-    ftxui::Element RenderResultsTab();
+    ftxui::Element RenderHistory();
+    ftxui::Element RenderActions(const ftxui::Component& actions) const;
 
-    ftxui::Element RenderDirectoryList() const;
+    ftxui::Element RenderDirectoryList();
     ftxui::Element RenderResultList();
     ftxui::Element RenderContextLine(const FileSearchContextLine& line) const;
 
     std::string StatusText() const;
-    std::string FooterSummaryText() const;
     std::string DirectorySummaryText() const;
+    std::string MaskName() const;
     std::string FormatLocation(const FileSearchMatch& match) const;
     std::string FormatLineNumber(size_t line_number) const;
     std::string TrimForDisplay(const std::string& text, size_t max_size) const;
@@ -131,7 +141,9 @@ private:
     FileSearchEngine engine_;
     FileSearchSummary summary_;
 
-    int selected_tab_ = 0;
+    int selected_tab_ = Search;
+    int options_panel_ = Scope;
+    int search_panel_ = Results;
 
     std::vector<FileSearchMaskSet> mask_sets_;
     size_t selected_mask_set_ = 0;
@@ -143,6 +155,13 @@ private:
 
     int query_cursor_position_ = 0;
     std::string query_;
+    FileSearchTarget search_target_ = FileSearchTarget::Content;
+    std::optional<SearchEntry> completed_search_;
+    std::vector<SearchEntry> history_;
+    std::vector<std::string> history_labels_;
+    int selected_history_ = 0;
+    ftxui::Box history_list_box_;
+    std::vector<ftxui::Box> history_row_boxes_;
     std::string masks_;
     size_t context_before_ = 0;
     size_t context_after_ = 0;
@@ -161,18 +180,24 @@ private:
 
     std::chrono::steady_clock::time_point last_directory_click_time_{};
     int last_clicked_directory_ = -1;
+    ftxui::Box directory_list_box_;
+    std::vector<ftxui::Box> directory_row_boxes_;
 
-    std::chrono::steady_clock::time_point last_query_click_time_{};
-
+    ftxui::Component options_tab_button_;
     ftxui::Component search_tab_button_;
-    ftxui::Component results_tab_button_;
-    ftxui::Component filters_tab_button_;
-    ftxui::Component tab_buttons_;
 
     ftxui::Component query_input_;
+    ftxui::Component search_target_button_;
+    ftxui::Component run_search_button_;
+    ftxui::Component history_button_;
+    ftxui::Component history_menu_;
+    ftxui::Component history_list_component_;
     ftxui::Component search_paste_button_;
     ftxui::Component search_clear_button_;
     ftxui::Component mask_picker_button_;
+    ftxui::Component back_to_scope_button_;
+    ftxui::Component mask_actions_;
+    ftxui::Component result_actions_;
     std::vector<std::string> filter_labels_;
     int selected_filter_ = 0;
     ftxui::Box filter_list_box_;
@@ -197,12 +222,6 @@ private:
     ftxui::Component all_directories_button_;
     ftxui::Component none_directories_button_;
 
-    std::array<ftxui::Component, 3> tab_footer_buttons_;
-
-    ftxui::Component search_tab_container_;
-    ftxui::Component results_tab_container_;
-    ftxui::Component filters_tab_container_;
-    ftxui::Component tab_body_container_;
     ftxui::Component container_;
 
     std::filesystem::path FilterConfigPath() const;
@@ -221,7 +240,7 @@ private:
     void AddFilter();
     void DeleteFilter();
 
-    ftxui::Element RenderFiltersTab();
+    ftxui::Element RenderMaskEditor();
 };
 
 class SearchFilesModal {
@@ -241,7 +260,6 @@ public:
     void Open();
     void Close();
     bool IsOpen() const;
-    bool OnEvent(ftxui::Event event);
 
 private:
     bool open_ = false;

@@ -44,6 +44,7 @@ public:
     void SetFooterVisible(bool visible);
     void SetFooterSeparatorVisible(bool visible) { show_footer_separator_ = visible; }
     void SetHeaderCloseVisible(bool visible);
+    void SetMaximizeEnabled(bool enabled);
     void SetFooterText(std::string text);
     void SetFooterButtons(std::vector<FooterButton> buttons, size_t left_aligned_count = 0,
                           bool separate_status = false);
@@ -65,6 +66,8 @@ private:
     ftxui::Component ActiveChild() override;
     void SetActiveChild(ftxui::ComponentBase* child) override;
     void MoveActionFocus(int delta);
+    void ToggleMaximized();
+    void AppendHeaderActions(ftxui::Elements& row);
     bool IsChildEnabled(size_t child_index) const;
     ftxui::Element RenderHeader(const Theme& theme);
     ftxui::Element RenderFooter(const Theme& theme);
@@ -80,6 +83,7 @@ private:
     const Theme* theme_;
     OnCloseCallback on_close_;
     ftxui::Component header_close_button_;
+    ftxui::Component header_maximize_button_;
     std::vector<ftxui::Component> footer_buttons_;
     std::vector<ButtonEnabledCallback> footer_button_enabled_;
     std::vector<int> footer_button_widths_;
@@ -90,6 +94,8 @@ private:
     bool show_footer_separator_ = true;
     bool separate_footer_status_ = false;
     bool show_header_close_ = true;
+    bool maximize_enabled_ = false;
+    bool maximized_ = false;
     int max_body_height_ = 18;
     int modal_width_ = 60;
     int modal_height_ = 0;

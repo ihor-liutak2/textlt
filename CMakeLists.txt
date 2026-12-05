@@ -994,6 +994,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/find_replace_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_find_replace_pty_test PROPERTIES TIMEOUT 30)
+    add_test(NAME textlt_search_files_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/search_files_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_search_files_pty_test PROPERTIES TIMEOUT 30)
     add_test(NAME textlt_git_stash_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/git_stash_pty_test.py $<TARGET_FILE:textlt>)

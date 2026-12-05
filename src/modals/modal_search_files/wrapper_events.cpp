@@ -16,6 +16,8 @@ SearchFilesModal::SearchFilesModal(
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
 
     modal_->SetBodyFrameScrolling(false);
+    modal_->SetFooterVisible(false);
+    modal_->SetMaximizeEnabled(true);
 }
 
 ftxui::Component SearchFilesModal::View() const {
@@ -36,61 +38,10 @@ void SearchFilesModal::Open() {
 
 void SearchFilesModal::Close() {
     open_ = false;
-    if (content_) {
-        content_->Close();
-    }
 }
 
 bool SearchFilesModal::IsOpen() const {
     return open_;
-}
-
-bool SearchFilesModal::OnEvent(ftxui::Event event) {
-    if (!open_ || !modal_) {
-        return false;
-    }
-
-    if (content_ && event.is_mouse()) {
-        const bool modal_handled = modal_->OnEvent(event);
-
-        if (content_->HandleEvent(std::move(event))) {
-            return true;
-        }
-
-        return modal_handled;
-    }
-
-    if (content_ && content_->HandleEvent(event)) {
-        return true;
-    }
-
-    return modal_->OnEvent(std::move(event));
-}
-
-
-bool SearchFilesModalContent::HandleEvent(ftxui::Event event) {
-    if (selected_tab_ == 0) {
-        if (event.is_mouse() && query_input_ && query_input_->Focused()) {
-            const ftxui::Mouse& mouse = event.mouse();
-            if (mouse.button == ftxui::Mouse::Left &&
-                mouse.motion == ftxui::Mouse::Pressed) {
-                const auto now = std::chrono::steady_clock::now();
-                const auto elapsed_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        now - last_query_click_time_).count();
-                last_query_click_time_ = now;
-
-                if (elapsed_ms >= 0 && elapsed_ms <= 500) {
-                    query_input_->OnEvent(ftxui::Event::Special("Ctrl+A"));
-                    return true;
-                }
-            }
-        }
-
-        return HandleDirectoryMouseEvent(event);
-    }
-
-    return false;
 }
 
 namespace {
@@ -157,53 +108,24 @@ bool SearchFilesModalContent::HandleResultsMouseEvent(ftxui::Event event) {
 }
 
 bool SearchFilesModalContent::HandleDirectoryMouseEvent(ftxui::Event event) {
-    if (!event.is_mouse() || selected_tab_ != 0) {
+    const int clicked = ClickedRow(event, directory_list_box_, directory_row_boxes_);
+    if (clicked < 0 || clicked >= static_cast<int>(directory_labels_.size())) {
         return false;
     }
+    directory_menu_->TakeFocus();
+    selected_directory_ = clicked;
+    if (RecordDoubleClick(clicked, last_clicked_directory_, last_directory_click_time_)) {
+        ToggleSelectedDirectory();
+    }
+    return true;
+}
 
-    if (!directory_menu_ || !directory_menu_->Focused()) {
+bool SearchFilesModalContent::HandleHistoryMouseEvent(ftxui::Event event) {
+    const int clicked = ClickedRow(event, history_list_box_, history_row_boxes_);
+    if (clicked < 0 || clicked >= static_cast<int>(history_.size())) {
         return false;
     }
-
-    const ftxui::Mouse& mouse = event.mouse();
-
-    if (mouse.button != ftxui::Mouse::Left ||
-        mouse.motion != ftxui::Mouse::Pressed) {
-        return false;
-        }
-
-        if (directories_.empty()) {
-            return false;
-        }
-
-        if (selected_directory_ < 0) {
-            selected_directory_ = 0;
-        }
-
-        if (selected_directory_ >= static_cast<int>(directories_.size())) {
-            selected_directory_ = static_cast<int>(directories_.size() - 1);
-        }
-
-        const int clicked_directory = selected_directory_;
-
-        const auto now = std::chrono::steady_clock::now();
-        const auto elapsed_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            now - last_directory_click_time_).count();
-
-            const bool is_double_click =
-            last_clicked_directory_ == clicked_directory &&
-            elapsed_ms >= 0 &&
-            elapsed_ms <= 500;
-
-            last_directory_click_time_ = now;
-            last_clicked_directory_ = clicked_directory;
-
-            if (is_double_click) {
-                ToggleSelectedDirectory();
-                last_clicked_directory_ = -1;
-                return true;
-            }
-
-            return false;
+    selected_history_ = clicked;
+    RecallSearch();
+    return true;
 }

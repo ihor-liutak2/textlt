@@ -5,6 +5,7 @@
 
 #include "ui_button.hpp"
 #include "ftxui/screen/string.hpp"
+#include "ftxui/screen/terminal.hpp"
 
 namespace textlt {
 
@@ -79,6 +80,32 @@ void ModalWindow::SetHeaderCloseVisible(bool visible) {
     RebuildChildren();
 }
 
+void ModalWindow::SetMaximizeEnabled(bool enabled) {
+    if (maximize_enabled_ == enabled) {
+        return;
+    }
+    maximize_enabled_ = enabled;
+    if (enabled) {
+        ftxui::ButtonOption option = ftxui::ButtonOption::Simple();
+        option.on_click = [this] { ToggleMaximized(); };
+        option.transform = [this](const ftxui::EntryState& state) {
+            const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+            const auto spec = ButtonSpecFromLabel(
+                maximized_ ? "Restore" : "Maximize", ButtonRole::Utility);
+            return RenderModalFlatButton(theme, spec, state.focused || state.active, 1);
+        };
+        header_maximize_button_ = ftxui::Button(std::move(option));
+    } else {
+        maximized_ = false;
+    }
+    RebuildChildren();
+}
+
+void ModalWindow::ToggleMaximized() {
+    maximized_ = !maximized_;
+    content_->GetMainComponent()->TakeFocus();
+}
+
 void ModalWindow::SetBodyWidth(int columns) {
     modal_width_ = std::max(20, columns + 2);
     modal_size_overridden_ = true;
@@ -93,6 +120,9 @@ void ModalWindow::SetModalSize(int columns, int rows) {
 void ModalWindow::RebuildChildren() {
     DetachAllChildren();
     Add(content_->GetMainComponent());
+    if (maximize_enabled_) {
+        Add(header_maximize_button_);
+    }
     if (show_header_close_) {
         Add(header_close_button_);
     }
@@ -155,7 +185,7 @@ void ModalWindow::SetActiveChild(ftxui::ComponentBase* child) {
 }
 
 bool ModalWindow::IsChildEnabled(size_t child_index) const {
-    const size_t footer_start = 1 + (show_header_close_ ? 1 : 0);
+    const size_t footer_start = 1 + size_t(maximize_enabled_) + size_t(show_header_close_);
     if (child_index < footer_start) {
         return true;
     }
@@ -192,19 +222,26 @@ void ModalWindow::MoveActionFocus(int delta) {
     active_child_index_ = 0;
 }
 
+void ModalWindow::AppendHeaderActions(ftxui::Elements& row) {
+    if (maximize_enabled_) {
+        row.push_back(header_maximize_button_->Render());
+    }
+    if (show_header_close_) {
+        row.push_back(header_close_button_->Render());
+    }
+}
+
 ftxui::Element ModalWindow::RenderHeader(const Theme& theme) {
     using namespace ftxui;
 
     Elements row = {
-        text(" " + content_->GetTitle()) |
-            bold |
-            color(theme.modal_accent) |
-            size(WIDTH, EQUAL, std::max(1, BodyWidth() - 6)),
+        text(" " + content_->GetTitle()) | bold | color(theme.modal_accent) |
+            (maximize_enabled_ ? xflex : size(WIDTH, EQUAL, std::max(1, BodyWidth() - 6))),
     };
 
-    if (show_header_close_) {
+    if (show_header_close_ || maximize_enabled_) {
         row.push_back(filler());
-        row.push_back(header_close_button_->Render());
+        AppendHeaderActions(row);
     }
 
     return hbox(std::move(row)) |
@@ -329,6 +366,9 @@ ftxui::Element ModalWindow::RenderFooter(const Theme& theme) {
 }
 
 int ModalWindow::ModalWidth() const {
+    if (maximized_) {
+        return std::max(1, ftxui::Terminal::Size().dimx);
+    }
     if (!modal_size_overridden_ && content_) {
         const ModalSizePreference preference = content_->GetModalSizePreference();
         if (preference.width > 0) {
@@ -339,6 +379,9 @@ int ModalWindow::ModalWidth() const {
 }
 
 int ModalWindow::ModalHeight() const {
+    if (maximized_) {
+        return std::max(1, ftxui::Terminal::Size().dimy);
+    }
     if (!modal_size_overridden_ && content_) {
         const ModalSizePreference preference = content_->GetModalSizePreference();
         if (preference.height > 0) {
@@ -399,12 +442,10 @@ ftxui::Element ModalWindow::OnRender() {
     Element framed = vbox(std::move(rows));
     if (frame_style == ModalFrameStyle::TitleInBorder) {
         Element title = content_ ? content_->RenderTitle() : text("");
-        if (show_header_close_) {
-            title = hbox({
-                title,
-                filler(),
-                header_close_button_->Render(),
-            }) | size(WIDTH, EQUAL, BodyWidth());
+        if (show_header_close_ || maximize_enabled_) {
+            Elements title_row = {std::move(title), filler()};
+            AppendHeaderActions(title_row);
+            title = hbox(std::move(title_row)) | size(WIDTH, EQUAL, BodyWidth());
         }
         framed = window(
             title,
@@ -426,6 +467,10 @@ ftxui::Element ModalWindow::OnRender() {
 bool ModalWindow::OnEvent(ftxui::Event event) {
     if (content_ && content_->HasExclusiveInput()) {
         content_->GetMainComponent()->OnEvent(std::move(event));
+        return true;
+    }
+    if (maximize_enabled_ && event == ftxui::Event::F11) {
+        ToggleMaximized();
         return true;
     }
     if (event.is_mouse()) {

@@ -415,7 +415,7 @@ void SearchFilesModalContent::ApplySelectedFilter() {
     }
 
     UseMaskSet(static_cast<size_t>(selected_filter_));
-    SelectTab(0);
+    ShowScopeOptions();
     status_ = "Applied filter: " + mask_sets_[selected_mask_set_].name;
 }
 
@@ -473,28 +473,38 @@ void SearchFilesModalContent::DeleteFilter() {
     status_ = "Filter deleted.";
 }
 
-ftxui::Element SearchFilesModalContent::RenderFiltersTab() {
+ftxui::Element SearchFilesModalContent::RenderMaskEditor() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    const auto terminal = Terminal::Size();
     filter_row_boxes_.resize(filter_labels_.size());
 
-    return hbox({
-        filter_list_component_->Render() |
-            vscroll_indicator | yframe |
-            size(WIDTH, EQUAL, 45) | yflex | reflect(filter_list_box_),
-        separator() | color(theme.modal_border),
-        vbox({
-            hbox({
-                text(" Name: ") | color(theme.modal_text_color),
-                filter_name_input_component_->Render() |
-                    bgcolor(theme.modal_input_bg) | color(theme.modal_input_fg) | xflex,
-            }),
-            text(""),
-            hbox({
-                text(" Patterns: ") | color(theme.modal_text_color),
-                filter_value_input_component_->Render() |
-                    bgcolor(theme.modal_input_bg) | color(theme.modal_input_fg) | xflex,
-            }),
-        }) | xflex,
+    auto list = filter_list_component_->Render() | vscroll_indicator | yframe |
+        reflect(filter_list_box_);
+    auto fields = vbox({
+        hbox({
+            text("Name      "),
+            filter_name_input_component_->Render() |
+                bgcolor(theme.modal_input_bg) | color(theme.modal_input_fg) | xflex,
+        }),
+        hbox({
+            text("Patterns  "),
+            filter_value_input_component_->Render() |
+                bgcolor(theme.modal_input_bg) | color(theme.modal_input_fg) | xflex,
+        }),
+    });
+    auto editor = terminal.dimx >= 76
+        ? hbox({
+            std::move(list) | size(WIDTH, EQUAL, 30) | yflex,
+            text("    "),
+            std::move(fields) | xflex,
+        })
+        : vbox({std::move(list) | yflex, std::move(fields)});
+
+    return vbox({
+        hbox({text("File masks") | bold | color(theme.modal_accent),
+              filler(), back_to_scope_button_->Render()}),
+        std::move(editor) | yflex,
+        RenderActions(mask_actions_),
     });
 }

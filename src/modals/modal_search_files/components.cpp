@@ -16,15 +16,8 @@ SearchFilesModalContent::SearchFilesModalContent(
     RebuildFilterLabels();
     SyncFilterInputsFromSelection();
 
-    search_tab_button_ = MakeTabButton("Search", 0);
-    results_tab_button_ = MakeTabButton("Results", 1);
-    filters_tab_button_ = MakeTabButton("Filter Masks", 2);
-
-    tab_buttons_ = ftxui::Container::Horizontal({
-        search_tab_button_,
-        results_tab_button_,
-        filters_tab_button_,
-    });
+    options_tab_button_ = MakeTabButton("Options", Options);
+    search_tab_button_ = MakeTabButton("Search", Search);
 
     ftxui::InputOption query_option;
     query_option.multiline = false;
@@ -38,21 +31,39 @@ SearchFilesModalContent::SearchFilesModalContent(
     search_paste_button_ = MakeTextButton("Paste", [this] { PasteSearchQuery(); });
     search_clear_button_ = MakeTextButton("Clear", [this] { ClearSearchQuery(); });
 
-    ftxui::ButtonOption mask_picker_option = ftxui::ButtonOption::Simple();
-    mask_picker_option.on_click = [this] {
-        selected_filter_ = static_cast<int>(selected_mask_set_);
-        SyncFilterInputsFromSelection();
-        SelectTab(2);
+    ftxui::ButtonOption target_option = ftxui::ButtonOption::Simple();
+    target_option.on_click = [this] {
+        search_target_ = search_target_ == FileSearchTarget::Content
+            ? FileSearchTarget::Filename : FileSearchTarget::Content;
     };
-    mask_picker_option.transform = [this](const ftxui::EntryState& state) {
+    target_option.transform = [this](const ftxui::EntryState& state) {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-        const auto& mask = mask_sets_[selected_mask_set_];
-        ButtonSpec spec = ButtonSpecFromLabel(
-            masks_ == mask.value ? TrimForDisplay(mask.name, 42) : "Custom",
-            ButtonRole::Navigation);
-        return RenderModalFlatButton(theme, spec, state.focused || state.active);
+        const auto spec = ButtonSpecFromLabel(
+            std::string(SearchTargetLabel(search_target_)) + " ⇄", ButtonRole::Toggle);
+        return RenderModalFlatButton(theme, spec, state.focused);
     };
-    mask_picker_button_ = ftxui::Button(mask_picker_option);
+    search_target_button_ = ftxui::Button(std::move(target_option));
+    run_search_button_ = MakeTextButton("Search", [this] { ExecuteSearch(); });
+    history_button_ = MakeTextButton("History", [this] { ToggleHistory(); });
+
+    ftxui::MenuOption history_option = ftxui::MenuOption::Vertical();
+    history_option.on_enter = [this] { RecallSearch(); };
+    history_option.entries_option.transform = [this](const ftxui::EntryState& state) {
+        const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+        auto row = ftxui::text(state.label) | ftxui::xflex |
+            ftxui::reflect(history_row_boxes_[static_cast<size_t>(state.index)]);
+        return state.focused || state.active
+            ? row | ftxui::bgcolor(theme.modal_selected_item_bg) |
+                ftxui::color(theme.modal_selected_item_fg)
+            : row | ftxui::color(theme.modal_text_color);
+    };
+    history_menu_ = ftxui::Menu(&history_labels_, &selected_history_, history_option);
+    history_list_component_ = ftxui::CatchEvent(history_menu_, [this](ftxui::Event event) {
+        return HandleHistoryMouseEvent(std::move(event));
+    });
+
+    mask_picker_button_ = MakeTextButton("Choose Mask", [this] { ShowMaskEditor(); });
+    back_to_scope_button_ = MakeTextButton("Back to Options", [this] { ShowScopeOptions(); });
 
     ftxui::MenuOption filter_option = ftxui::MenuOption::Vertical();
     filter_option.on_change = [this] {
@@ -104,15 +115,16 @@ SearchFilesModalContent::SearchFilesModalContent(
     ClipboardController::MakeInput(&filter_value_input_, "file masks", filter_value_option);
 
     context_before_input_component_ = ClipboardController::WithPaste(ftxui::Make<ContextInput>(
-        context_before_, theme_, [this] { ExecuteSearch(); }), false);
+        context_before_, theme_), false);
     context_after_input_component_ = ClipboardController::WithPaste(ftxui::Make<ContextInput>(
-        context_after_, theme_, [this] { ExecuteSearch(); }), false);
+        context_after_, theme_), false);
 
     ftxui::MenuOption directory_option = ftxui::MenuOption::Vertical();
     directory_option.entries_option.transform = [this](const ftxui::EntryState& state) {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
 
-        ftxui::Element row = ftxui::text(state.label);
+        auto row = ftxui::text(state.label) | ftxui::xflex |
+            ftxui::reflect(directory_row_boxes_[static_cast<size_t>(state.index)]);
         if (state.focused || state.active) {
             return row |
                 ftxui::bgcolor(theme.modal_selected_item_bg) |
@@ -124,40 +136,29 @@ SearchFilesModalContent::SearchFilesModalContent(
     directory_menu_ =
         ftxui::Menu(&directory_labels_, &selected_directory_, directory_option);
 
-        directory_list_component_ = ftxui::CatchEvent(
-            directory_menu_,
-            [this](ftxui::Event event) {
-                if (event == ftxui::Event::Character(" ") &&
-                    directory_menu_ &&
-                    directory_menu_->Focused()) {
-                    ToggleSelectedDirectory();
-                return true;
-                    }
-
-                    return false;
-            });
+    directory_list_component_ = ftxui::CatchEvent(directory_menu_, [this](ftxui::Event event) {
+        if (event == ftxui::Event::Character(" ") && directory_menu_->Focused()) {
+            ToggleSelectedDirectory();
+            return true;
+        }
+        return HandleDirectoryMouseEvent(std::move(event));
+    });
 
     toggle_directory_button_ = MakeTextButton("Toggle", [this] { ToggleSelectedDirectory(); });
     all_directories_button_ = MakeTextButton("All", [this] { SelectAllDirectories(); });
     none_directories_button_ = MakeTextButton("None", [this] { ClearDirectorySelection(); });
 
-    tab_footer_buttons_ = {
-        MakeFooterButtons({
-            MakeTextButton("Search File Contents", [this] { ExecuteSearch(); }),
-            MakeTextButton("Search Filenames", [this] { ExecuteSearch(FileSearchTarget::Filename); }),
-        }),
-        MakeFooterButtons({
-            MakeTextButton("Open", [this] { OpenSelectedMatch(); }),
-            MakeTextButton("Copy Text", [this] { CopyResultText(); }),
-            MakeTextButton("Copy Paths", [this] { CopyResultPaths(); }),
-        }),
-        MakeFooterButtons({
-            MakeTextButton("Use Mask", [this] { ApplySelectedFilter(); }),
-            MakeTextButton("Add", [this] { AddFilter(); }),
-            MakeTextButton("Delete", [this] { DeleteFilter(); }),
-            MakeTextButton("Save", [this] { SaveFilters(); }),
-        }),
-    };
+    result_actions_ = ftxui::Container::Horizontal({
+        MakeTextButton("Open", [this] { OpenSelectedMatch(); }),
+        MakeTextButton("Copy Text", [this] { CopyResultText(); }),
+        MakeTextButton("Copy Paths", [this] { CopyResultPaths(); }),
+    });
+    mask_actions_ = ftxui::Container::Horizontal({
+        MakeTextButton("Use Mask", [this] { ApplySelectedFilter(); }),
+        MakeTextButton("Add", [this] { AddFilter(); }),
+        MakeTextButton("Delete", [this] { DeleteFilter(); }),
+        MakeTextButton("Save", [this] { SaveFilters(); }),
+    });
 
     ftxui::MenuOption result_option = ftxui::MenuOption::Vertical();
         result_option.entries_option.transform = [this](const ftxui::EntryState& state) {
@@ -194,50 +195,47 @@ SearchFilesModalContent::SearchFilesModalContent(
             return HandleResultsMouseEvent(std::move(event));
         });
 
-    search_tab_container_ = ftxui::Container::Vertical({
-        ftxui::Container::Horizontal({
-            query_input_,
-            ftxui::Container::Horizontal({
-                search_paste_button_,
-                search_clear_button_,
-            }),
-        }),
-        ftxui::Container::Horizontal({
-            mask_picker_button_,
-            context_before_input_component_,
-            context_after_input_component_,
-        }),
-        ftxui::Container::Horizontal({
-            toggle_directory_button_,
-            all_directories_button_,
-            none_directories_button_,
-        }),
+    auto scope = ftxui::Container::Vertical({
+        mask_picker_button_,
+        context_before_input_component_,
+        context_after_input_component_,
+        toggle_directory_button_,
+        all_directories_button_,
+        none_directories_button_,
         directory_list_component_,
-        tab_footer_buttons_[0],
     });
-
-    results_tab_container_ = ftxui::Container::Vertical({
-        result_list_component_,
-        tab_footer_buttons_[1],
-    });
-
-    filters_tab_container_ = ftxui::Container::Vertical({
+    auto masks = ftxui::Container::Vertical({
+        back_to_scope_button_,
         filter_list_component_,
         filter_name_input_component_,
         filter_value_input_component_,
-        tab_footer_buttons_[2],
+        mask_actions_,
     });
-
-    tab_body_container_ = ftxui::Container::Tab({
-        search_tab_container_,
-        results_tab_container_,
-        filters_tab_container_,
-    }, &selected_tab_);
-
-    container_ = ftxui::Container::Vertical({
-        tab_buttons_,
-        tab_body_container_,
+    auto search = ftxui::Container::Vertical({
+        query_input_,
+        search_target_button_,
+        run_search_button_,
+        history_button_,
+        search_paste_button_,
+        search_clear_button_,
+        ftxui::Container::Tab({
+            ftxui::Maybe(result_list_component_, [this] { return !summary_.matches.empty(); }),
+            ftxui::Maybe(history_list_component_, [this] { return !history_.empty(); }),
+        }, &search_panel_),
+        ftxui::Maybe(result_actions_, [this] {
+            return search_panel_ == Results && !summary_.matches.empty();
+        }),
     });
+    container_ = ftxui::CatchEvent(
+        ftxui::Container::Vertical({
+            options_tab_button_,
+            search_tab_button_,
+            ftxui::Container::Tab({
+                ftxui::Container::Tab({scope, masks}, &options_panel_),
+                search,
+            }, &selected_tab_),
+        }),
+        [this](ftxui::Event event) { return HandleFocusEvent(std::move(event)); });
 }
 
 ftxui::Component SearchFilesModalContent::MakeTextButton(
@@ -254,11 +252,6 @@ ftxui::Component SearchFilesModalContent::MakeTextButton(
     return ftxui::Button(option);
 }
 
-ftxui::Component SearchFilesModalContent::MakeFooterButtons(ftxui::Components buttons) {
-    buttons.push_back(MakeTextButton("Close", on_close_));
-    return ftxui::Container::Horizontal(std::move(buttons));
-}
-
 ftxui::Component SearchFilesModalContent::MakeTabButton(
     std::string label,
     int tab_index) {
@@ -268,11 +261,8 @@ ftxui::Component SearchFilesModalContent::MakeTabButton(
     option.transform = [this, tab_index, label = std::move(label)](const ftxui::EntryState& state) {
         const Theme& theme = theme_ ? *theme_ : FallbackTheme();
         const bool selected = selected_tab_ == tab_index;
-        auto tab = RenderModalTabButton(theme, label, selected);
-        if (state.focused && !selected) {
-            tab |= ftxui::underlined;
-        }
-        return tab;
+        auto tab = RenderModalTabButton(theme, label, selected, state.focused);
+        return state.focused ? tab | ftxui::underlined : tab;
     };
 
     return ftxui::Button(option);
