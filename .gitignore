@@ -13,11 +13,3 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
-
-# AI Agents & Instructions
-.agents/
-ai-instructions.md
-.codex/
-.aider*
-
-.mimocode/
