@@ -1,3 +1,4 @@
+import base64
 import csv
 import os
 from pathlib import Path
@@ -59,14 +60,18 @@ def write_excel_style_fixture(path):
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
                       '<Override PartName="/xl/worksheets/short.xml" '
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                      '<Override PartName="/xl/styles.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
                       '<Override PartName="/xl/strings.xml" '
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
                       '</Types>')
         book.writestr("_rels/.rels", relationships(("root", "officeDocument", "xl/workbook.xml")))
         book.writestr("xl/_rels/workbook.xml.rels", relationships(
             ("rId9", "worksheet", "worksheets/other.xml"), ("rId4", "sharedStrings", "strings.xml"),
-            ("rId8", "worksheet", "/xl/worksheets/input.xml"), ("rId5", "worksheet", "worksheets/short.xml")))
+            ("rId8", "worksheet", "/xl/worksheets/input.xml"), ("rId5", "worksheet", "worksheets/short.xml"),
+            ("styles", "styles", "styles.xml")))
         book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:rel="{OFFICE_RELS}">'
+                      '<workbookPr date1904="1"/>'
                       f'<sheets><sheet name="{LONG_SHEET_NAME}" sheetId="8" rel:id="rId8"/>'
                       '<sheet name="Q" sheetId="9" rel:id="rId5"/>'
                       '<sheet name="Sheet 4" sheetId="12" rel:id="rId9"/></sheets></workbook>')
@@ -78,12 +83,63 @@ def write_excel_style_fixture(path):
                       '<c r="E2" t="b"><v>1</v></c><c r="F2" t="e"><v>#N/A</v></c>'
                       '<c r="G2"><f>21*3</f></c><c r="H2" t="d"><v>2026-12-06</v></c></row></sheetData>'
                       '<mergeCells><mergeCell ref="B2:C2"/></mergeCells></worksheet>')
-        book.writestr("xl/worksheets/short.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData/></worksheet>')
+        book.writestr("xl/styles.xml", f'<styleSheet xmlns="{SHEET_NS}">'
+                      '<numFmts count="1"><numFmt numFmtId="167" formatCode="&quot;ID &quot;000"/></numFmts>'
+                      '<cellXfs count="5"><xf numFmtId="0"/><xf numFmtId="10"/><xf numFmtId="14"/>'
+                      '<xf numFmtId="167"/><xf numFmtId="49"/></cellXfs></styleSheet>')
+        book.writestr("xl/worksheets/short.xml", f'<worksheet xmlns="{SHEET_NS}">'
+                      '<sheetFormatPr defaultRowHeight="15" defaultColWidth="15"/>'
+                      '<cols><col min="1" max="1" width="25.25" customWidth="1"/>'
+                      '<col min="3" max="3" width="10" customWidth="1"/>'
+                      '<col min="4" max="4" style="2"/></cols>'
+                      '<sheetData><row r="1" ht="30" customHeight="1"><c r="A1" s="1"><v>0.125</v></c>'
+                      '<c r="D1"><v>123456</v></c></row>'
+                      '<row r="2"><c r="A2" s="2"><v>1</v></c><c r="B2" s="3"><v>7</v></c>'
+                      '<c r="D2" s="4"/></row><row r="5" ht="42.5" customHeight="1"/>'
+                      '</sheetData></worksheet>')
         book.writestr("xl/worksheets/other.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData>'
                       '<row r="1"><c r="A1" t="inlineStr"><is><t>second tab</t></is></c>'
                       '<c r="B1" t="inlineStr"><is><t>_x005F_x000D_</t></is></c></row>'
                       '<row r="1048576"><c r="XFD1048576"><v>9.75</v></c></row>'
                       '</sheetData></worksheet>')
+
+
+def choose_cell_action(term, point, action):
+    term.click_at(point, button=2)
+    x, y = term.wait_for("Format Cell...")
+    return term.click_at((x, y + {"Cut": -4, "Copy": -3, "Paste": -2, "Format Cell...": 0}[action]))
+
+
+def terminal_clipboard_reply(term, value):
+    encoded = base64.b64encode(value.encode()).decode()
+    term.send(f"{ESC}]52;c;{encoded}{ESC}\\")
+
+
+def check_sheet_formats(path):
+    def tag(name):
+        return f"{{{SHEET_NS}}}{name}"
+
+    with ZipFile(path) as book:
+        sheet = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
+        book_xml = ET.fromstring(book.read("xl/workbook.xml"))
+        assert book_xml.find(tag("workbookPr")).get("date1904") == "1"
+        assert {item.get("min"): float(item.get("width")) for item in sheet.find(tag("cols"))} == {
+            "1": 25.25, "3": 10, "4": 12,
+        }
+        assert {row.get("r"): float(row.get("ht")) for row in sheet.iter(tag("row")) if "ht" in row.attrib} == {
+            "1": 30, "2": 30, "5": 42.5,
+        }
+        styles = ET.fromstring(book.read("xl/styles.xml"))
+        custom = {item.get("numFmtId"): item.get("formatCode") for item in styles.find(tag("numFmts"))}
+        xf = [item.get("numFmtId") for item in styles.find(tag("cellXfs"))]
+        formats = {cell.get("r"): xf[int(cell.get("s"))] for cell in sheet.iter(tag("c")) if "s" in cell.attrib}
+        assert formats["A1"] == "10"
+        assert formats["A2"] == "14"
+        assert formats["B1"] == "7"
+        assert "D1" not in formats
+        assert formats["D2"] == "49"
+        assert custom[formats["B2"]] == '"ID "000'
+        assert custom[formats["C1"]] == '"X"000'
 
 
 def choose_file(term, action, dialog_title, filename):
@@ -124,6 +180,26 @@ def run(binary):
             term.position("[+]")
             term.position("notes.txt")
             term.position("CSV")
+
+            column_a, header_y = term.position(" A ")
+            column_b, _ = term.position(" B ")
+            gutter_edge = column_a - 1
+            for width in (25, 12, 10, 15):
+                term.drag((column_b - 1, header_y), (column_a + width - 1, header_y))
+                column_b, _ = term.position(" B ")
+                column_c, _ = term.position(" C ")
+                assert column_b - column_a == width and column_c - column_b == 15, term.rows
+
+            _, row_two = term.position("Bob, Jr.")
+            term.drag((gutter_edge, row_two + 1), (gutter_edge, row_two + 3))
+            assert term.position('line "two"')[1] == row_two + 1
+            assert term.position("Alice")[1] == row_two + 4
+            term.click_at((column_b + 1, row_two + 2))
+            term.position("B2 │")
+            term.drag((gutter_edge, row_two + 3), (gutter_edge, row_two + 1))
+            assert term.position("Alice")[1] == row_two + 2
+            assert all('line "two"' not in row for row in term.rows), term.rows
+            assert any("* data.CSV" in row for row in term.rows), term.rows
 
             x, y = term.position("=A1")
             term.click_at((x, y))
@@ -292,13 +368,58 @@ def run(binary):
 
         incoming = root / "incoming.xlsx"
         write_excel_style_fixture(incoming)
-        with Terminal(binary, root, incoming, env) as term:
+        with Terminal(binary, root, incoming, dict(env, TEXTLT_TERMINAL_CLIPBOARD="1")) as term:
             term.wait_for("incoming.xlsx | XLSX")
             term.position(f"{VISIBLE_SHEET_NAME}┊  Q  ┊  Sheet 4┊  ")
             term.position("Shared value")
             term.position("42")
             term.position("TRUE")
             term.position("#N/A")
+            term.click("Q  ┊")
+            original = term.wait_for("12.50%")
+            _, row_two = term.position("01-02-04")
+            term.position("ID 007")
+            column_a, header_y = term.position(" A ")
+            column_b, _ = term.position(" B ")
+            column_c, _ = term.position(" C ")
+            column_d, _ = term.position(" D ")
+            column_e, _ = term.position(" E ")
+            assert column_b - column_a == 25 and column_d - column_c == 10
+            term.drag((column_e - 1, header_y), (column_d + 11, header_y))
+            assert term.position(" E ")[0] - column_d == 12
+            term.drag((column_a - 1, row_two + 1), (column_a - 1, row_two + 2))
+
+            output = choose_cell_action(term, original, "Copy")
+            assert base64.b64encode(b"0.125") in output
+            output = choose_cell_action(term, original, "Cut")
+            assert base64.b64encode(b"0.125") in output
+            assert all("12.50%" not in row for row in term.rows), term.rows
+            assert b"52;c;?" in choose_cell_action(term, original, "Paste")
+            terminal_clipboard_reply(term, "0.125")
+            term.wait_for("12.50%")
+
+            cell_b = (column_b + 1, original[1])
+            choose_cell_action(term, cell_b, "Format Cell...")
+            term.wait_for("Cell B1")
+            for label in ("General", "Number", "Currency", "Accounting", "Date", "Time",
+                          "Percentage", "Fraction", "Scientific", "Text", "Custom"):
+                term.position(" " + label)
+            term.click(" Currency")
+            term.click("Apply")
+            assert b"52;c;?" in choose_cell_action(term, cell_b, "Paste")
+            terminal_clipboard_reply(term, "1234.50")
+            term.wait_for("$1,234.50")
+
+            cell_c = (column_c + 1, original[1])
+            choose_cell_action(term, cell_c, "Format Cell...")
+            term.wait_for("Cell C1")
+            term.click(" Custom")
+            term.click("Excel format code")
+            term.send('"X"000')
+            term.click("Apply")
+            assert b"52;c;?" in choose_cell_action(term, cell_c, "Paste")
+            terminal_clipboard_reply(term, "7")
+            term.wait_for("X007")
             x, y = term.position("Sheet 4┊")
             term.click_at((x + len("Sheet 4"), y))
             term.wait_for("second tab")
@@ -309,7 +430,11 @@ def run(binary):
             term.send("\x13")
             saved = read_xlsx(incoming)
             assert list(saved) == [LONG_SHEET_NAME, "Q", "Sheet 4", "Sheet 5"]
-            assert saved["Q"] == {}
+            assert saved["Q"] == {
+                "A1": ("n", "0.125"), "A2": ("n", "1"), "B1": ("n", "1234.50"),
+                "B2": ("n", "7"), "C1": ("n", "7"), "D1": ("n", "123456"), "D2": ("n", None),
+            }
+            check_sheet_formats(incoming)
             assert saved[LONG_SHEET_NAME] == {
                 "B2": ("inlineStr", "Shared value"), "D2": ("n", "42"),
                 "E2": ("b", "1"), "F2": ("e", "#N/A"), "H2": ("d", "2026-12-06"),
@@ -324,6 +449,9 @@ def run(binary):
             choose_file(term, " Open... ", "Open File", incoming.name)
             term.wait_for("incoming.xlsx | XLSX")
             term.wait_for("Shared value")
+            term.click("Q  ┊")
+            term.wait_for("$1,234.50")
+            term.position("X007")
             term.click("Sheet 5")
             term.wait_for("=literal")
 

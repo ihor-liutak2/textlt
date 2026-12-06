@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -12,17 +13,51 @@ constexpr std::string_view kBom = "\xEF\xBB\xBF";
 
 } // namespace
 
-const std::string& Sheet::TextAt(CellAddress address) const {
-    static const std::string empty;
-    const auto cell = cells_.find(address);
-    return cell == cells_.end() ? empty : cell->second.text;
+int SheetAxisSizes::At(size_t index) const {
+    return static_cast<int>(std::clamp(std::round(FileSizeAt(index) / units_per_step_),
+        static_cast<double>(minimum_), static_cast<double>(maximum_)));
 }
 
-void Sheet::SetValue(CellAddress address, Cell cell) {
+bool SheetAxisSizes::Set(size_t index, int size) {
+    size = std::clamp(size, minimum_, maximum_);
+    if (size == At(index)) return false;
+    SetFileSize(index, size * units_per_step_);
+    return true;
+}
+
+double SheetAxisSizes::FileSizeAt(size_t index) const {
+    const auto size = overrides_.find(index);
+    return size == overrides_.end() ? default_size_ : size->second;
+}
+
+void SheetAxisSizes::SetFileSize(size_t index, double size) {
+    if (!std::isfinite(size) || size <= 0) return;
+    overrides_.insert_or_assign(index, size);
+}
+
+void SheetAxisSizes::SetDefaultFileSize(double size) {
+    if (std::isfinite(size) && size > 0) default_size_ = size;
+}
+
+size_t SheetAxisSizes::Extent() const {
+    return overrides_.empty() ? 0 : overrides_.rbegin()->first + 1;
+}
+
+const Cell& Sheet::CellAt(CellAddress address) const {
+    static const Cell empty;
+    const auto cell = cells_.find(address);
+    return cell == cells_.end() ? empty : cell->second;
+}
+
+const std::string& Sheet::TextAt(CellAddress address) const {
+    return CellAt(address).text;
+}
+
+void Sheet::LoadCell(CellAddress address, Cell cell) {
     if (address.row >= kMaxRows || address.column >= kMaxColumns) {
         throw std::runtime_error("Cell is outside the Excel worksheet limits.");
     }
-    if (cell.text.empty()) {
+    if (cell.text.empty() && cell.format.IsGeneral()) {
         cells_.erase(address);
     } else {
         cells_.insert_or_assign(address, std::move(cell));
@@ -31,9 +66,32 @@ void Sheet::SetValue(CellAddress address, Cell cell) {
     column_count_ = std::max(column_count_, address.column + 1);
 }
 
-bool Sheet::SetCell(CellAddress address, std::string text) {
-    if (TextAt(address) == text) return false;
-    SetValue(address, {std::move(text)});
+bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
+    const auto& original = CellAt(address);
+    if (original.text == text) return false;
+    Cell cell{std::move(text), Cell::Kind::Text, original.format};
+    if (!cell.format.IsGeneral() || original.kind == Cell::Kind::Number) {
+        if (auto number = ParseCellNumber(cell.text, cell.format, date1904)) {
+            cell.kind = Cell::Kind::Number;
+            cell.text = std::move(*number);
+        }
+    }
+    LoadCell(address, std::move(cell));
+    dirty = true;
+    return true;
+}
+
+bool Sheet::SetCellFormat(CellAddress address, NumberFormat format, bool date1904) {
+    Cell cell = CellAt(address);
+    if (cell.format == format) return false;
+    cell.format = std::move(format);
+    if (cell.kind == Cell::Kind::Text && !cell.format.IsGeneral()) {
+        if (auto number = ParseCellNumber(cell.text, cell.format, date1904)) {
+            cell.kind = Cell::Kind::Number;
+            cell.text = std::move(*number);
+        }
+    }
+    LoadCell(address, std::move(cell));
     dirty = true;
     return true;
 }
@@ -74,7 +132,7 @@ Sheet CsvCodec::Decode(std::string_view input) {
     std::string field;
 
     auto finish_field = [&] {
-        result.SetValue(address, {std::move(field)});
+        result.LoadCell(address, {std::move(field)});
         ++address.column;
         field.clear();
         state = State::Start;

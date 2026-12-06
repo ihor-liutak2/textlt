@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include "sheet/cell_number_format.hpp"
+
 namespace textlt {
 
 struct CellAddress {
@@ -21,15 +23,38 @@ struct Cell {
     enum class Kind { Text, Number, Boolean, Error, Date };
     std::string text;
     Kind kind = Kind::Text;
+    NumberFormat format{};
 };
 
-class CsvCodec;
-class XlsxCodec;
+class SheetAxisSizes {
+public:
+    SheetAxisSizes(double default_size, int minimum, int maximum, double units_per_step = 1)
+        : default_size_(default_size), minimum_(minimum), maximum_(maximum), units_per_step_(units_per_step) {}
+
+    int At(size_t index) const;
+    bool Set(size_t index, int size);
+    double FileSizeAt(size_t index) const;
+    void SetFileSize(size_t index, double size);
+    double DefaultFileSize() const { return default_size_; }
+    void SetDefaultFileSize(double size);
+    const std::map<size_t, double>& Overrides() const { return overrides_; }
+    size_t Extent() const;
+
+private:
+    double default_size_;
+    int minimum_;
+    int maximum_;
+    double units_per_step_;
+    std::map<size_t, double> overrides_;
+};
 
 class Sheet {
 public:
     const std::string& TextAt(CellAddress address) const;
-    bool SetCell(CellAddress address, std::string text);
+    const Cell& CellAt(CellAddress address) const;
+    bool SetCell(CellAddress address, std::string text, bool date1904 = false);
+    bool SetCellFormat(CellAddress address, NumberFormat format, bool date1904);
+    void LoadCell(CellAddress address, Cell cell);
     static constexpr size_t kMaxRows = 1'048'576;
     static constexpr size_t kMaxColumns = 16'384;
 
@@ -39,13 +64,13 @@ public:
 
     std::string name = "Sheet 1";
     CellAddress cursor;
+    // File dimensions are measured in Excel points for rows and character units for columns.
+    SheetAxisSizes row_heights{15, 1, 27, 15};
+    SheetAxisSizes column_widths{15, 4, 255};
+    bool has_default_column_width = true;
     bool dirty = false;
 
 private:
-    friend class CsvCodec;
-    friend class XlsxCodec;
-
-    void SetValue(CellAddress address, Cell cell);
     std::map<CellAddress, Cell> cells_;
     size_t row_count_ = 0;
     size_t column_count_ = 0;
@@ -62,6 +87,7 @@ public:
     size_t SheetCount() const { return sheets_.size(); }
     size_t AddSheet();
     void MarkSaved();
+    bool date1904 = false;
 
 private:
     std::vector<Sheet> sheets_ = {Sheet{}};

@@ -368,9 +368,11 @@ add_executable(textlt
   src/theme.cpp
   src/file_manager.cpp
   src/sheet/spreadsheet_session.cpp
+  src/sheet/cell_number_format.cpp
   src/sheet/xlsx_codec.cpp
   src/sheet/spreadsheet_component.cpp
   src/sheet/spreadsheet_view_settings.cpp
+  src/sheet/spreadsheet_cell_format.cpp
   src/search_in_files.cpp
 )
 

@@ -43,6 +43,7 @@
 #include "modals/modal_tts.hpp"
 #include "modals/modal_view_layout.hpp"
 #include "sheet/spreadsheet_component.hpp"
+#include "sheet/spreadsheet_cell_format.hpp"
 #include "sheet/spreadsheet_view_settings.hpp"
 #include "modals/modal_distraction_options.hpp"
 #include "modals/modal_theme_colors.hpp"
@@ -131,6 +132,7 @@ private:
         TextStatistics,
         JsonTools,
         SpreadsheetViewSettings,
+        SpreadsheetCellFormat,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -260,6 +262,10 @@ private:
     void CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
     void OpenSpreadsheetViewSettings();
     void CloseSpreadsheetViewSettings();
+    void OpenSpreadsheetCellFormat();
+    void CloseSpreadsheetCellFormat();
+    void CopySpreadsheetCell(bool cut);
+    void PasteSpreadsheetCell();
     size_t VisibleEditorPaneCount() const;
     std::string EditorLayoutModeLabel(EditorLayoutMode mode) const;
     int EditorLayoutModeIndex() const;
@@ -549,6 +555,7 @@ private:
     TtsModal tts_modal_;
     ViewLayoutModal view_layout_modal_;
     SpreadsheetViewSettingsModal spreadsheet_view_settings_;
+    SpreadsheetCellFormatModal spreadsheet_cell_format_;
     DistractionOptionsModal distraction_options_modal_;
     QuickAiModal quick_ai_modal_;
     AiSettingsModal ai_settings_modal_;

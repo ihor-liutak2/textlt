@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -21,12 +23,18 @@ public:
     void Bind(std::shared_ptr<DocumentSession> document);
     void CommitEdit();
     void PasteText(std::string text);
+    bool SelectCellAt(int x, int y);
+    const std::string& SelectedCellText();
+    NumberFormat SelectedCellFormat();
+    void ApplyCellFormat(NumberFormat format);
+    void ClearSelectedCell();
+    std::function<void(std::string)> CellPasteTarget() const;
     bool Edits(const DocumentSession* document) const;
     SpreadsheetViewOptions ViewOptions() const { return options_; }
     void SetViewOptions(SpreadsheetViewOptions options) { options_ = options; }
     std::string AddressLabel() const;
     const ftxui::Box& Bounds() const { return bounds_; }
-    bool IsDraggingScrollbar() const { return static_cast<bool>(scrollbar_drag_); }
+    bool HasMouseDrag() const { return scrollbar_drag_ || resize_drag_; }
 
     bool Focusable() const override { return true; }
     bool OnEvent(ftxui::Event event) override;
@@ -44,6 +52,21 @@ private:
         size_t scroll_columns = 0;
         bool follow_selection = true;
     };
+    struct GridSpan {
+        size_t index;
+        int first;
+        int last;
+        bool complete;
+
+        bool Contains(int coordinate) const { return coordinate >= first && coordinate <= last; }
+    };
+    struct ResizeDrag {
+        bool column;
+        size_t index;
+        int start;
+        int initial_size;
+        ftxui::CapturedMouse capture;
+    };
     struct Scrollbar {
         ftxui::Box box{0, -1, 0, -1};
         ScrollbarMetrics metrics{0, 0, 0};
@@ -51,12 +74,13 @@ private:
 
     ftxui::Element OnRender() override;
     Sheet& CurrentSheet();
-    int GridRowStep() const { return options_.horizontal_gridlines ? 2 : 1; }
+    int RowResizeEdge(const GridSpan& row) const;
     void SelectSheet(size_t index);
     bool HandleSheetTabs(int x, int y);
+    bool SelectGridPosition(int x, int y, bool allow_headers);
     void BeginEdit();
-    void KeepSelectionVisible();
     void MoveSelection(int rows, int columns);
+    bool HandleResizeMouse(const ftxui::Event& event);
     bool HandleScrollbarMouse(const ftxui::Event& event);
     bool HandleMouse(ftxui::Event event);
 
@@ -81,6 +105,9 @@ private:
     CellAddress draft_address_;
     ftxui::Box bounds_;
     ftxui::Box grid_box_;
+    std::vector<GridSpan> grid_rows_;
+    std::vector<GridSpan> grid_columns_;
+    std::optional<ResizeDrag> resize_drag_;
     ftxui::Box input_box_;
     Scrollbar vertical_scrollbar_;
     Scrollbar horizontal_scrollbar_;

@@ -241,6 +241,10 @@ void TextltApp::InitializeCommands() {
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
     add("sheet.view_settings", "Spreadsheet View Settings", "Options", "",
         [this] { OpenSpreadsheetViewSettings(); });
+    add("sheet.format_cell", "Format Cell...", "Spreadsheet", "", [this] { OpenSpreadsheetCellFormat(); });
+    add("sheet.copy", "Copy", "Spreadsheet", "", [this] { CopySpreadsheetCell(false); });
+    add("sheet.cut", "Cut", "Spreadsheet", "", [this] { CopySpreadsheetCell(true); });
+    add("sheet.paste", "Paste", "Spreadsheet", "", [this] { PasteSpreadsheetCell(); });
     add("distraction.open_options", "Distraction Mode", "Options", "", [this] { CommandDistractionOpenOptions(); });
     add("distraction.enter", "Enter Distraction Mode", "Options", "", [this] { CommandDistractionEnter(); });
     add("distraction.exit", "Exit Distraction Mode", "Options", "", [this] { CommandDistractionExit(); });

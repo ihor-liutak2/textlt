@@ -23,6 +23,26 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
     const size_t pane_count = VisibleEditorPaneCount();
     size_t pane = 0;
     for (; pane < pane_count; ++pane) {
+        if (document_pane_kinds_[pane] == 1) {
+            const auto& sheet = spreadsheet_panes_[pane];
+            if (!sheet->SelectCellAt(x, y)) continue;
+            SetActiveEditorPane(pane);
+            if (find_panel_focus_) {
+                find_panel_focus_ = false;
+                find_replace_panel_->SetFocused(false);
+            }
+            const auto document = ActiveSessionPtr();
+            const bool editable = document && !document->read_only;
+            const bool has_text = !sheet->SelectedCellText().empty();
+            editor_context_menu_.Open(x, y, {
+                {"sheet.cut", "Cut", editable && has_text},
+                {"sheet.copy", "Copy", has_text},
+                {"sheet.paste", "Paste", editable},
+                {},
+                {"sheet.format_cell", "Format Cell...", editable},
+            });
+            return true;
+        }
         const auto* viewport = document_workspace_.PaneViewport(pane);
         if (viewport && viewport->Box().Contain(x, y)) break;
     }
@@ -67,6 +87,47 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
         item("file.copy_path", HasFilePath(*document)),
     });
     return true;
+}
+
+void TextltApp::OpenSpreadsheetCellFormat() {
+    const auto sheet = ActiveSpreadsheet();
+    const auto document = ActiveSessionPtr();
+    if (!sheet || !document || document->read_only) return;
+    CommitSpreadsheetEdits(document.get());
+    SetActiveLayer(UiLayer::SpreadsheetCellFormat);
+    spreadsheet_cell_format_.Open(sheet->SelectedCellFormat(), sheet->AddressLabel());
+}
+
+void TextltApp::CloseSpreadsheetCellFormat() {
+    spreadsheet_cell_format_.Close();
+    FocusEditor();
+}
+
+void TextltApp::CopySpreadsheetCell(bool cut) {
+    const auto sheet = ActiveSpreadsheet();
+    const auto document = ActiveSessionPtr();
+    if (!sheet || !document || (cut && document->read_only)) return;
+    CommitSpreadsheetEdits(document.get());
+    if (!clipboard_controller_.WriteText(sheet->SelectedCellText())) {
+        NotifyError(ClipboardController::kWriteFailed);
+        return;
+    }
+    if (cut) sheet->ClearSelectedCell();
+}
+
+void TextltApp::PasteSpreadsheetCell() {
+    const auto sheet = ActiveSpreadsheet();
+    const auto document = ActiveSessionPtr();
+    if (!sheet || !document || document->read_only) return;
+    CommitSpreadsheetEdits(document.get());
+    clipboard_controller_.ReadText([this, paste = sheet->CellPasteTarget()](std::optional<std::string> text) {
+        if (text && !text->empty()) {
+            paste(std::move(*text));
+        } else {
+            active_action_ = text ? "Clipboard has no text." : "Could not read the clipboard.";
+        }
+        screen_.PostEvent(ftxui::Event::Custom);
+    });
 }
 
 void TextltApp::CommandEditChangeCase(transform::CaseMode mode) {

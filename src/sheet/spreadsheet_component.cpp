@@ -17,7 +17,6 @@ namespace {
 using namespace ftxui;
 
 constexpr int kRowLabelWidth = 7;
-constexpr int kCellWidth = 15;
 constexpr int kMinSheetNameWidth = 3;
 constexpr int kMaxSheetNameWidth = 25;
 constexpr int kSheetTabGap = 2;
@@ -54,6 +53,40 @@ std::string DisplayText(std::string_view value, int width) {
     return VisibleLabel(first_line, 0, width);
 }
 
+std::vector<std::string> WrapCellText(std::string_view value, int width, int height) {
+    std::vector<std::string> lines;
+    if (width <= 0) return lines;
+
+    // Limit rendering work to the part of the text that can reach the viewport.
+    std::string preview(value.substr(0, 4 * (width + 1) * height));
+    for (char& byte : preview) {
+        const auto character = static_cast<unsigned char>(byte);
+        if ((character < 32 && byte != '\r' && byte != '\n') || character == 127) byte = ' ';
+    }
+
+    std::string_view remaining = preview;
+    while (true) {
+        lines.emplace_back();
+        int used = 0;
+        const auto newline = remaining.find_first_of("\r\n");
+        for (const auto& glyph : Utf8ToGlyphs(remaining.substr(0, newline))) {
+            if (glyph.empty()) continue; // Padding for a wide glyph.
+            const int glyph_width = string_width(glyph);
+            if (glyph_width > width) continue;
+            if (used + glyph_width > width) {
+                if (static_cast<int>(lines.size()) == height) return lines;
+                lines.emplace_back();
+                used = 0;
+            }
+            lines.back() += glyph;
+            used += glyph_width;
+        }
+        if (newline == remaining.npos || static_cast<int>(lines.size()) == height) return lines;
+        const bool crlf = remaining.substr(newline, 2) == "\r\n";
+        remaining.remove_prefix(newline + (crlf ? 2 : 1));
+    }
+}
+
 size_t Shift(size_t position, int amount) {
     if (amount < 0) return position - std::min(position, static_cast<size_t>(-amount));
     return position + static_cast<size_t>(amount);
@@ -80,6 +113,10 @@ private:
         Node::SetBox(box);
         children_.clear();
         auto& component = component_;
+        auto& rows = component.grid_rows_;
+        auto& columns = component.grid_columns_;
+        rows.clear();
+        columns.clear();
         component.vertical_scrollbar_ = {};
         component.horizontal_scrollbar_ = {};
         component.grid_box_ = box;
@@ -87,63 +124,116 @@ private:
 
         auto& view = component.viewport_;
         const auto& sheet = component.CurrentSheet();
-        const int row_step = component.GridRowStep();
+        const int row_gap = component.options_.horizontal_gridlines ? 1 : 0;
         const int height = box.y_max - box.y_min + 1;
         const int pane_width = BoxWidth(box);
-        const bool show_vertical = pane_width > kRowLabelWidth + 2 && height > row_step;
-        const bool show_horizontal = pane_width > kRowLabelWidth + 2 && height > row_step + 1;
+        const bool show_vertical = pane_width > kRowLabelWidth + 2 && height > 1 + row_gap;
+        const bool show_horizontal = pane_width > kRowLabelWidth + 2 && height > 2 + row_gap;
         const Box grid{box.x_min, box.x_max - static_cast<int>(show_vertical), box.y_min,
             box.y_max - static_cast<int>(show_horizontal)};
         component.grid_box_ = grid;
-        const int width = BoxWidth(grid);
-        view.visible_rows = static_cast<size_t>(std::max(1, (grid.y_max - grid.y_min) / row_step));
-        view.visible_columns = static_cast<size_t>(
-            std::max(1, (width - kRowLabelWidth) / kCellWidth));
-        if (view.follow_selection) component.KeepSelectionVisible();
-        view.first_row = std::min(view.first_row, Sheet::kMaxRows - std::min(view.visible_rows, Sheet::kMaxRows));
-        view.first_column = std::min(view.first_column,
-            Sheet::kMaxColumns - std::min(view.visible_columns, Sheet::kMaxColumns));
+        const int row_start = grid.y_min + 1 + row_gap;
+        const int column_start = grid.x_min + kRowLabelWidth;
+        const int row_space = grid.y_max - row_start + 1;
+        const int column_space = grid.x_max - column_start + 1;
 
-        for (int y = grid.y_min; y <= grid.y_max; ++y) {
-            const int offset = y - grid.y_min;
-            if (offset % row_step != 0) {
-                if (y < grid.y_max) AddRule(grid, y, width);
-                continue;
-            }
+        LayoutAxis(rows, row_start, row_space, sheet.row_heights, row_gap, Sheet::kMaxRows,
+            view.first_row, view.follow_selection ? view.selected.row : view.first_row);
+        LayoutAxis(columns, column_start, column_space, sheet.column_widths, 0, Sheet::kMaxColumns,
+            view.first_column, view.follow_selection ? view.selected.column : view.first_column);
+        view.visible_rows = VisibleCount(rows);
+        view.visible_columns = VisibleCount(columns);
 
-            const bool header = offset == 0;
-            const size_t row = header ? 0 : view.first_row + static_cast<size_t>(offset / row_step - 1);
-            if (row >= Sheet::kMaxRows) break;
-            AddCell(grid.x_min, y, std::min(kRowLabelWidth, width),
-                header ? "" : std::to_string(row + 1), true, false);
-            for (int x = grid.x_min + kRowLabelWidth; x <= grid.x_max; x += kCellWidth) {
-                const size_t column = view.first_column +
-                    static_cast<size_t>((x - grid.x_min - kRowLabelWidth) / kCellWidth);
-                if (column >= Sheet::kMaxColumns) break;
-                const bool selected = !header && row == view.selected.row && column == view.selected.column;
-                const auto label = header ? ColumnLabel(column) : DisplayText(sheet.TextAt({row, column}), kCellWidth - 3);
-                AddCell(x, y, std::min(kCellWidth, grid.x_max - x + 1), label, header, selected);
+        const int gutter_width = std::min(kRowLabelWidth, BoxWidth(grid));
+        AddCell(grid.x_min, grid.y_min, gutter_width, "", true, false);
+        for (const auto& column : columns) {
+            AddCell(column.first, grid.y_min, column.last - column.first + 1,
+                ColumnLabel(column.index), true, false, true);
+        }
+        if (row_gap && grid.y_min < grid.y_max) AddRule(grid, grid.y_min + 1, gutter_width);
+
+        for (const auto& row : rows) {
+            const int resize_edge = component.RowResizeEdge(row);
+            for (int y = row.first; y <= row.last; ++y) {
+                AddCell(grid.x_min, y, gutter_width, y == row.first ? std::to_string(row.index + 1) : "",
+                    true, false, y == resize_edge);
             }
+            const bool multiline = sheet.row_heights.At(row.index) > 1;
+            for (const auto& column : columns) {
+                const int width = column.last - column.first + 1;
+                const int text_width = std::max(0, width - 3);
+                const auto& cell = sheet.CellAt({row.index, column.index});
+                auto formatted = DisplayCellValue(cell, component.document_->spreadsheet->date1904);
+                if (formatted && !formatted->empty() && FormatCategory(cell.format) == NumberFormatCategory::Accounting) {
+                    const int padding = std::max(0, text_width - string_width(*formatted));
+                    formatted->insert(formatted->front() == '$' ? 1 : 0, static_cast<size_t>(padding), ' ');
+                }
+                const std::string_view value = formatted ? *formatted : cell.text;
+                const bool selected = row.index == view.selected.row && column.index == view.selected.column;
+                if (!multiline) {
+                    AddCell(column.first, row.first, width, DisplayText(value, text_width), false, selected);
+                    continue;
+                }
+                const auto lines = WrapCellText(value, text_width, row.last - row.first + 1);
+                for (int y = row.first; y <= row.last; ++y) {
+                    const auto line = static_cast<size_t>(y - row.first);
+                    AddCell(column.first, y, width, line < lines.size() ? lines[line] : "", false, selected);
+                }
+            }
+            if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width);
         }
 
-        // Grow the scroll range with navigation or data without allocating empty cells.
         view.scroll_rows = std::min(Sheet::kMaxRows, std::max({view.scroll_rows, sheet.RowCount(),
-            view.selected.row + 1, view.first_row + view.visible_rows, 2 * view.visible_rows}));
+            sheet.row_heights.Extent(), view.selected.row + 1, view.first_row + view.visible_rows,
+            2 * view.visible_rows}));
         view.scroll_columns = std::min(Sheet::kMaxColumns, std::max({view.scroll_columns, sheet.ColumnCount(),
-            view.selected.column + 1, view.first_column + view.visible_columns, 2 * view.visible_columns}));
+            sheet.column_widths.Extent(), view.selected.column + 1, view.first_column + view.visible_columns,
+            2 * view.visible_columns}));
         if (show_vertical) {
             const Box track{box.x_max, box.x_max, grid.y_min + 1, grid.y_max};
+            const auto last_page = FitStart(0, view.scroll_rows - 1, row_space, sheet.row_heights, row_gap);
             component.vertical_scrollbar_ = {track, ScrollbarMetrics(track.y_max - track.y_min + 1,
-                ScrollbarUnits(view.visible_rows), ScrollbarUnits(view.scroll_rows), ScrollbarUnits(view.first_row))};
+                ScrollbarUnits(view.visible_rows), ScrollbarUnits(last_page + view.visible_rows),
+                ScrollbarUnits(view.first_row))};
             AddScrollbar(component.vertical_scrollbar_, false);
         }
         if (show_horizontal) {
-            const Box track{grid.x_min + kRowLabelWidth, grid.x_max, box.y_max, box.y_max};
+            const Box track{column_start, grid.x_max, box.y_max, box.y_max};
+            const auto last_page = FitStart(0, view.scroll_columns - 1, column_space, sheet.column_widths, 0);
             component.horizontal_scrollbar_ = {track, ScrollbarMetrics(BoxWidth(track),
-                ScrollbarUnits(view.visible_columns), ScrollbarUnits(view.scroll_columns),
+                ScrollbarUnits(view.visible_columns), ScrollbarUnits(last_page + view.visible_columns),
                 ScrollbarUnits(view.first_column))};
             AddScrollbar(component.horizontal_scrollbar_, true);
         }
+    }
+
+    static size_t FitStart(size_t first, size_t last, int space, const SheetAxisSizes& sizes, int gap) {
+        space -= sizes.At(last);
+        while (last > first) {
+            const int previous = sizes.At(last - 1) + gap;
+            if (previous > space) break;
+            space -= previous;
+            --last;
+        }
+        return last;
+    }
+
+    static void LayoutAxis(std::vector<GridSpan>& spans, int start, int space, const SheetAxisSizes& sizes,
+        int gap, size_t limit, size_t& first, size_t selection) {
+        if (space <= 0) return;
+        selection = std::min(selection, limit - 1);
+        first = std::min(FitStart(std::min(first, selection), selection, space, sizes, gap),
+            FitStart(0, limit - 1, space, sizes, gap));
+        for (size_t index = first; index < limit && space > 0; ++index) {
+            const int size = sizes.At(index);
+            spans.push_back({index, start, start + std::min(size, space) - 1, size <= space});
+            start += size + gap;
+            space -= size + gap;
+        }
+    }
+
+    static size_t VisibleCount(const std::vector<GridSpan>& spans) {
+        return std::max<size_t>(1, spans.size() - static_cast<size_t>(!spans.empty() && !spans.back().complete));
     }
 
     void AddScrollbar(const Scrollbar& scrollbar, bool horizontal) {
@@ -161,15 +251,18 @@ private:
         }
     }
 
-    void AddRule(Box box, int y, int width) {
+    void AddRule(Box box, int y, int gutter_width) {
         const auto& options = component_.options_;
         const char* rule_segment = options.dotted_gridlines ? "┄" : "─";
         const char* junction = options.dotted_gridlines ? "·" : "┼";
+        const auto& columns = component_.grid_columns_;
+        auto column = columns.begin();
         std::string line;
-        for (int offset = 0; offset < width; ++offset) {
-            const bool intersection = options.vertical_gridlines &&
-                offset >= kRowLabelWidth - 1 && (offset - kRowLabelWidth + 1) % kCellWidth == 0;
-            line += intersection ? junction : rule_segment;
+        for (int x = box.x_min; x <= box.x_max; ++x) {
+            const bool column_end = column != columns.end() && x == column->last;
+            const bool gutter_end = x == box.x_min + gutter_width - 1;
+            line += options.vertical_gridlines && (gutter_end || column_end) ? junction : rule_segment;
+            if (column_end) ++column;
         }
         auto rule = text(line) | color(component_.theme_.gutter);
         rule->ComputeRequirement();
@@ -177,12 +270,13 @@ private:
         children_.push_back(std::move(rule));
     }
 
-    void AddCell(int x, int y, int width, const std::string& value, bool header, bool selected) {
+    void AddCell(int x, int y, int width, const std::string& value, bool header, bool selected,
+        bool edge_handle = false) {
         const auto& theme = component_.theme_;
-        const bool separator = component_.options_.vertical_gridlines && width > 1;
+        const bool separator = edge_handle || (component_.options_.vertical_gridlines && width > 1);
         const int content_width = width - static_cast<int>(separator);
         const auto label = VisibleLabel(value, 0, std::max(0, content_width - 1));
-        std::string caption = " " + label;
+        std::string caption = content_width > 0 ? " " + label : "";
         caption.append(std::max(0, content_width - ftxui::string_width(caption)), ' ');
         auto content = text(caption);
         if (selected) {
@@ -330,6 +424,7 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
     }
     CommitEdit();
     scrollbar_drag_.reset();
+    resize_drag_.reset();
     document_ = std::move(document);
     viewport_ = {};
     bounds_ = {};
@@ -383,6 +478,7 @@ Sheet& SpreadsheetComponent::CurrentSheet() {
 void SpreadsheetComponent::SelectSheet(size_t index) {
     CommitEdit();
     scrollbar_drag_.reset();
+    resize_drag_.reset();
     active_sheet_ = index;
     viewport_ = {};
     const auto cursor = CurrentSheet().cursor;
@@ -418,7 +514,6 @@ bool SpreadsheetComponent::HandleSheetTabs(int x, int y) {
 void SpreadsheetComponent::BeginEdit() {
     if (document_->read_only || editing_) return;
     viewport_.follow_selection = true;
-    KeepSelectionVisible();
     draft_ = CurrentSheet().TextAt(viewport_.selected);
     original_ = draft_;
     draft_address_ = viewport_.selected;
@@ -430,7 +525,7 @@ void SpreadsheetComponent::BeginEdit() {
 void SpreadsheetComponent::CommitEdit() {
     if (!editing_) return;
     if (!document_->read_only && draft_ != original_ &&
-        CurrentSheet().SetCell(draft_address_, std::move(draft_))) {
+        CurrentSheet().SetCell(draft_address_, std::move(draft_), document_->spreadsheet->date1904)) {
         document_->is_dirty = true;
         if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
             reveal_active_sheet_ = true;
@@ -439,25 +534,56 @@ void SpreadsheetComponent::CommitEdit() {
     editing_ = false;
 }
 
-void SpreadsheetComponent::KeepSelectionVisible() {
-    auto& view = viewport_;
-    if (view.selected.row < view.first_row) view.first_row = view.selected.row;
-    if (view.selected.row - view.first_row >= view.visible_rows) {
-        view.first_row = view.selected.row - view.visible_rows + 1;
-    }
-    if (view.selected.column < view.first_column) view.first_column = view.selected.column;
-    if (view.selected.column - view.first_column >= view.visible_columns) {
-        view.first_column = view.selected.column - view.visible_columns + 1;
-    }
-}
-
 void SpreadsheetComponent::MoveSelection(int rows, int columns) {
     auto& address = viewport_.selected;
     address.row = std::min(Shift(address.row, rows), Sheet::kMaxRows - 1);
     address.column = std::min(Shift(address.column, columns), Sheet::kMaxColumns - 1);
     viewport_.follow_selection = true;
-    KeepSelectionVisible();
     CurrentSheet().cursor = address;
+}
+
+int SpreadsheetComponent::RowResizeEdge(const GridSpan& row) const {
+    return row.last + static_cast<int>(options_.horizontal_gridlines && row.last < grid_box_.y_max);
+}
+
+bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
+    const auto mouse = Event(event).mouse();
+    auto& sheet = CurrentSheet();
+    if (resize_drag_) {
+        const auto& drag = *resize_drag_;
+        if (mouse.motion == Mouse::Moved || mouse.motion == Mouse::Released) {
+            auto& sizes = drag.column ? sheet.column_widths : sheet.row_heights;
+            const int position = drag.column ? mouse.x : mouse.y;
+            if (sizes.Set(drag.index, drag.initial_size + (position - drag.start))) {
+                sheet.dirty = true;
+                document_->is_dirty = true;
+            }
+        }
+        if (mouse.motion == Mouse::Released) resize_drag_.reset();
+        return true;
+    }
+
+    if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed ||
+        !grid_box_.Contain(mouse.x, mouse.y)) return false;
+    const bool column = mouse.y == grid_box_.y_min;
+    const bool row = mouse.x < grid_box_.x_min + kRowLabelWidth;
+    if (document_->read_only || (!column && !row)) return false;
+
+    const auto& spans = column ? grid_columns_ : grid_rows_;
+    const auto span = std::find_if(spans.begin(), spans.end(), [&](const GridSpan& span) {
+        return column ? mouse.x == span.last : mouse.y == RowResizeEdge(span) &&
+            (options_.horizontal_gridlines || mouse.x == std::min(grid_box_.x_max, grid_box_.x_min + kRowLabelWidth - 1));
+    });
+    if (span == spans.end()) return false;
+    auto capture = CaptureMouse(event);
+    if (!capture) return false;
+
+    CommitEdit();
+    viewport_.follow_selection = false;
+    const auto& sizes = column ? sheet.column_widths : sheet.row_heights;
+    resize_drag_ = ResizeDrag{column, span->index, column ? mouse.x : mouse.y,
+        sizes.At(span->index), std::move(capture)};
+    return true;
 }
 
 bool SpreadsheetComponent::HandleScrollbarMouse(const Event& event) {
@@ -503,7 +629,7 @@ bool SpreadsheetComponent::HandleScrollbarMouse(const Event& event) {
 
 bool SpreadsheetComponent::HandleMouse(Event event) {
     const auto& mouse = event.mouse();
-    if (HandleScrollbarMouse(event)) return true;
+    if (HandleResizeMouse(event) || HandleScrollbarMouse(event)) return true;
     if (!bounds_.Contain(mouse.x, mouse.y)) return false;
     const bool vertical_wheel = mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelDown;
     const bool horizontal_wheel = mouse.button == Mouse::WheelLeft || mouse.button == Mouse::WheelRight;
@@ -525,26 +651,66 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
         return true;
     }
 
-    const int row_offset = mouse.y - grid_box_.y_min;
-    const int row_step = GridRowStep();
-    if (!grid_box_.Contain(mouse.x, mouse.y) || row_offset % row_step != 0) return true;
+    SelectGridPosition(mouse.x, mouse.y, true);
+    return true;
+}
 
-    const int column_offset = mouse.x - grid_box_.x_min - kRowLabelWidth;
-    if (row_offset == 0 && column_offset < 0) return true;
+bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool allow_headers) {
+    if (!grid_box_.Contain(x, y)) return false;
+    const auto column = std::find_if(grid_columns_.begin(), grid_columns_.end(),
+        [&](const GridSpan& span) { return span.Contains(x); });
+    const auto row = std::find_if(grid_rows_.begin(), grid_rows_.end(),
+        [&](const GridSpan& span) { return span.Contains(y); });
+    if (!allow_headers && (column == grid_columns_.end() || row == grid_rows_.end())) return false;
+    const bool column_header = y == grid_box_.y_min && column != grid_columns_.end();
+    if (!column_header && row == grid_rows_.end()) return false;
 
     CommitEdit();
-    if (row_offset > 0) {
-        viewport_.selected.row = std::min(Sheet::kMaxRows - 1,
-            viewport_.first_row + static_cast<size_t>(row_offset / row_step - 1));
-    }
-    if (column_offset >= 0) {
-        const auto column = viewport_.first_column + static_cast<size_t>(column_offset / kCellWidth);
-        if (column < Sheet::kMaxColumns) viewport_.selected.column = column;
-    }
+    if (row != grid_rows_.end()) viewport_.selected.row = row->index;
+    if (column != grid_columns_.end()) viewport_.selected.column = column->index;
     viewport_.follow_selection = true;
-    KeepSelectionVisible();
     CurrentSheet().cursor = viewport_.selected;
     return true;
+}
+
+bool SpreadsheetComponent::SelectCellAt(int x, int y) {
+    return document_ && SelectGridPosition(x, y, false);
+}
+
+const std::string& SpreadsheetComponent::SelectedCellText() {
+    return CurrentSheet().TextAt(viewport_.selected);
+}
+
+NumberFormat SpreadsheetComponent::SelectedCellFormat() {
+    return CurrentSheet().CellAt(viewport_.selected).format;
+}
+
+void SpreadsheetComponent::ApplyCellFormat(NumberFormat format) {
+    if (!document_ || document_->read_only) return;
+    CommitEdit();
+    if (CurrentSheet().SetCellFormat(viewport_.selected, std::move(format), document_->spreadsheet->date1904)) {
+        document_->is_dirty = true;
+        reveal_active_sheet_ = true;
+    }
+}
+
+void SpreadsheetComponent::ClearSelectedCell() {
+    if (document_ && !document_->read_only && CurrentSheet().SetCell(viewport_.selected, {})) {
+        document_->is_dirty = true;
+        reveal_active_sheet_ = true;
+    }
+}
+
+std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
+    return [document = std::weak_ptr<DocumentSession>(document_), sheet = active_sheet_,
+        address = viewport_.selected](std::string text) {
+        const auto session = document.lock();
+        if (!session || session->read_only || !session->spreadsheet || sheet >= session->spreadsheet->SheetCount()) return;
+        auto& workbook = *session->spreadsheet;
+        if (workbook.At(sheet).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
+            session->is_dirty = true;
+        }
+    };
 }
 
 bool SpreadsheetComponent::OnEvent(Event event) {
@@ -573,7 +739,7 @@ bool SpreadsheetComponent::OnEvent(Event event) {
     else if (event == Event::PageDown) MoveSelection(static_cast<int>(viewport_.visible_rows), 0);
     else if (event == Event::Return) BeginEdit();
     else if (event == Event::Delete && !document_->read_only) {
-        if (CurrentSheet().SetCell(viewport_.selected, {})) document_->is_dirty = true;
+        ClearSelectedCell();
     } else if (event.is_character() && !document_->read_only) {
         BeginEdit();
         draft_ = event.character();

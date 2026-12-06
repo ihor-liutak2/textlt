@@ -4,9 +4,11 @@
 #include <archive_entry.h>
 #include <pugixml.hpp>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -27,6 +29,7 @@ constexpr char kSheetNamespace[] = "http://schemas.openxmlformats.org/spreadshee
 constexpr char kOfficeRelationships[] = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 constexpr char kPackageRelationships[] = "http://schemas.openxmlformats.org/package/2006/relationships";
 constexpr char kWorkbookPath[] = "xl/workbook.xml";
+constexpr char kStylesPath[] = "xl/styles.xml";
 
 [[noreturn]] void Invalid(std::string message) {
     throw std::runtime_error("Invalid XLSX: " + message);
@@ -146,7 +149,7 @@ std::map<std::string, Relationship> ReadRelationships(const Parts& parts, const 
             std::string_view(node.attribute("TargetMode").value()) == "External") continue;
         const std::string_view uri = node.attribute("Type").value();
         const auto type = uri.substr(uri.rfind('/') + 1);
-        const auto target = type == "officeDocument" || type == "worksheet" || type == "sharedStrings"
+        const auto target = type == "officeDocument" || type == "worksheet" || type == "sharedStrings" || type == "styles"
             ? ResolveTarget(source, node.attribute("Target").value()) : std::string{};
         relationships.emplace(node.attribute("Id").value(), Relationship{std::string(type), target});
     }
@@ -324,10 +327,35 @@ Cell ReadCell(pugi::xml_node node, const std::vector<std::string>& strings) {
     return {};
 }
 
-void AppendCell(pugi::xml_node row, CellAddress address, const Cell& cell) {
+std::vector<NumberFormat> ReadNumberFormats(pugi::xml_node styles) {
+    std::map<unsigned, std::string> custom;
+    for (const auto node : Child(styles, "numFmts").children()) {
+        if (LocalName(node.name()) == "numFmt") {
+            custom.emplace(node.attribute("numFmtId").as_uint(), DecodeText(node.attribute("formatCode").value()));
+        }
+    }
+
+    std::vector<unsigned> parent_formats;
+    for (const auto node : Child(styles, "cellStyleXfs").children()) {
+        if (LocalName(node.name()) == "xf") parent_formats.push_back(node.attribute("numFmtId").as_uint());
+    }
+    std::vector<NumberFormat> formats;
+    for (const auto node : Child(styles, "cellXfs").children()) {
+        if (LocalName(node.name()) != "xf") continue;
+        const auto parent = node.attribute("xfId").as_uint();
+        const auto id = node.attribute("numFmtId").as_uint(parent < parent_formats.size() ? parent_formats[parent] : 0);
+        const auto match = custom.find(id);
+        formats.push_back(match == custom.end() ? NumberFormat{id, {}} : NumberFormat{0, match->second});
+    }
+    return formats;
+}
+
+void AppendCell(pugi::xml_node row, CellAddress address, const Cell& cell, unsigned style) {
     using Kind = Cell::Kind;
     auto node = row.append_child("c");
     node.append_attribute("r") = FormatAddress(address).c_str();
+    if (style != 0) node.append_attribute("s") = style;
+    if (cell.text.empty()) return;
     if (cell.kind == Kind::Text) {
         node.append_attribute("t") = "inlineStr";
         auto text = node.append_child("is").append_child("t");
@@ -388,6 +416,128 @@ void AppendContentType(pugi::xml_node root, const std::string& path, const char*
         (std::string("application/vnd.openxmlformats-officedocument.spreadsheetml.") + part + "+xml").c_str();
 }
 
+using StyleIndices = std::map<NumberFormat, unsigned>;
+
+StyleIndices CollectStyles(const SpreadsheetSession& workbook) {
+    StyleIndices styles{{NumberFormat{}, 0}};
+    for (size_t index = 0; index < workbook.SheetCount(); ++index) {
+        for (const auto& entry : workbook.At(index).Cells()) {
+            styles.try_emplace(entry.second.format, static_cast<unsigned>(styles.size()));
+        }
+    }
+    return styles;
+}
+
+void AppendXf(pugi::xml_node parent, unsigned number_format, bool cell) {
+    auto xf = parent.append_child("xf");
+    xf.append_attribute("numFmtId") = number_format;
+    xf.append_attribute("fontId") = 0;
+    xf.append_attribute("fillId") = 0;
+    xf.append_attribute("borderId") = 0;
+    if (cell) xf.append_attribute("xfId") = 0;
+    if (number_format != 0) xf.append_attribute("applyNumberFormat") = 1;
+}
+
+void WriteStyles(archive* zip, const StyleIndices& styles) {
+    std::vector<NumberFormat> ordered(styles.size());
+    unsigned next_custom = 164;
+    for (const auto& [format, index] : styles) {
+        ordered[index] = format;
+        if (format.code.empty()) next_custom = std::max(next_custom, format.builtin + 1);
+    }
+
+    pugi::xml_document doc;
+    auto root = doc.append_child("styleSheet");
+    root.append_attribute("xmlns") = kSheetNamespace;
+    const auto custom_count = std::count_if(ordered.begin(), ordered.end(), [](const NumberFormat& format) {
+        return !format.code.empty();
+    });
+    pugi::xml_node number_formats;
+    if (custom_count > 0) {
+        number_formats = root.append_child("numFmts");
+        number_formats.append_attribute("count") = static_cast<unsigned>(custom_count);
+    }
+    auto fonts = root.append_child("fonts");
+    fonts.append_attribute("count") = 1;
+    fonts.append_child("font");
+    auto fills = root.append_child("fills");
+    fills.append_attribute("count") = 2;
+    fills.append_child("fill").append_child("patternFill").append_attribute("patternType") = "none";
+    fills.append_child("fill").append_child("patternFill").append_attribute("patternType") = "gray125";
+    auto borders = root.append_child("borders");
+    borders.append_attribute("count") = 1;
+    borders.append_child("border");
+    auto bases = root.append_child("cellStyleXfs");
+    bases.append_attribute("count") = 1;
+    AppendXf(bases, 0, false);
+    auto cells = root.append_child("cellXfs");
+    cells.append_attribute("count") = static_cast<unsigned>(ordered.size());
+    for (const auto& format : ordered) {
+        unsigned id = format.builtin;
+        if (!format.code.empty()) {
+            id = next_custom++;
+            auto custom = number_formats.append_child("numFmt");
+            custom.append_attribute("numFmtId") = id;
+            custom.append_attribute("formatCode") = EncodeText(format.code).c_str();
+        }
+        AppendXf(cells, id, true);
+    }
+    auto cell_styles = root.append_child("cellStyles");
+    cell_styles.append_attribute("count") = 1;
+    auto normal = cell_styles.append_child("cellStyle");
+    normal.append_attribute("name") = "Normal";
+    normal.append_attribute("xfId") = 0;
+    normal.append_attribute("builtinId") = 0;
+    WritePart(zip, kStylesPath, doc);
+}
+
+void WriteDimensions(pugi::xml_node worksheet, const Sheet& sheet) {
+    auto defaults = worksheet.append_child("sheetFormatPr");
+    defaults.append_attribute("defaultRowHeight") = sheet.row_heights.DefaultFileSize();
+    if (sheet.has_default_column_width) {
+        defaults.append_attribute("defaultColWidth") = sheet.column_widths.DefaultFileSize();
+    }
+    const auto& widths = sheet.column_widths.Overrides();
+    if (widths.empty()) return;
+    auto columns = worksheet.append_child("cols");
+    for (auto first = widths.begin(); first != widths.end();) {
+        auto after = std::next(first);
+        size_t last = first->first;
+        while (after != widths.end() && after->first == last + 1 && after->second == first->second) {
+            last = after->first;
+            ++after;
+        }
+        auto column = columns.append_child("col");
+        column.append_attribute("min") = static_cast<unsigned>(first->first + 1);
+        column.append_attribute("max") = static_cast<unsigned>(last + 1);
+        column.append_attribute("width") = first->second;
+        column.append_attribute("customWidth") = 1;
+        first = after;
+    }
+}
+
+void WriteSheetData(pugi::xml_node worksheet, const Sheet& sheet, const StyleIndices& styles) {
+    auto data = worksheet.append_child("sheetData");
+    const auto& heights = sheet.row_heights.Overrides();
+    auto height = heights.begin();
+    const auto& cells = sheet.Cells();
+    auto cell = cells.begin();
+    while (height != heights.end() || cell != cells.end()) {
+        const size_t index = std::min(height == heights.end() ? Sheet::kMaxRows : height->first,
+            cell == cells.end() ? Sheet::kMaxRows : cell->first.row);
+        auto row = data.append_child("row");
+        row.append_attribute("r") = static_cast<unsigned>(index + 1);
+        if (height != heights.end() && height->first == index) {
+            row.append_attribute("ht") = height->second;
+            row.append_attribute("customHeight") = 1;
+            ++height;
+        }
+        for (; cell != cells.end() && cell->first.row == index; ++cell) {
+            AppendCell(row, cell->first, cell->second, styles.at(cell->second.format));
+        }
+    }
+}
+
 } // namespace
 
 SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
@@ -431,9 +581,18 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
     }
     if (!hasSheets) Invalid("workbook has no sheets");
     if (worksheets.empty()) return {};
+    const bool date1904 = Child(workbook, "workbookPr").attribute("date1904").as_bool();
+    const auto stylesPart = FindPart(relationships, "styles");
+    if (!stylesPart.empty()) wanted.insert(stylesPart);
     const auto stringPart = FindPart(relationships, "sharedStrings");
     if (!stringPart.empty()) wanted.insert(stringPart);
     auto parts = ReadParts(file.get(), std::move(wanted));
+    std::vector<NumberFormat> formats;
+    if (!stylesPart.empty()) {
+        pugi::xml_document doc;
+        formats = ReadNumberFormats(ParsePart(parts, stylesPart, "styleSheet", doc));
+        parts.erase(stylesPart);
+    }
     std::vector<std::string> strings;
     if (!stringPart.empty()) {
         pugi::xml_document doc;
@@ -449,7 +608,21 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
         Sheet sheet;
         sheet.name = name;
         pugi::xml_document doc;
-        const auto data = Child(ParsePart(parts, part, "worksheet", doc), "sheetData");
+        const auto worksheet = ParsePart(parts, part, "worksheet", doc);
+        const auto defaults = Child(worksheet, "sheetFormatPr");
+        sheet.row_heights.SetDefaultFileSize(defaults.attribute("defaultRowHeight").as_double());
+        sheet.has_default_column_width = static_cast<bool>(defaults.attribute("defaultColWidth"));
+        sheet.column_widths.SetDefaultFileSize(defaults.attribute("defaultColWidth").as_double());
+        for (const auto column : Child(worksheet, "cols").children()) {
+            if (LocalName(column.name()) != "col") continue;
+            const size_t first = column.attribute("min").as_uint();
+            const auto last = std::min<size_t>(column.attribute("max").as_uint(), Sheet::kMaxColumns);
+            const auto width = column.attribute("width").as_double();
+            for (size_t index = first; index > 0 && index <= last; ++index) {
+                sheet.column_widths.SetFileSize(index - 1, width);
+            }
+        }
+        const auto data = Child(worksheet, "sheetData");
         size_t rowIndex = 0;
         for (const auto row : data.children()) {
             if (LocalName(row.name()) != "row") continue;
@@ -458,20 +631,25 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
                 if (number == 0 || number > Sheet::kMaxRows) Invalid("row exceeds Excel limits");
                 rowIndex = number - 1;
             }
+            if (rowIndex < Sheet::kMaxRows) sheet.row_heights.SetFileSize(rowIndex, row.attribute("ht").as_double());
             size_t columnIndex = 0;
             for (const auto node : row.children()) {
                 if (LocalName(node.name()) != "c") continue;
                 const auto ref = node.attribute("r");
                 const auto address = ref ? ParseAddress(ref.value()) : CellAddress{rowIndex, columnIndex};
                 auto cell = ReadCell(node, strings);
-                if (!cell.text.empty()) sheet.SetValue(address, std::move(cell));
+                const auto style = node.attribute("s").as_uint();
+                if (style < formats.size()) cell.format = formats[style];
+                if (!cell.text.empty() || !cell.format.IsGeneral()) sheet.LoadCell(address, std::move(cell));
                 columnIndex = address.column + 1;
             }
             ++rowIndex;
         }
         sheets.push_back(std::move(sheet));
     }
-    return SpreadsheetSession(std::move(sheets));
+    SpreadsheetSession result(std::move(sheets));
+    result.date1904 = date1904;
+    return result;
 }
 
 void XlsxCodec::Write(const SpreadsheetSession& workbook, const std::filesystem::path& path) {
@@ -503,11 +681,18 @@ void XlsxCodec::Write(const SpreadsheetSession& workbook, const std::filesystem:
     auto book = workbookXml.append_child("workbook");
     book.append_attribute("xmlns") = kSheetNamespace;
     book.append_attribute("xmlns:r") = kOfficeRelationships;
+    if (workbook.date1904) book.append_child("workbookPr").append_attribute("date1904") = 1;
     auto sheets = book.append_child("sheets");
 
     pugi::xml_document linksXml;
     auto links = linksXml.append_child("Relationships");
     links.append_attribute("xmlns") = kPackageRelationships;
+    const auto styles = CollectStyles(workbook);
+    if (styles.size() > 1) {
+        AppendRelationship(links, "rIdStyles", "styles", "styles.xml");
+        AppendContentType(content, kStylesPath, "styles");
+        WriteStyles(zip.get(), styles);
+    }
 
     for (size_t index = 0; index < workbook.SheetCount(); ++index) {
         const auto& sheet = workbook.At(index);
@@ -524,17 +709,8 @@ void XlsxCodec::Write(const SpreadsheetSession& workbook, const std::filesystem:
         pugi::xml_document doc;
         auto worksheet = doc.append_child("worksheet");
         worksheet.append_attribute("xmlns") = kSheetNamespace;
-        auto data = worksheet.append_child("sheetData");
-        pugi::xml_node row;
-        size_t rowIndex = Sheet::kMaxRows;
-        for (const auto& [address, cell] : sheet.Cells()) {
-            if (address.row != rowIndex) {
-                rowIndex = address.row;
-                row = data.append_child("row");
-                row.append_attribute("r") = static_cast<unsigned>(rowIndex + 1);
-            }
-            AppendCell(row, address, cell);
-        }
+        WriteDimensions(worksheet, sheet);
+        WriteSheetData(worksheet, sheet, styles);
         WritePart(zip.get(), "xl/" + part, doc);
     }
 

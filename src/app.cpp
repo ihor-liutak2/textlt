@@ -462,6 +462,11 @@ TextltApp::TextltApp()
               if (auto sheet = ActiveSpreadsheet()) sheet->SetViewOptions(options);
           },
           [this] { CloseSpreadsheetViewSettings(); }),
+      spreadsheet_cell_format_(current_theme_,
+          [this](NumberFormat format) {
+              if (auto sheet = ActiveSpreadsheet()) sheet->ApplyCellFormat(std::move(format));
+          },
+          [this] { CloseSpreadsheetCellFormat(); }),
       distraction_options_modal_(
           &current_theme_,
           [this] { return distraction_controller_.Settings(); },
@@ -910,6 +915,7 @@ TextltApp::TextltApp()
         text_statistics_modal_.View(),
         json_tools_modal_.View(),
         spreadsheet_view_settings_.View(),
+        spreadsheet_cell_format_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

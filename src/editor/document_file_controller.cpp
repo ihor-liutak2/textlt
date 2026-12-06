@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -46,16 +47,43 @@ bool IsUnderDirectory(const std::filesystem::path& path, const std::filesystem::
     return component != path.end();
 }
 
+Json AxisDraftToJson(const SheetAxisSizes& axis) {
+    Json result = Json::array();
+    for (const auto& [index, size] : axis.Overrides()) {
+        result.push_back({{"index", index}, {"size", size}});
+    }
+    return result;
+}
+
+void ReadAxisDraft(const Json& item, const char* key, SheetAxisSizes& axis, size_t limit) {
+    const auto dimensions = item.find(key);
+    if (dimensions == item.end() || !dimensions->is_array()) return;
+    for (const auto& dimension : *dimensions) {
+        if (!dimension.is_object()) continue;
+        const auto index = JsonSize(dimension, "index", limit);
+        const auto size = dimension.find("size");
+        if (index < limit && size != dimension.end() && size->is_number()) {
+            axis.SetFileSize(index, size->get<double>());
+        }
+    }
+}
+
 Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
     Json sheets = Json::array();
     for (size_t index = 0; index < workbook.SheetCount(); ++index) {
         const auto& sheet = workbook.At(index);
         Json cells = Json::array();
         for (const auto& [address, cell] : sheet.Cells()) {
-            cells.push_back({{"row", address.row}, {"column", address.column}, {"text", cell.text}});
+            Json value = {{"row", address.row}, {"column", address.column}, {"text", cell.text}};
+            if (cell.kind != Cell::Kind::Text) value["kind"] = static_cast<int>(cell.kind);
+            if (!cell.format.IsGeneral()) value["format"] = {{"builtin", cell.format.builtin}, {"code", cell.format.code}};
+            cells.push_back(std::move(value));
         }
-        sheets.push_back({{"name", sheet.name}, {"row", sheet.cursor.row}, {"column", sheet.cursor.column},
-            {"cells", std::move(cells)}});
+        Json item = {{"name", sheet.name}, {"row", sheet.cursor.row}, {"column", sheet.cursor.column},
+            {"cells", std::move(cells)}, {"dirty", sheet.dirty}};
+        if (!sheet.row_heights.Overrides().empty()) item["row_heights"] = AxisDraftToJson(sheet.row_heights);
+        if (!sheet.column_widths.Overrides().empty()) item["column_widths"] = AxisDraftToJson(sheet.column_widths);
+        sheets.push_back(std::move(item));
     }
     return sheets;
 }
@@ -69,6 +97,8 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
         sheet.name = JsonString(item, "name", sheet.name);
         sheet.cursor = {std::min(JsonSize(item, "row", 0), Sheet::kMaxRows - 1),
             std::min(JsonSize(item, "column", 0), Sheet::kMaxColumns - 1)};
+        ReadAxisDraft(item, "row_heights", sheet.row_heights, Sheet::kMaxRows);
+        ReadAxisDraft(item, "column_widths", sheet.column_widths, Sheet::kMaxColumns);
         const auto cells = item.find("cells");
         if (cells != item.end() && cells->is_array()) {
             for (const auto& cell : *cells) {
@@ -76,10 +106,20 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
                 const auto row = JsonSize(cell, "row", Sheet::kMaxRows);
                 const auto column = JsonSize(cell, "column", Sheet::kMaxColumns);
                 if (row < Sheet::kMaxRows && column < Sheet::kMaxColumns) {
-                    sheet.SetCell({row, column}, JsonString(cell, "text"));
+                    const int kind = JsonInt(cell, "kind", 0);
+                    Cell value{JsonString(cell, "text"), kind >= 0 && kind <= static_cast<int>(Cell::Kind::Date)
+                        ? static_cast<Cell::Kind>(kind) : Cell::Kind::Text};
+                    const auto format = cell.find("format");
+                    if (format != cell.end() && format->is_object()) {
+                        value.format.builtin = static_cast<unsigned>(std::min<size_t>(
+                            JsonSize(*format, "builtin", 0), std::numeric_limits<unsigned>::max()));
+                        value.format.code = JsonString(*format, "code");
+                    }
+                    sheet.LoadCell({row, column}, std::move(value));
                 }
             }
         }
+        sheet.dirty = JsonBool(item, "dirty", !sheet.Cells().empty());
         sheets.push_back(std::move(sheet));
     }
     if (sheets.empty()) return std::nullopt;

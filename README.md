@@ -49,11 +49,19 @@ Use **File → New Sheet** to create a workbook or **File → Open** to open an 
 worksheet to one XLSX file. **Import CSV as Sheet** loads CSV data into a workbook
 you can save as XLSX.
 
-TextLT preserves worksheet names and order, cell addresses, and scalar values.
-Rich text becomes plain text. A formula contributes its cached result if the
-workbook contains one. Excel formatting, formulas, charts, and other features
-outside the spreadsheet model are omitted when saving. Dates formatted through
-Excel cell styles retain their numeric serial values.
+Drag the right edge of a column header to resize that column. Drag the bottom
+edge of a row header to change that row's text height. Taller rows wrap cell
+text. Right-click a cell to cut, copy, paste, or open **Format Cell**.
+
+XLSX preserves worksheet names and order, cell values, row heights, column
+widths, and number formats. **Format Cell** offers General, Number, Currency,
+Accounting, Date, Time, Percentage, Fraction, Scientific, Text, and Custom.
+Custom Excel format codes are preserved on save. TextLT previews common
+number and date patterns and displays the raw value for unsupported patterns.
+
+Rich text becomes plain text. Formulas contribute their cached values when
+available. Formula expressions, visual styles beyond number formats, charts,
+and other features outside the worksheet model are omitted when saving.
 
 ---
 

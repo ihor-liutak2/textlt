@@ -56,7 +56,7 @@ bool AppEventDispatcher::Handle(ftxui::Event event) {
     RestoreClosedModalFocus();
 
     if (event.is_mouse()) {
-        if (auto sheet = app_.ActiveSpreadsheet(); sheet && sheet->IsDraggingScrollbar()) {
+        if (auto sheet = app_.ActiveSpreadsheet(); sheet && sheet->HasMouseDrag()) {
             return sheet->OnEvent(event);
         }
     }
@@ -234,6 +234,11 @@ bool AppEventDispatcher::RestoreClosedModalFocus() {
 }
 
 bool AppEventDispatcher::HandleActiveModalEvent(const ftxui::Event& event) {
+    if (app_.ActiveLayer() == TextltApp::UiLayer::SpreadsheetCellFormat &&
+        event == ftxui::Event::Escape) {
+        app_.CloseSpreadsheetCellFormat();
+        return true;
+    }
     if (app_.ActiveLayer() == TextltApp::UiLayer::SpreadsheetViewSettings &&
         event == ftxui::Event::Escape) {
         app_.CloseSpreadsheetViewSettings();
@@ -297,7 +302,7 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
 
     if (app_.workspace_mode_ == WorkspaceMode::Documents) {
         if (app_.editor_context_menu_.OnEvent(event)) return true;
-        if (event.is_mouse() && !app_.ActiveSpreadsheet()) {
+        if (event.is_mouse()) {
             auto mouse_event = event;
             const auto& mouse = mouse_event.mouse();
             if (mouse.button == ftxui::Mouse::Right && mouse.motion == ftxui::Mouse::Pressed &&
