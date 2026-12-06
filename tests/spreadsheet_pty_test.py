@@ -12,6 +12,8 @@ from editor_context_menu_pty_test import ESC, Terminal
 SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+LONG_SHEET_NAME = "年度123456789012345678901Extra"
+VISIBLE_SHEET_NAME = "年度123456789012345678901"
 
 
 def read_xlsx(path):
@@ -55,16 +57,19 @@ def write_excel_style_fixture(path):
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
                       '<Override PartName="/xl/worksheets/other.xml" '
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                      '<Override PartName="/xl/worksheets/short.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
                       '<Override PartName="/xl/strings.xml" '
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
                       '</Types>')
         book.writestr("_rels/.rels", relationships(("root", "officeDocument", "xl/workbook.xml")))
         book.writestr("xl/_rels/workbook.xml.rels", relationships(
             ("rId9", "worksheet", "worksheets/other.xml"), ("rId4", "sharedStrings", "strings.xml"),
-            ("rId8", "worksheet", "/xl/worksheets/input.xml")))
+            ("rId8", "worksheet", "/xl/worksheets/input.xml"), ("rId5", "worksheet", "worksheets/short.xml")))
         book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:rel="{OFFICE_RELS}">'
-                      '<sheets><sheet name="Imported" sheetId="8" rel:id="rId8"/>'
-                      '<sheet name="Sheet 3" sheetId="12" rel:id="rId9"/></sheets></workbook>')
+                      f'<sheets><sheet name="{LONG_SHEET_NAME}" sheetId="8" rel:id="rId8"/>'
+                      '<sheet name="Q" sheetId="9" rel:id="rId5"/>'
+                      '<sheet name="Sheet 4" sheetId="12" rel:id="rId9"/></sheets></workbook>')
         book.writestr("xl/strings.xml", f'<sst xmlns="{SHEET_NS}"><si>'
                       '<r><t>Shared </t></r><r><t>value</t></r><rPh sb="0" eb="1"><t>ignored</t></rPh>'
                       '</si></sst>')
@@ -73,6 +78,7 @@ def write_excel_style_fixture(path):
                       '<c r="E2" t="b"><v>1</v></c><c r="F2" t="e"><v>#N/A</v></c>'
                       '<c r="G2"><f>21*3</f></c><c r="H2" t="d"><v>2026-12-06</v></c></row></sheetData>'
                       '<mergeCells><mergeCell ref="B2:C2"/></mergeCells></worksheet>')
+        book.writestr("xl/worksheets/short.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData/></worksheet>')
         book.writestr("xl/worksheets/other.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData>'
                       '<row r="1"><c r="A1" t="inlineStr"><is><t>second tab</t></is></c>'
                       '<c r="B1" t="inlineStr"><is><t>_x005F_x000D_</t></is></c></row>'
@@ -275,48 +281,50 @@ def run(binary):
             for index in range(3, 10):
                 term.click("[+]")
                 term.wait_for(f"Sheet {index}")
-            assert all("Sheet 1 " not in row for row in term.rows), term.rows
+            assert all("Sheet 1┊" not in row for row in term.rows), term.rows
             for _ in range(8):
                 term.click("[<]")
             term.wait_for("Sheet 1")
             term.click("[>]")
             term.wait_for("Sheet 2")
-            assert all("Sheet 1 " not in row for row in term.rows), term.rows
+            assert all("Sheet 1┊" not in row for row in term.rows), term.rows
 
 
         incoming = root / "incoming.xlsx"
         write_excel_style_fixture(incoming)
         with Terminal(binary, root, incoming, env) as term:
             term.wait_for("incoming.xlsx | XLSX")
-            term.position("Imported")
+            term.position(f"{VISIBLE_SHEET_NAME}┊  Q  ┊  Sheet 4┊  ")
             term.position("Shared value")
             term.position("42")
             term.position("TRUE")
             term.position("#N/A")
-            term.click("Sheet 3")
+            x, y = term.position("Sheet 4┊")
+            term.click_at((x + len("Sheet 4"), y))
             term.wait_for("second tab")
             term.position("_x000D_")
             term.click("[+]")
-            term.wait_for("Sheet 4")
+            term.wait_for("Sheet 5*┊")
             term.send("=literal\r")
             term.send("\x13")
             saved = read_xlsx(incoming)
-            assert list(saved) == ["Imported", "Sheet 3", "Sheet 4"]
-            assert saved["Imported"] == {
+            assert list(saved) == [LONG_SHEET_NAME, "Q", "Sheet 4", "Sheet 5"]
+            assert saved["Q"] == {}
+            assert saved[LONG_SHEET_NAME] == {
                 "B2": ("inlineStr", "Shared value"), "D2": ("n", "42"),
                 "E2": ("b", "1"), "F2": ("e", "#N/A"), "H2": ("d", "2026-12-06"),
             }
-            assert saved["Sheet 3"] == {
+            assert saved["Sheet 4"] == {
                 "A1": ("inlineStr", "second tab"), "B1": ("inlineStr", "_x005F_x000D_"),
                 "XFD1048576": ("n", "9.75"),
             }
-            assert saved["Sheet 4"] == {"A1": ("inlineStr", "=literal")}
+            assert saved["Sheet 5"] == {"A1": ("inlineStr", "=literal")}
 
         with Terminal(binary, root, text, env) as term:
             choose_file(term, " Open... ", "Open File", incoming.name)
             term.wait_for("incoming.xlsx | XLSX")
             term.wait_for("Shared value")
-            term.click("Sheet 4")
+            term.click("Sheet 5")
             term.wait_for("=literal")
 
 

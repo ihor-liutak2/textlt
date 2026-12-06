@@ -18,7 +18,10 @@ using namespace ftxui;
 
 constexpr int kRowLabelWidth = 7;
 constexpr int kCellWidth = 15;
-constexpr int kSheetTabWidth = 13;
+constexpr int kMinSheetNameWidth = 3;
+constexpr int kMaxSheetNameWidth = 25;
+constexpr int kSheetTabGap = 2;
+constexpr int kSheetTabSuffixWidth = 1 + kSheetTabGap;
 
 std::string ColumnLabel(size_t column) {
     std::string result;
@@ -220,42 +223,76 @@ private:
         const auto& workbook = *component.document_->spreadsheet;
         const int button_width = width >= 16 ? 4 : 1;
         const int available = std::max(0, width - 3 * button_width);
-        const size_t visible = available == 0 ? 0 :
-            static_cast<size_t>(std::max(1, available / kSheetTabWidth));
-        component.visible_sheet_tabs_ = visible;
+        const size_t count = workbook.SheetCount();
         auto& first = component.first_sheet_tab_;
-        if (visible > 0) {
-            const size_t count = workbook.SheetCount();
-            first = std::min(first, count - std::min(count, visible));
-            if (component.reveal_active_sheet_) {
-                const size_t active = component.active_sheet_;
-                if (active < first) first = active;
-                if (active >= first + visible) first = active - visible + 1;
-                component.reveal_active_sheet_ = false;
+        first = std::min(first, count - 1);
+
+        auto end = VisibleEnd(workbook, first, available);
+        if (available > kSheetTabSuffixWidth && component.reveal_active_sheet_) {
+            const size_t active = component.active_sheet_;
+            if (active < first) {
+                first = active;
+            } else if (active >= end) {
+                first = active;
+                int remaining = available - TabWidth(workbook.At(first));
+                while (first > 0) {
+                    const int previous_width = TabWidth(workbook.At(first - 1));
+                    if (previous_width > remaining) break;
+                    remaining -= previous_width;
+                    --first;
+                }
             }
+            end = VisibleEnd(workbook, first, available);
+            component.reveal_active_sheet_ = false;
         }
+        component.visible_sheet_tabs_ = end - first;
 
         Place(box.x_min, width, "", false, true);
         component.add_sheet_box_ = Place(box.x_max - button_width + 1, button_width,
             button_width == 4 ? " [+]" : "+", false, !component.document_->read_only);
         if (width > 2 * button_width) {
             component.previous_sheet_box_ = Place(box.x_min, button_width,
-                button_width == 4 ? "[<] " : "<", false, first > 0);
+                button_width == 4 ? "[<] " : "<", false, first > 0 && end > first);
             component.next_sheet_box_ = Place(box.x_min + button_width, button_width,
-                button_width == 4 ? "[>] " : ">", false, first + visible < workbook.SheetCount());
+                button_width == 4 ? "[>] " : ">", false, end > first && end < count);
         } else {
             component.previous_sheet_box_ = {0, -1, 0, -1};
             component.next_sheet_box_ = {0, -1, 0, -1};
         }
-        const int tab_width = std::min(kSheetTabWidth, available);
-        for (size_t slot = 0; slot < visible && first + slot < workbook.SheetCount(); ++slot) {
-            const size_t index = first + slot;
-            const int x = box.x_min + 2 * button_width + static_cast<int>(slot) * tab_width;
+
+        int x = box.x_min + 2 * button_width;
+        int remaining = available;
+        for (size_t index = first; index < end; ++index) {
             const auto& sheet = workbook.At(index);
-            const auto hitbox = Place(x, tab_width, " " + sheet.name + (sheet.dirty ? "*" : ""),
-                index == component.active_sheet_, true);
+            const int tab_width = std::min(TabWidth(sheet), remaining);
+            const int label_width = tab_width - kSheetTabSuffixWidth;
+            const bool show_dirty = sheet.dirty && label_width > 1;
+            const int name_width = label_width - static_cast<int>(show_dirty);
+            std::string label = VisibleLabel(sheet.name, 0, name_width);
+            label.append(std::max(0, name_width - string_width(label)), ' ');
+            if (show_dirty) label += '*';
+            auto hitbox = Place(x, label_width, label, index == component.active_sheet_, true);
+            hitbox.x_max = Place(x + label_width, 1, "┊", false, true).x_max;
             component.sheet_tab_boxes_.emplace_back(hitbox, index);
+            x += tab_width;
+            remaining -= tab_width;
         }
+    }
+
+    static int TabWidth(const Sheet& sheet) {
+        return std::clamp(string_width(sheet.name), kMinSheetNameWidth, kMaxSheetNameWidth)
+            + static_cast<int>(sheet.dirty) + kSheetTabSuffixWidth;
+    }
+
+    static size_t VisibleEnd(const SpreadsheetSession& workbook, size_t first, int available) {
+        size_t end = first;
+        if (available <= kSheetTabSuffixWidth) return end;
+        for (; end < workbook.SheetCount(); ++end) {
+            const int tab_width = TabWidth(workbook.At(end));
+            if (tab_width > available) return end == first ? first + 1 : end;
+            available -= tab_width;
+        }
+        return end;
     }
 
     Box Place(int x, int width, const std::string& value, bool active, bool enabled) {
@@ -362,9 +399,10 @@ bool SpreadsheetComponent::HandleSheetTabs(int x, int y) {
         const size_t added = session.AddSheet();
         document_->is_dirty = true;
         SelectSheet(added);
-    } else if (previous_sheet_box_.Contain(x, y) && first_sheet_tab_ > 0) {
+    } else if (previous_sheet_box_.Contain(x, y) && visible_sheet_tabs_ > 0 && first_sheet_tab_ > 0) {
         --first_sheet_tab_;
-    } else if (next_sheet_box_.Contain(x, y) && first_sheet_tab_ + visible_sheet_tabs_ < session.SheetCount()) {
+    } else if (next_sheet_box_.Contain(x, y) && visible_sheet_tabs_ > 0 &&
+        first_sheet_tab_ + visible_sheet_tabs_ < session.SheetCount()) {
         ++first_sheet_tab_;
     } else {
         for (const auto& [box, index] : sheet_tab_boxes_) {
@@ -394,6 +432,9 @@ void SpreadsheetComponent::CommitEdit() {
     if (!document_->read_only && draft_ != original_ &&
         CurrentSheet().SetCell(draft_address_, std::move(draft_))) {
         document_->is_dirty = true;
+        if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
+            reveal_active_sheet_ = true;
+        }
     }
     editing_ = false;
 }
