@@ -367,6 +367,9 @@ add_executable(textlt
   src/text_parser_manager.cpp
   src/theme.cpp
   src/file_manager.cpp
+  src/sheet/spreadsheet_session.cpp
+  src/sheet/spreadsheet_component.cpp
+  src/sheet/spreadsheet_view_settings.cpp
   src/search_in_files.cpp
 )
 
@@ -1006,6 +1009,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/open_files_bar_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_open_files_bar_pty_test PROPERTIES TIMEOUT 60)
+    add_test(NAME textlt_spreadsheet_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 30)
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)

@@ -19,6 +19,7 @@ bool IsWorkspaceModalCommand(const std::string& command_id) {
         command_id == "file.open_folder" ||
         command_id == "file.save_as" ||
         command_id == "file.import" ||
+        command_id == "file.import_csv" ||
         command_id == "file.recent" ||
         command_id == "project.add" ||
         command_id == "project.rename" ||
@@ -67,12 +68,16 @@ void TextltApp::InitializeCommands() {
         command_registry_.Register(MakeCommand(id, title, category, shortcut, std::move(run)));
     };
 
-    add("file.new", "New", "File", "", [this] { CommandFileNew(); });
+    add("file.new", "New Text", "File", "", [this] { CommandFileNew(); });
+    add("file.new_sheet", "New Sheet", "File", "",
+        [this] { CommandFileNew(DocumentFileController::NewDocumentKind::Spreadsheet); });
     add("file.open", "Open", "File", "Ctrl+O", [this] { CommandFileOpen(); });
     // Keep the previous command ID for saved shortcuts.
     add("file.open_folder", "Open Folder", "File", "", [this] { CommandFileOpen(); });
     add("file.save_as", "Save As", "File", "", [this] { CommandFileSaveAs(); });
     add("file.import", "Import", "File", "", [this] { CommandFileImport(); });
+    add("file.import_csv", "Import CSV as Sheet", "File", "",
+        [this] { OpenFilesModal(FilesModalMode::ImportCsv); });
     add("file.recent", "Recent Files", "File", "", [this] { CommandFileRecent(); });
     add("file.close", "Close", "File", "Alt+W / Ctrl+W", [this] { CommandFileClose(); });
     add("file.close_all", "Close All", "File", "", [this] { CommandFileCloseAll(); });
@@ -234,6 +239,8 @@ void TextltApp::InitializeCommands() {
     add("theme.open", "Theme", "Options", "", [this] { CommandThemeOpen(); });
     add("theme.colors", "Theme Color Settings", "Help", "", [this] { OpenThemeColorsModal(); });
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
+    add("sheet.view_settings", "Spreadsheet View Settings", "Options", "",
+        [this] { OpenSpreadsheetViewSettings(); });
     add("distraction.open_options", "Distraction Mode", "Options", "", [this] { CommandDistractionOpenOptions(); });
     add("distraction.enter", "Enter Distraction Mode", "Options", "", [this] { CommandDistractionEnter(); });
     add("distraction.exit", "Exit Distraction Mode", "Options", "", [this] { CommandDistractionExit(); });
@@ -404,6 +411,15 @@ bool TextltApp::RunCommand(const std::string& command_id) {
             active_action_ = "This command is unavailable in Actions view";
             CloseDropdown(); screen_.PostEvent(ftxui::Event::Custom); return true;
         }
+    }
+
+    if (workspace_mode_ == WorkspaceMode::Documents && ActiveSpreadsheet() &&
+        command_id != "edit.paste" &&
+        (command_id.rfind("edit.", 0) == 0 || command_id.rfind("editor.", 0) == 0 ||
+         command_id.rfind("text_processors.", 0) == 0 || command_id == "json_tools.open")) {
+        CloseDropdown();
+        NotifyWarning("This command is available in text documents.");
+        return true;
     }
 
     if (command_registry_.Run(command_id)) {

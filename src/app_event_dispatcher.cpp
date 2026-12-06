@@ -55,6 +55,12 @@ AppEventDispatcher::AppEventDispatcher(TextltApp& app) : app_(app) {}
 bool AppEventDispatcher::Handle(ftxui::Event event) {
     RestoreClosedModalFocus();
 
+    if (event.is_mouse()) {
+        if (auto sheet = app_.ActiveSpreadsheet(); sheet && sheet->IsDraggingScrollbar()) {
+            return sheet->OnEvent(event);
+        }
+    }
+
     if (HandleActiveModalEvent(event)) {
         return true;
     }
@@ -139,7 +145,11 @@ bool AppEventDispatcher::HandleBodyEvent(ftxui::Event event) {
         !app_.assistant_settings_modal_.IsOpen() &&
         !app_.theme_dialog_.IsOpen() &&
         !app_.sidebar_has_focus_) {
-        app_.text_editor_->OnEvent(event);
+        if (auto sheet = app_.ActiveSpreadsheet()) {
+            sheet->OnEvent(event);
+        } else {
+            app_.text_editor_->OnEvent(event);
+        }
         return true;
     }
 
@@ -147,6 +157,17 @@ bool AppEventDispatcher::HandleBodyEvent(ftxui::Event event) {
 }
 
 bool AppEventDispatcher::HandleEditorPaneEvent(size_t pane_index, ftxui::Event event) {
+    if (pane_index < app_.document_pane_kinds_.size() && app_.document_pane_kinds_[pane_index] == 1) {
+        if (event.is_mouse() && pane_index < app_.VisibleEditorPaneCount() &&
+            app_.MainViewCanActivateEditorPane() && !app_.sidebar_has_focus_) {
+            auto sheet = app_.spreadsheet_panes_[pane_index];
+            if (sheet->Bounds().Contain(event.mouse().x, event.mouse().y)) {
+                if (IsPrimaryMousePress(event)) app_.SetActiveEditorPane(pane_index);
+                return sheet->OnEvent(event);
+            }
+        }
+        return false;
+    }
     if (IsPrimaryMousePress(event) && pane_index < app_.VisibleEditorPaneCount()) {
         auto editor = pane_index < app_.editor_pane_components_.size()
             ? std::static_pointer_cast<EditorComponent>(app_.editor_pane_components_[pane_index])
@@ -203,8 +224,8 @@ bool AppEventDispatcher::RestoreClosedModalFocus() {
     // handling the next event.
     if (app_.ActiveLayer() != TextltApp::UiLayer::Main && !app_.ActiveModalIsOpen()) {
         if (app_.ActiveLayer() == TextltApp::UiLayer::Files) {
-            app_.pending_close_session_.reset();
-            app_.exit_after_save_as_ = false;
+            app_.CloseFilesModal();
+            return true;
         }
         app_.FocusEditor();
         return true;
@@ -213,6 +234,11 @@ bool AppEventDispatcher::RestoreClosedModalFocus() {
 }
 
 bool AppEventDispatcher::HandleActiveModalEvent(const ftxui::Event& event) {
+    if (app_.ActiveLayer() == TextltApp::UiLayer::SpreadsheetViewSettings &&
+        event == ftxui::Event::Escape) {
+        app_.CloseSpreadsheetViewSettings();
+        return true;
+    }
     if (app_.ActiveLayer() == TextltApp::UiLayer::KeyboardShortcuts) {
         if (event == ftxui::Event::Escape) {
             app_.CloseKeyboardShortcutsModal();
@@ -271,7 +297,7 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
 
     if (app_.workspace_mode_ == WorkspaceMode::Documents) {
         if (app_.editor_context_menu_.OnEvent(event)) return true;
-        if (event.is_mouse()) {
+        if (event.is_mouse() && !app_.ActiveSpreadsheet()) {
             auto mouse_event = event;
             const auto& mouse = mouse_event.mouse();
             if (mouse.button == ftxui::Mouse::Right && mouse.motion == ftxui::Mouse::Pressed &&
@@ -343,9 +369,13 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
         }
         if (const auto text = ClipboardController::PastedText(event)) {
             if (!app_.find_panel_focus_) {
-                auto editor = std::static_pointer_cast<EditorComponent>(app_.text_editor_);
                 app_.FocusEditor();
-                app_.active_action_ = ClipboardController::PasteIntoEditor(*editor, *text).message;
+                if (auto sheet = app_.ActiveSpreadsheet()) {
+                    sheet->PasteText(*text);
+                } else {
+                    auto editor = std::static_pointer_cast<EditorComponent>(app_.text_editor_);
+                    app_.active_action_ = ClipboardController::PasteIntoEditor(*editor, *text).message;
+                }
             }
             return true;
         }
@@ -456,6 +486,8 @@ bool AppEventDispatcher::HandleEditorEvent(const ftxui::Event& event) {
     if (!editor_is_focused) {
         return false;
     }
+
+    if (auto sheet = app_.ActiveSpreadsheet()) return sheet->OnEvent(event);
 
     if (app_.RunTextShortcut(event)) {
         return true;

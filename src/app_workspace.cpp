@@ -48,10 +48,46 @@ std::string ShortDocumentTitle(const std::shared_ptr<DocumentSession>& doc) {
 } // namespace
 
 std::shared_ptr<EditorComponent> TextltApp::ActiveEditor() const {
-    if (!text_editor_) {
+    if (!text_editor_ || ActiveSpreadsheet()) {
         return nullptr;
     }
     return std::static_pointer_cast<EditorComponent>(text_editor_);
+}
+
+std::shared_ptr<SpreadsheetComponent> TextltApp::ActiveSpreadsheet() const {
+    const size_t pane = document_workspace_.ActiveEditorPaneIndex();
+    return pane < spreadsheet_panes_.size() && document_pane_kinds_[pane] == 1
+        ? spreadsheet_panes_[pane] : nullptr;
+}
+
+void TextltApp::FocusActiveDocumentPane() {
+    if (auto sheet = ActiveSpreadsheet()) {
+        sheet->TakeFocus();
+    } else if (text_editor_) {
+        text_editor_->TakeFocus();
+    }
+}
+
+void TextltApp::OpenSpreadsheetViewSettings() {
+    const auto sheet = ActiveSpreadsheet();
+    CloseDropdown();
+    if (!sheet) {
+        NotifyWarning("Open a CSV document to change spreadsheet settings.");
+        return;
+    }
+    SetActiveLayer(UiLayer::SpreadsheetViewSettings);
+    spreadsheet_view_settings_.Open(sheet->ViewOptions());
+}
+
+void TextltApp::CloseSpreadsheetViewSettings() {
+    spreadsheet_view_settings_.Close();
+    FocusEditor();
+}
+
+void TextltApp::CommitSpreadsheetEdits(const DocumentSession* document) {
+    for (const auto& sheet : spreadsheet_panes_) {
+        if (sheet && (!document || sheet->Edits(document))) sheet->CommitEdit();
+    }
 }
 
 size_t TextltApp::VisibleEditorPaneCount() const {
@@ -167,6 +203,7 @@ void TextltApp::SetActiveEditorPane(size_t pane_index) {
         return;
     }
 
+    if (pane_index != document_workspace_.ActiveEditorPaneIndex()) CommitSpreadsheetEdits();
     const bool editor_layer_is_active = ActiveLayer() == UiLayer::Main;
     if (!layout_controller_.ActivatePane(pane_index)) {
         return;
@@ -178,13 +215,12 @@ void TextltApp::SetActiveEditorPane(size_t pane_index) {
     if (active_pane < editor_pane_components_.size()) {
         text_editor_ = editor_pane_components_[active_pane];
     }
-    if (editor_layer_is_active && text_editor_) {
-        text_editor_->TakeFocus();
-    }
+    if (editor_layer_is_active) FocusActiveDocumentPane();
     UpdateFileMenuLabels();
 }
 
 void TextltApp::FocusNextEditorPane() {
+    CommitSpreadsheetEdits();
     if (!layout_controller_.FocusNextPane()) {
         active_action_ = "Only one editor pane is visible";
         screen_.PostEvent(ftxui::Event::Custom);
@@ -196,6 +232,7 @@ void TextltApp::FocusNextEditorPane() {
 }
 
 void TextltApp::FocusPreviousEditorPane() {
+    CommitSpreadsheetEdits();
     if (!layout_controller_.FocusPreviousPane()) {
         active_action_ = "Only one editor pane is visible";
         screen_.PostEvent(ftxui::Event::Custom);
@@ -272,6 +309,19 @@ void TextltApp::BindEditorComponentsToWorkspace() {
     for (size_t pane_index = 0; pane_index < editor_pane_components_.size(); ++pane_index) {
         const size_t session_index = document_workspace_.PaneSessionIndex(pane_index);
         auto editor = std::static_pointer_cast<EditorComponent>(editor_pane_components_[pane_index]);
+        const auto session = document_workspace_.SessionPtrAt(session_index);
+        const bool spreadsheet = session && session->spreadsheet;
+        const bool was_spreadsheet = document_pane_kinds_[pane_index] == 1;
+        spreadsheet_panes_[pane_index]->Bind(spreadsheet ? session : nullptr);
+        document_pane_kinds_[pane_index] = spreadsheet ? 1 : 0;
+        if (spreadsheet) {
+            if (!was_spreadsheet) {
+                auto placeholder = std::make_shared<DocumentSession>();
+                placeholder->read_only = true;
+                editor->SetSession(std::move(placeholder));
+            }
+            continue;
+        }
         if (editor) {
             if (auto* viewport = document_workspace_.PaneViewport(pane_index)) {
                 viewport->SetOptions(layout_controller_.ViewportOptionsForPane(pane_index));
@@ -279,7 +329,7 @@ void TextltApp::BindEditorComponentsToWorkspace() {
             } else {
                 editor->SetViewport(nullptr);
             }
-            editor->SetSession(document_workspace_.SessionPtrAt(session_index));
+            editor->SetSession(session);
         }
     }
 
@@ -300,12 +350,12 @@ ftxui::Element TextltApp::RenderEditorPane(size_t pane_index) {
     }
 
     const Theme& theme = current_theme_;
-    auto editor = std::static_pointer_cast<EditorComponent>(editor_pane_components_[pane_index]);
-    std::shared_ptr<DocumentSession> doc = editor ? editor->GetSession() : nullptr;
+    const auto doc = document_workspace_.SessionPtrAt(document_workspace_.PaneSessionIndex(pane_index));
+    const bool spreadsheet = doc && doc->spreadsheet;
 
     const std::string title = DocumentTitle(doc);
     const bool dirty = doc && doc->is_dirty;
-    const std::string type_label = doc ? doc->Label() : "Plain Text";
+    const std::string type_label = spreadsheet ? "CSV" : (doc ? doc->Label() : "Plain Text");
 
     const bool active = !sidebar_has_focus_ && pane_index == document_workspace_.ActiveEditorPaneIndex();
     const std::string marker = active ? "●" : "○";
@@ -336,7 +386,13 @@ ftxui::Element TextltApp::RenderEditorPane(size_t pane_index) {
         bgcolor(active ? theme.modal_selected_item_bg : theme.menu_background) |
         size(WIDTH, GREATER_THAN, 12);
 
-    Element body = editor_pane_components_[pane_index]->Render() | flex;
+    Element body = (spreadsheet ? spreadsheet_panes_[pane_index]->Render()
+                                : editor_pane_components_[pane_index]->Render()) | flex;
+    if (spreadsheet) {
+        if (auto* viewport = document_workspace_.PaneViewport(pane_index)) {
+            body = body | reflect(viewport->box);
+        }
+    }
     Element pane = layout_controller_.IsDistractionModeActive()
         ? body | bgcolor(theme.background) | xflex
         : vbox({

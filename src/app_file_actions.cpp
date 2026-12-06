@@ -26,6 +26,7 @@ namespace textlt {
 bool TextltApp::SaveFile(const std::shared_ptr<DocumentSession>& document,
     const std::filesystem::path& path, std::string& error) {
     try {
+        if (document) CommitSpreadsheetEdits(document.get());
         if (!document_file_controller_.SaveSessionAs(document, path, error)) {
             throw std::runtime_error(error);
         }
@@ -42,16 +43,17 @@ bool TextltApp::SaveFile(const std::shared_ptr<DocumentSession>& document,
 }
 
 
-bool TextltApp::OpenFile(const std::string& path, std::string& error) {
+bool TextltApp::OpenFile(const std::string& path, std::string& error, FileOpenMode mode) {
     try {
-        if (!document_file_controller_.OpenSession(PathFromUtf8(path), error)) {
+        CommitSpreadsheetEdits();
+        if (!document_file_controller_.OpenSession(PathFromUtf8(path), error, mode)) {
             throw std::runtime_error(error);
         }
 
         CloseGitCompare();
         BindEditorComponentsToWorkspace();
         UpdateFileMenuLabels();
-        active_action_ = "Opened " + path;
+        active_action_ = (mode == FileOpenMode::CsvSheet ? "Imported " : "Opened ") + path;
         return true;
     } catch (const std::exception& exception) {
         error = exception.what();
@@ -71,6 +73,7 @@ void TextltApp::InitializeWithFiles(const std::vector<std::string>& files_to_ope
         const std::filesystem::path path = PathFromUtf8(files_to_open[index]);
         if (!document_file_controller_.OpenOrCreateSession(path, error)) {
             active_action_ = error.empty() ? "Could not open " + Utf8FromPath(path) : error;
+            if (FileManager::IsCsvPath(path)) NotifyError(active_action_);
             continue;
         }
         active_action_ = std::filesystem::exists(path)
@@ -89,6 +92,8 @@ void TextltApp::OpenSidebarFile(const std::filesystem::path& path) {
     if (OpenFile(Utf8FromPath(path), error)) {
         FocusEditor();
         screen_.PostEvent(ftxui::Event::Custom);
+    } else if (FileManager::IsCsvPath(path)) {
+        NotifyError(error);
     }
 }
 
@@ -249,8 +254,10 @@ void TextltApp::DeleteSidebarItem() {
 
 void TextltApp::SaveCurrentFile() {
     const auto document = document_workspace_.ActiveSessionPtr();
+    if (document) CommitSpreadsheetEdits(document.get());
     const DocumentSession* session = document_workspace_.ActiveSession();
-    if (!document || DocumentWorkspace::IsMemoryOnlySession(session)) {
+    if (!document || DocumentWorkspace::IsMemoryOnlySession(session) ||
+        (session->spreadsheet && session->spreadsheet->SheetCount() > 1)) {
         OpenFilesModal(FilesModalMode::SaveAs);
         return;
     }
@@ -258,6 +265,7 @@ void TextltApp::SaveCurrentFile() {
     std::string error;
     if (!document_file_controller_.SaveActiveSession(error)) {
         active_action_ = error.empty() ? "Save failed" : error;
+        if (document->spreadsheet) NotifyError(active_action_);
         return;
     }
 
@@ -268,12 +276,14 @@ void TextltApp::SaveCurrentFile() {
 
 
 void TextltApp::SaveAllOpenedFiles() {
+    CommitSpreadsheetEdits();
     const auto result = document_file_controller_.SaveAllDirtySessions();
 
     git_manager_.Invalidate();
 
     if (!result.first_error.empty()) {
         active_action_ = result.first_error;
+        NotifyWarning(result.first_error);
     } else if (result.skipped_count > 0) {
         active_action_ = "Saved " + std::to_string(result.saved_count) +
             " file(s); " + std::to_string(result.skipped_count) + " unsaved draft(s) need Save As";
@@ -297,9 +307,22 @@ bool TextltApp::ConfirmFilesModalAction(
         success = connect_workspace_->SendFile(path, error);
     } else if (mode == FilesModalMode::Open) {
         success = OpenFile(Utf8FromPath(path), error);
+    } else if (mode == FilesModalMode::ImportCsv ||
+               (mode == FilesModalMode::Import && FileManager::IsCsvPath(path))) {
+        success = OpenFile(Utf8FromPath(path), error, FileOpenMode::CsvSheet);
+        if (success && workspace_mode_ != WorkspaceMode::Documents) {
+            ShowDocumentsWorkspace();
+        }
+    } else if (mode == FilesModalMode::ExportSheetCsv) {
+        if (!sheet_export_) {
+            error = "No sheet selected.";
+            return false;
+        }
+        success = document_file_controller_.ExportSheetCsv(sheet_export_->document,
+            sheet_export_->index, path, error);
+        sheet_export_->saved = success;
     } else if (mode == FilesModalMode::SaveAs) {
-        const auto document = pending_close_session_ ? pending_close_session_
-                                                     : document_workspace_.ActiveSessionPtr();
+        const auto document = PendingSaveDocument();
         success = SaveFile(document, path, error);
         if (success && pending_close_session_) {
             CloseOpenSession(std::exchange(pending_close_session_, {}));
@@ -373,8 +396,10 @@ bool TextltApp::ConfirmFilesModalAction(
 
     if (success && mode == FilesModalMode::SaveAs && exit_after_save_as_) {
         exit_after_save_as_ = false;
-        PersistActiveFavoriteCursor();
-        screen_.Exit();
+        if (!pending_exit_spreadsheet_) {
+            PersistActiveFavoriteCursor();
+            screen_.Exit();
+        }
     }
 
     if (success) {

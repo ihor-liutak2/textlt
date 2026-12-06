@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -74,10 +75,12 @@ size_t DocumentFileController::AddSession(std::shared_ptr<DocumentSession> docum
     return session_index;
 }
 
-size_t DocumentFileController::NewSession() {
+size_t DocumentFileController::NewSession(NewDocumentKind kind) {
     PersistActiveFavoriteCursor();
-    const size_t session_index = workspace_.AddUntitledSession();
-    workspace_.AssignSessionToActivePane(session_index);
+    auto document = std::make_shared<DocumentSession>();
+    document->Reset();
+    if (kind == NewDocumentKind::Spreadsheet) document->spreadsheet.emplace();
+    const size_t session_index = AddSession(std::move(document));
     PersistOpenedSessions();
     return session_index;
 }
@@ -121,8 +124,15 @@ bool DocumentFileController::ActivateSession(size_t index, size_t visible_pane_c
     return true;
 }
 
-bool DocumentFileController::OpenSession(const std::filesystem::path& path, std::string& error) {
+bool DocumentFileController::OpenSession(const std::filesystem::path& path, std::string& error,
+    FileOpenMode mode) {
     PersistActiveFavoriteCursor();
+
+    const bool spreadsheet = mode == FileOpenMode::CsvSheet;
+    if (spreadsheet && !FileManager::IsCsvPath(path)) {
+        error = "Choose a .csv file to import as a sheet.";
+        return false;
+    }
 
     const std::filesystem::path normalized_path = NormalizeDocumentPath(path);
     if (normalized_path.empty()) {
@@ -132,19 +142,24 @@ bool DocumentFileController::OpenSession(const std::filesystem::path& path, std:
 
     const int open_index = workspace_.FindSessionByPath(normalized_path);
     if (open_index >= 0) {
-        workspace_.AssignSessionToActivePane(static_cast<size_t>(open_index));
-        RestoreFavoriteCursor(normalized_path);
-        AddRecentFile(normalized_path);
-        PersistOpenedSessions();
-        return true;
+        const auto index = static_cast<size_t>(open_index);
+        const auto* current = workspace_.SessionAt(index);
+        if (current->spreadsheet.has_value() != spreadsheet) {
+            if (current->is_dirty) {
+                error = "Save or close the open document before switching between text and sheet.";
+                return false;
+            }
+            auto document = file_manager_.Open(normalized_path, error, mode);
+            if (!document) return false;
+            workspace_.OpenSessions()[index] = std::move(document);
+        }
+        workspace_.AssignSessionToActivePane(index);
+    } else {
+        auto document = file_manager_.Open(normalized_path, error, mode);
+        if (!document) return false;
+        AddSession(std::move(document));
     }
 
-    auto document = file_manager_.Open(normalized_path, error);
-    if (!document) {
-        return false;
-    }
-
-    AddSession(document);
     RestoreFavoriteCursor(normalized_path);
     AddRecentFile(normalized_path);
     PersistOpenedSessions();
@@ -198,6 +213,11 @@ bool DocumentFileController::SaveSessionAs(
         error = "Cannot save a read-only Git compare document.";
         return false;
     }
+    const int index = workspace_.FindSessionByPath(NormalizeDocumentPath(path));
+    if (index >= 0 && workspace_.SessionAt(static_cast<size_t>(index)) != document.get()) {
+        error = "The destination is already open.";
+        return false;
+    }
     if (!file_manager_.SaveAs(document, path, error)) {
         return false;
     }
@@ -219,6 +239,12 @@ DocumentFileController::SaveAllResult DocumentFileController::SaveAllDirtySessio
             ++result.skipped_count;
             continue;
         }
+        if (session.spreadsheet && session.spreadsheet->SheetCount() > 1) {
+            if (result.first_error.empty()) {
+                result.first_error = "Save each sheet in " + session.DisplayTitle() + " as a separate CSV.";
+            }
+            continue;
+        }
         if (DocumentWorkspace::IsMemoryOnlySession(&session)) {
             ++result.skipped_count;
             continue;
@@ -235,6 +261,44 @@ DocumentFileController::SaveAllResult DocumentFileController::SaveAllDirtySessio
 
     PersistOpenedSessions();
     return result;
+}
+
+bool DocumentFileController::ExportSheetCsv(const std::shared_ptr<DocumentSession>& document, size_t index,
+    const std::filesystem::path& path, std::string& error) {
+    if (!document || !document->spreadsheet || index >= document->spreadsheet->SheetCount() ||
+        document->read_only) {
+        error = "This sheet is unavailable for export.";
+        return false;
+    }
+    const auto target = NormalizeDocumentPath(path);
+    if (target.empty()) {
+        error = "Invalid CSV destination.";
+        return false;
+    }
+    for (const auto& open : workspace_.OpenSessions()) {
+        if (open && !open->git_compare &&
+            (open != document || index != 0) && NormalizeDocumentPath(open->path) == target) {
+            error = "The destination is already open.";
+            return false;
+        }
+        if (!open || !open->spreadsheet) continue;
+        for (size_t other = 0; other < open->spreadsheet->SheetCount(); ++other) {
+            const auto& sheet = open->spreadsheet->At(other);
+            if ((open != document || index != other) && sheet.csv_path == target) {
+                error = "That CSV is assigned to another sheet.";
+                return false;
+            }
+        }
+    }
+    auto& sheet = document->spreadsheet->At(index);
+    if (!file_manager_.SaveSheetCsv(sheet, path, error)) return false;
+    sheet.csv_path = target;
+    sheet.dirty = false;
+    if (index == 0 && document->IsMemoryOnly()) document->SetPath(target);
+    document->is_dirty = document->spreadsheet->IsDirty();
+    AddRecentFile(path);
+    PersistOpenedSessions();
+    return true;
 }
 
 std::string DocumentFileController::UnsavedDocumentUnder(const std::filesystem::path& directory) const {
@@ -266,13 +330,22 @@ std::string DocumentFileController::RefreshSessionsFromDisk(const std::filesyste
         std::error_code ec;
         const auto state = std::filesystem::status(document->path, ec);
         if (std::filesystem::is_regular_file(state)) {
-            disk = file_manager_.Open(document->path, error);
+            disk = file_manager_.Open(document->path, error,
+                document->spreadsheet ? FileOpenMode::CsvSheet : FileOpenMode::Text);
         } else if (state.type() != std::filesystem::file_type::not_found &&
                    ec != std::errc::not_a_directory) {
             error = "Unable to reload " + document->DisplayTitle() + ".";
         }
         if (!error.empty()) {
             if (first_error.empty()) first_error = std::move(error);
+            continue;
+        }
+        if (document->spreadsheet) {
+            auto& sheet = document->spreadsheet->At(0);
+            if (!sheet.csv_path.empty() && sheet.csv_path != NormalizeDocumentPath(document->path)) continue;
+            const auto cursor = sheet.cursor;
+            sheet = disk ? std::move(disk->spreadsheet->At(0)) : Sheet{};
+            sheet.cursor = cursor;
             continue;
         }
         // A removed path stays open as an empty buffer so a later apply/pop
@@ -563,6 +636,7 @@ bool DocumentFileController::SaveState() const {
         if (entry.memory_only) {
             file["content"] = entry.content;
         }
+        if (entry.spreadsheet) file["spreadsheet"] = true;
         root["opened_files"].push_back(std::move(file));
     }
 
@@ -577,9 +651,19 @@ void DocumentFileController::AddRestoredSession(const OpenedFileState& entry) {
     if (entry.memory_only) {
         auto document = std::make_shared<DocumentSession>();
         document->Reset();
-        document->LoadContent(entry.content, "Untitled");
+        if (entry.spreadsheet) {
+            try {
+                document->spreadsheet.emplace(CsvCodec::Decode(entry.content));
+            } catch (const std::runtime_error&) {
+                return;
+            }
+            document->spreadsheet->At(0).cursor = {entry.row, entry.column};
+            document->spreadsheet->At(0).dirty = true;
+        } else {
+            document->LoadContent(entry.content, "Untitled");
+            document->SetCursorPosition(entry.row, entry.column);
+        }
         document->is_dirty = true;
-        document->SetCursorPosition(entry.row, entry.column);
         AddSession(document);
         return;
     }
@@ -590,11 +674,16 @@ void DocumentFileController::AddRestoredSession(const OpenedFileState& entry) {
     }
 
     std::string error;
-    auto document = file_manager_.Open(entry.path, error);
+    auto document = file_manager_.Open(entry.path, error,
+        entry.spreadsheet ? FileOpenMode::CsvSheet : FileOpenMode::Text);
     if (!document) {
         return;
     }
-    document->SetCursorPosition(entry.row, entry.column);
+    if (document->spreadsheet) {
+        document->spreadsheet->At(0).cursor = {entry.row, entry.column};
+    } else {
+        document->SetCursorPosition(entry.row, entry.column);
+    }
     AddSession(document);
 }
 
@@ -688,11 +777,13 @@ DocumentFileController::OpenedConfig DocumentFileController::CurrentOpenedConfig
         }
 
         OpenedFileState entry;
-        entry.row = session->CursorRow();
-        entry.column = session->CursorCol();
+        entry.spreadsheet = session->spreadsheet.has_value();
+        entry.row = session->spreadsheet ? session->spreadsheet->At(0).cursor.row : session->CursorRow();
+        entry.column = session->spreadsheet ? session->spreadsheet->At(0).cursor.column : session->CursorCol();
 
         if (DocumentWorkspace::IsMemoryOnlySession(session)) {
-            const std::string content = document->ToContent();
+            const std::string content = session->spreadsheet
+                ? CsvCodec::Encode(session->spreadsheet->At(0)) : session->ToContent();
             if (content.empty()) {
                 continue;
             }
@@ -814,6 +905,7 @@ void DocumentFileController::LoadOpenedFilesFromJson(const std::filesystem::path
         }
         OpenedFileState entry;
         entry.memory_only = JsonBool(object, "memory_only", false);
+        entry.spreadsheet = JsonBool(object, "spreadsheet", false);
         entry.path = textlt::PathFromUtf8(JsonString(object, "path"));
         entry.content = JsonString(object, "content");
         entry.row = JsonSize(object, "row", 0);

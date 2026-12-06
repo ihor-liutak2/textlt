@@ -51,6 +51,7 @@ DocumentSession::DocumentSession(const DocumentSession& other)
       line_ending(other.line_ending),
       read_only(other.read_only),
       temporary(other.temporary),
+      spreadsheet(other.spreadsheet),
       lexer_path(other.lexer_path),
       git_compare_label(other.git_compare_label),
       diff_line_kinds(other.diff_line_kinds),
@@ -79,6 +80,7 @@ DocumentSession::DocumentSession(DocumentSession&& other) noexcept
       line_ending(other.line_ending),
       read_only(other.read_only),
       temporary(other.temporary),
+      spreadsheet(std::move(other.spreadsheet)),
       lexer_path(std::move(other.lexer_path)),
       git_compare_label(std::move(other.git_compare_label)),
       diff_line_kinds(std::move(other.diff_line_kinds)),
@@ -99,6 +101,7 @@ DocumentSession& DocumentSession::operator=(DocumentSession&& other) noexcept {
         line_ending = other.line_ending;
         read_only = other.read_only;
         temporary = other.temporary;
+        spreadsheet = std::move(other.spreadsheet);
         lexer_path = std::move(other.lexer_path);
         git_compare_label = std::move(other.git_compare_label);
         diff_line_kinds = std::move(other.diff_line_kinds);
@@ -121,6 +124,7 @@ void DocumentSession::BindFrom(const DocumentSession& other) {
     line_ending = other.line_ending;
     read_only = other.read_only;
     temporary = other.temporary;
+    spreadsheet = other.spreadsheet;
     lexer_path = other.lexer_path;
     git_compare_label = other.git_compare_label;
     diff_line_kinds = other.diff_line_kinds;
@@ -227,6 +231,7 @@ void DocumentSession::Reset() {
     line_ending = LineEnding::LF;
     read_only = false;
     temporary = false;
+    spreadsheet.reset();
     buffer.SetLines({""});
     buffer.SetDirty(false);
     history.Clear();
@@ -252,6 +257,7 @@ std::string DocumentSession::CurrentFilePath() const {
 }
 
 std::string DocumentSession::DisplayTitle() const {
+    if (spreadsheet && IsMemoryOnly()) return "Untitled Sheet";
     std::string title = Utf8FromPath(path.filename());
     if (title.empty()) {
         title = Utf8FromPath(path);

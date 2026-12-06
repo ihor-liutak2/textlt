@@ -420,6 +420,7 @@ TextltApp::TextltApp()
           [this] { screen_.PostEvent(ftxui::Event::Custom); },
           {
               [this](const std::filesystem::path& root) {
+                  CommitSpreadsheetEdits();
                   return document_file_controller_.UnsavedDocumentUnder(root);
               },
               [this](const std::filesystem::path& root) {
@@ -456,6 +457,11 @@ TextltApp::TextltApp()
           },
           [this] { EqualizeEditorPaneWidths(); },
           [this] { CloseViewLayoutModal(); }),
+      spreadsheet_view_settings_(current_theme_,
+          [this](SpreadsheetViewOptions options) {
+              if (auto sheet = ActiveSpreadsheet()) sheet->SetViewOptions(options);
+          },
+          [this] { CloseSpreadsheetViewSettings(); }),
       distraction_options_modal_(
           &current_theme_,
           [this] { return distraction_controller_.Settings(); },
@@ -679,8 +685,13 @@ TextltApp::TextltApp()
 
     editor_pane_renderers_.clear();
     for (size_t pane_index = 0; pane_index < editor_pane_components_.size(); ++pane_index) {
-        auto pane_renderer = ftxui::Renderer(
+        spreadsheet_panes_[pane_index] = ftxui::Make<SpreadsheetComponent>(current_theme_);
+        auto pane_content = ftxui::Container::Tab({
             editor_pane_components_[pane_index],
+            spreadsheet_panes_[pane_index],
+        }, &document_pane_kinds_[pane_index]);
+        auto pane_renderer = ftxui::Renderer(
+            pane_content,
             [this, pane_index] { return RenderEditorPane(pane_index); });
         editor_pane_renderers_.push_back(ftxui::CatchEvent(
             pane_renderer,
@@ -898,6 +909,7 @@ TextltApp::TextltApp()
         irc_settings_modal_.View(),
         text_statistics_modal_.View(),
         json_tools_modal_.View(),
+        spreadsheet_view_settings_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

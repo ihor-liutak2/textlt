@@ -16,6 +16,7 @@ namespace textlt {
 class DocumentFileController {
 public:
     static constexpr size_t kMaxRecentFiles = 60;
+    enum class NewDocumentKind { Text, Spreadsheet };
 
     struct RecentFileEntry {
         std::filesystem::path full_path;
@@ -54,15 +55,18 @@ public:
     const DocumentSession* ActiveSession() const;
 
     size_t AddSession(std::shared_ptr<DocumentSession> document);
-    size_t NewSession();
+    size_t NewSession(NewDocumentKind kind);
     void EnsureOneSession(size_t visible_pane_count);
     bool RemoveSession(size_t index, size_t visible_pane_count);
     bool ActivateSession(size_t index, size_t visible_pane_count);
 
-    bool OpenSession(const std::filesystem::path& path, std::string& error);
+    bool OpenSession(const std::filesystem::path& path, std::string& error,
+        FileOpenMode mode = FileOpenMode::Text);
     bool OpenOrCreateSession(const std::filesystem::path& path, std::string& error);
     bool SaveActiveSession(std::string& error);
     bool SaveSessionAs(const std::shared_ptr<DocumentSession>& document,
+        const std::filesystem::path& path, std::string& error);
+    bool ExportSheetCsv(const std::shared_ptr<DocumentSession>& document, size_t index,
         const std::filesystem::path& path, std::string& error);
     SaveAllResult SaveAllDirtySessions();
 
@@ -103,6 +107,7 @@ private:
         size_t row = 0;
         size_t column = 0;
         bool memory_only = false;
+        bool spreadsheet = false;
     };
 
     struct OpenedConfig {

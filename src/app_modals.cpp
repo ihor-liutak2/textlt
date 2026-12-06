@@ -315,9 +315,33 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
     std::filesystem::path start_path = CurrentSidebarDirectory();
     std::string suggested_file_name;
     if (mode == FilesModalMode::SaveAs) {
-        const auto document = pending_close_session_ ? pending_close_session_ : ActiveSessionPtr();
+        const auto document = PendingSaveDocument();
         const std::string current_path = document ? document->CurrentFilePath() : std::string{};
-        if (!current_path.empty() &&
+        if (document && document->spreadsheet && document->spreadsheet->SheetCount() > 1) {
+            CommitSpreadsheetEdits(document.get());
+            mode = FilesModalMode::ExportSheetCsv;
+            const auto pane = ActiveSpreadsheet();
+            const auto& workbook = *document->spreadsheet;
+            const bool saving_before_close = pending_close_session_ || pending_exit_spreadsheet_;
+            const size_t index = saving_before_close ? workbook.FirstDirtySheet() :
+                (pane && pane->Edits(document.get()) ? pane->ActiveSheetIndex() : 0);
+            const auto& sheet = workbook.At(index);
+            const auto destination = !sheet.csv_path.empty() ? sheet.csv_path :
+                (!document->IsMemoryOnly() && index == 0 ? document->path : std::filesystem::path{});
+            if (destination.empty()) {
+                if (!document->IsMemoryOnly()) {
+                    start_path = document->path.parent_path();
+                    suggested_file_name = Utf8FromPath(document->path.stem()) + " - ";
+                }
+                suggested_file_name += sheet.name + ".csv";
+            } else {
+                start_path = destination.parent_path();
+                suggested_file_name = Utf8FromPath(destination.filename());
+            }
+            sheet_export_ = SheetExport{document, index};
+        } else if (document && document->spreadsheet && document->IsMemoryOnly()) {
+            suggested_file_name = "Untitled.csv";
+        } else if (!current_path.empty() &&
             current_path != "Untitled" &&
             current_path != "untitled.txt") {
             const auto current_file_path = PathFromUtf8(current_path);
@@ -332,7 +356,9 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
     active_action_ = "Opened " +
         std::string(mode == FilesModalMode::Open ? "Open" :
             mode == FilesModalMode::SaveAs ? "Save As" :
+            mode == FilesModalMode::ExportSheetCsv ? "Save Sheet as CSV" :
             mode == FilesModalMode::Import ? "Import" :
+            mode == FilesModalMode::ImportCsv ? "Import CSV as Sheet" :
             mode == FilesModalMode::ImportActions ? "Import Actions" :
             mode == FilesModalMode::ImportNotesMarkdown ? "Import Markdown into Notes" :
             mode == FilesModalMode::SendConnectFile ? "Send File" :
@@ -350,7 +376,39 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
 
 
 void TextltApp::CloseFilesModal() {
+    if (sheet_export_) {
+        const auto export_state = std::exchange(sheet_export_, {});
+        files_modal_.Close();
+        if (!export_state->saved) {
+            CancelUnsavedChanges();
+        } else if (pending_close_session_ || pending_exit_spreadsheet_) {
+            if (export_state->document->is_dirty) {
+                OpenFilesModal(FilesModalMode::SaveAs);
+            } else {
+                FinishPendingClose();
+            }
+        } else {
+            FocusEditor();
+            screen_.PostEvent(ftxui::Event::Custom);
+        }
+        return;
+    }
+    const bool continue_exit = pending_exit_spreadsheet_ && !exit_after_save_as_;
+    const bool continue_close_all = closing_all_files_ && !pending_close_session_;
     files_modal_.Close();
+    pending_close_session_.reset();
+    exit_after_save_as_ = false;
+    if (continue_exit) {
+        FinishPendingClose();
+        return;
+    }
+    if (continue_close_all) {
+        CloseAllOpenedFiles();
+        return;
+    }
+    closing_all_files_ = false;
+    pending_exit_spreadsheet_.reset();
+    acknowledged_exit_spreadsheets_.clear();
     if (sidebar_has_focus_) FocusSidebar();
     else FocusEditor();
     sidebar_has_focus_ = false;
@@ -1026,6 +1084,9 @@ void TextltApp::ShowUnsavedChangesDialog(const std::string& title) {
 void TextltApp::CancelUnsavedChanges() {
     unsaved_changes_dialog_.Close();
     pending_close_session_.reset();
+    closing_all_files_ = false;
+    pending_exit_spreadsheet_.reset();
+    acknowledged_exit_spreadsheets_.clear();
     exit_after_save_as_ = false;
     FocusEditor();
     screen_.PostEvent(ftxui::Event::Custom);
@@ -1033,6 +1094,16 @@ void TextltApp::CancelUnsavedChanges() {
 
 
 void TextltApp::RequestExit() {
+    CommitSpreadsheetEdits();
+    for (const auto& document : document_workspace_.OpenSessions()) {
+        if (document && document->spreadsheet && document->is_dirty &&
+            std::find(acknowledged_exit_spreadsheets_.begin(),
+                acknowledged_exit_spreadsheets_.end(), document) == acknowledged_exit_spreadsheets_.end()) {
+            pending_exit_spreadsheet_ = document;
+            ShowUnsavedChangesDialog(document->DisplayTitle());
+            return;
+        }
+    }
     auto editor_ptr = std::static_pointer_cast<EditorComponent>(text_editor_);
     const bool has_only_empty_memory_document =
         document_workspace_.SessionCount() == 1 &&
@@ -1054,8 +1125,19 @@ void TextltApp::RequestExit() {
 }
 
 
+std::shared_ptr<DocumentSession> TextltApp::PendingSaveDocument() const {
+    if (pending_close_session_) return pending_close_session_;
+    if (pending_exit_spreadsheet_) return pending_exit_spreadsheet_;
+    return ActiveSessionPtr();
+}
+
 void TextltApp::SavePendingChanges() {
-    const auto document = pending_close_session_ ? pending_close_session_ : ActiveSessionPtr();
+    const auto document = PendingSaveDocument();
+    if (document && document->spreadsheet && document->spreadsheet->SheetCount() > 1) {
+        unsaved_changes_dialog_.Close();
+        OpenFilesModal(FilesModalMode::SaveAs);
+        return;
+    }
     if (DocumentWorkspace::IsMemoryOnlySession(document)) {
         unsaved_changes_dialog_.Close();
         exit_after_save_as_ = !pending_close_session_;
@@ -1077,6 +1159,18 @@ void TextltApp::FinishPendingClose() {
     if (pending_close_session_) {
         unsaved_changes_dialog_.Close();
         CloseOpenSession(std::exchange(pending_close_session_, {}));
+        if (closing_all_files_) CloseAllOpenedFiles();
+        return;
+    }
+    if (pending_exit_spreadsheet_) {
+        unsaved_changes_dialog_.Close();
+        auto document = std::exchange(pending_exit_spreadsheet_, {});
+        if (document->IsMemoryOnly()) {
+            CloseOpenSession(document);
+        } else {
+            acknowledged_exit_spreadsheets_.push_back(std::move(document));
+        }
+        RequestExit();
         return;
     }
 

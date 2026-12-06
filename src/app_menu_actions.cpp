@@ -83,11 +83,13 @@ void TextltApp::RunDropdownAction(int menu_index, int item_index) {
     RunCommand(command_id);
 }
     
-void TextltApp::CommandFileNew() {
-    document_file_controller_.NewSession();
+void TextltApp::CommandFileNew(DocumentFileController::NewDocumentKind kind) {
+    if (auto sheet = ActiveSpreadsheet()) sheet->CommitEdit();
+    document_file_controller_.NewSession(kind);
     CloseGitCompare();
     BindEditorComponentsToWorkspace();
-    active_action_ = "New file";
+    active_action_ = kind == DocumentFileController::NewDocumentKind::Spreadsheet
+        ? "New sheet" : "New text document";
     CloseDropdown();
     FocusEditor();
     screen_.PostEvent(ftxui::Event::Custom);

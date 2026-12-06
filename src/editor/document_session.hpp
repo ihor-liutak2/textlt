@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "editor/text_buffer.hpp"
 #include "editor/text_processor_target.hpp"
 #include "editor_utils.hpp"
+#include "sheet/spreadsheet_session.hpp"
 
 namespace textlt {
 
@@ -64,6 +66,7 @@ public:
     LineEnding line_ending = LineEnding::LF;
     bool read_only = false;
     bool temporary = false;
+    std::optional<SpreadsheetSession> spreadsheet;
     // Set only on the temporary documents created by Git side-by-side compare.
     std::string lexer_path;
     std::string git_compare_label;

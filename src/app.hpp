@@ -42,6 +42,8 @@
 #include "modals/modal_recent_files.hpp"
 #include "modals/modal_tts.hpp"
 #include "modals/modal_view_layout.hpp"
+#include "sheet/spreadsheet_component.hpp"
+#include "sheet/spreadsheet_view_settings.hpp"
 #include "modals/modal_distraction_options.hpp"
 #include "modals/modal_theme_colors.hpp"
 #include "modals/modal_search_files.hpp"
@@ -128,6 +130,7 @@ private:
         IrcSettings,
         TextStatistics,
         JsonTools,
+        SpreadsheetViewSettings,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -238,7 +241,8 @@ private:
     void FocusSidebar();
     bool SaveFile(const std::shared_ptr<DocumentSession>& document,
         const std::filesystem::path& path, std::string& error);
-    bool OpenFile(const std::string& path, std::string& error);
+    bool OpenFile(const std::string& path, std::string& error,
+        FileOpenMode mode = FileOpenMode::Text);
     void ActivateOpenSession(size_t index);
     void AddOpenSession(std::shared_ptr<DocumentSession> doc);
     void EnsureOneOpenSession();
@@ -249,7 +253,13 @@ private:
     void PersistOpenedSessions();
     void RestoreOpenedSessions();
     std::shared_ptr<DocumentSession> ActiveSessionPtr() const;
+    std::shared_ptr<DocumentSession> PendingSaveDocument() const;
     std::shared_ptr<EditorComponent> ActiveEditor() const;
+    std::shared_ptr<SpreadsheetComponent> ActiveSpreadsheet() const;
+    void FocusActiveDocumentPane();
+    void CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
+    void OpenSpreadsheetViewSettings();
+    void CloseSpreadsheetViewSettings();
     size_t VisibleEditorPaneCount() const;
     std::string EditorLayoutModeLabel(EditorLayoutMode mode) const;
     int EditorLayoutModeIndex() const;
@@ -360,7 +370,8 @@ private:
     bool CanDeleteRemoteConnection(const std::string& connection_id, std::string& error) const;
     
     // Built-in command actions. UI surfaces and shortcuts call these through command IDs.
-    void CommandFileNew();
+    void CommandFileNew(DocumentFileController::NewDocumentKind kind =
+        DocumentFileController::NewDocumentKind::Text);
     void CommandFileOpen();
     void CommandFileSaveAs();
     void CommandFileImport();
@@ -479,6 +490,8 @@ private:
     ProjectStore project_store_;
     ftxui::Component text_editor_;
     std::vector<ftxui::Component> editor_pane_components_;
+    std::array<std::shared_ptr<SpreadsheetComponent>, 3> spreadsheet_panes_;
+    std::array<int, 3> document_pane_kinds_{};
     struct GitCompareState {
         struct Pane {
             std::weak_ptr<DocumentSession> session;
@@ -535,6 +548,7 @@ private:
     CloudTtsPipeline cloud_tts_pipeline_;
     TtsModal tts_modal_;
     ViewLayoutModal view_layout_modal_;
+    SpreadsheetViewSettingsModal spreadsheet_view_settings_;
     DistractionOptionsModal distraction_options_modal_;
     QuickAiModal quick_ai_modal_;
     AiSettingsModal ai_settings_modal_;
@@ -561,7 +575,16 @@ private:
     bool show_goto_line_bar_ = false;
     NavigationPopupMode navigation_popup_mode_ = NavigationPopupMode::GoToLine;
     bool exit_after_save_as_ = false;
+    struct SheetExport {
+        std::shared_ptr<DocumentSession> document;
+        size_t index = 0;
+        bool saved = false;
+    };
+    std::optional<SheetExport> sheet_export_;
     std::shared_ptr<DocumentSession> pending_close_session_;
+    bool closing_all_files_ = false;
+    std::shared_ptr<DocumentSession> pending_exit_spreadsheet_;
+    std::vector<std::shared_ptr<DocumentSession>> acknowledged_exit_spreadsheets_;
     WorkspaceMode workspace_mode_ = WorkspaceMode::Documents;
     int workspace_mode_index_ = static_cast<int>(WorkspaceMode::Documents);
     std::string workspace_project_id_;

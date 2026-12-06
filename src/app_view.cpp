@@ -62,6 +62,11 @@ BottomBarRowState TextltApp::CurrentBottomBarRowState() {
     } else {
         state.workspace_label = "Text";
         state.line_ending = editor ? editor->ActiveLineEndingLabel() : "LF";
+        if (const auto sheet = ActiveSpreadsheet()) {
+            state.show_cursor_position = false;
+            state.workspace_label = "CSV";
+            state.line_ending = sheet->AddressLabel();
+        }
     }
 
     if (const ProjectRecord* project = ActiveWorkspaceProject()) {
@@ -290,6 +295,9 @@ ftxui::Element TextltApp::Render() {
     if (view_layout_modal_.IsOpen()) {
         layers.push_back(view_layout_modal_.View()->Render() | clear_under | center);
     }
+    if (spreadsheet_view_settings_.IsOpen()) {
+        layers.push_back(spreadsheet_view_settings_.View()->Render() | clear_under | center);
+    }
     if (distraction_options_modal_.IsOpen()) {
         layers.push_back(distraction_options_modal_.View()->Render() | clear_under | center);
     }
@@ -400,6 +408,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::IrcSettings: return irc_settings_modal_.IsOpen();
         case UiLayer::Tts: return tts_modal_.IsOpen();
         case UiLayer::ViewLayout: return view_layout_modal_.IsOpen();
+        case UiLayer::SpreadsheetViewSettings: return spreadsheet_view_settings_.IsOpen();
         case UiLayer::DistractionOptions: return distraction_options_modal_.IsOpen();
         case UiLayer::QuickAi: return quick_ai_modal_.IsOpen();
         case UiLayer::AiSettings: return ai_settings_modal_.IsOpen();

@@ -153,7 +153,8 @@ void FilesModalContent::ActivateSelected(bool double_click) {
     }
 
     if (double_click || mode_ == FilesModalMode::Open ||
-        mode_ == FilesModalMode::Import || mode_ == FilesModalMode::ImportActions ||
+        mode_ == FilesModalMode::Import || mode_ == FilesModalMode::ImportCsv ||
+        mode_ == FilesModalMode::ImportActions ||
         mode_ == FilesModalMode::ImportNotesMarkdown || mode_ == FilesModalMode::SendConnectFile) {
         ConfirmSelected();
     }
@@ -331,7 +332,7 @@ bool FilesModalContent::SelectedPath(std::filesystem::path& path, std::string& e
 
 bool FilesModalContent::TargetPathForMode(
     FilesModalMode mode, std::filesystem::path& path, std::string& error) const {
-    if (mode == FilesModalMode::SaveAs) {
+    if (mode == FilesModalMode::SaveAs || mode == FilesModalMode::ExportSheetCsv) {
         if (file_name_input_value_.empty()) {
             error = "Enter a file name.";
             return false;
@@ -378,7 +379,10 @@ FileFilter FilesModalContent::FilterForMode() const {
     filter.show_hidden = true;
     switch (mode_) {
         case FilesModalMode::Import:
-            filter.extensions = {".docx", ".fb2", ".fb2.zip", ".rtf", ".odt", ".ott", ".gdoc"};
+            filter.extensions = {".docx", ".fb2", ".fb2.zip", ".rtf", ".odt", ".ott", ".gdoc", ".csv"};
+            break;
+        case FilesModalMode::ImportCsv:
+            filter.extensions = {".csv"};
             break;
         case FilesModalMode::ImportActions:
             filter.extensions = {".env", ".env.*", ".properties", ".yaml", ".yml"};
@@ -392,6 +396,7 @@ FileFilter FilesModalContent::FilterForMode() const {
         case FilesModalMode::Open:
         case FilesModalMode::SendConnectFile:
         case FilesModalMode::SaveAs:
+        case FilesModalMode::ExportSheetCsv:
             break;
     }
     return filter;
@@ -406,5 +411,5 @@ bool FilesModalContent::IsFileActionMode() const {
 }
 
 bool FilesModalContent::IsSaveLikeMode() const {
-    return mode_ == FilesModalMode::SaveAs;
+    return mode_ == FilesModalMode::SaveAs || mode_ == FilesModalMode::ExportSheetCsv;
 }

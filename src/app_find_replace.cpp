@@ -25,6 +25,8 @@ void TextltApp::SyncFindPanelTarget() {
         target = notes_find_target_.get();
     } else if (workspace_mode_ == WorkspaceMode::Actions) {
         target = actions_find_target_.get();
+    } else if (workspace_mode_ == WorkspaceMode::Documents && ActiveSpreadsheet()) {
+        target = nullptr;
     }
 
     if (find_panel_open_) {

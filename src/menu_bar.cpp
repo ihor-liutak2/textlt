@@ -74,10 +74,12 @@ MenuBarComponent::MenuBarComponent(
       }),
       dropdown_items_({
           {
-              {" New ", "file.new"},
+              {" New Text ", "file.new"},
+              {" New Sheet ", "file.new_sheet"},
               {" Open... ", "file.open"},
               {" Save As... ", "file.save_as"},
               {" Import... ", "file.import"},
+              {" Import CSV as Sheet... ", "file.import_csv"},
               {" Recent Files ", "file.recent"},
               {" Close ", "file.close"},
               {" Close All ", "file.close_all"},
@@ -131,6 +133,7 @@ MenuBarComponent::MenuBarComponent(
               {" Convert Tabs to Spaces ", "editor.convert_tabs_to_spaces"},
               {" Theme... ", "theme.open"},
               {" View Layout... ", "view.layout"},
+              {" Spreadsheet View Settings... ", "sheet.view_settings"},
               {" Distraction Mode... ", "distraction.open_options"},
               {" JSON Tools ", "json_tools.open"},
           },

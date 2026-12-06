@@ -98,7 +98,7 @@ def test_mouse_and_panes(term, files):
     term.position("○ 2: epsilon.txt")
 
     term.click("File")
-    term.click(" New ")
+    term.click(" New Text ")
     term.wait_for("● 1: Untitled")
     term.send("draft contents")
     term.click("delta.txt")

@@ -59,9 +59,7 @@ void TextltApp::FocusEditor() {
     if (!editor_pane_components_.empty()) {
         text_editor_ = editor_pane_components_[document_workspace_.ActiveEditorPaneIndex()];
     }
-    if (text_editor_) {
-        text_editor_->TakeFocus();
-    }
+    FocusActiveDocumentPane();
 }
 
 
@@ -236,6 +234,16 @@ void TextltApp::CloseCurrentFile() {
 
 
 void TextltApp::CloseAllOpenedFiles() {
+    CommitSpreadsheetEdits();
+    for (size_t index = 0; index < document_workspace_.SessionCount(); ++index) {
+        const auto* document = document_workspace_.SessionAt(index);
+        if (document && document->spreadsheet && document->is_dirty) {
+            closing_all_files_ = true;
+            RequestCloseOpenSession(index);
+            return;
+        }
+    }
+    closing_all_files_ = false;
     CloseGitCompare();
     document_file_controller_.CloseAllSessions(VisibleEditorPaneCount());
     BindEditorComponentsToWorkspace();
@@ -249,6 +257,7 @@ void TextltApp::CloseAllOpenedFiles() {
 void TextltApp::RequestCloseOpenSession(size_t index) {
     const auto document = document_workspace_.SessionPtrAt(index);
     if (!document) return;
+    CommitSpreadsheetEdits(document.get());
 
     if (document->is_dirty) {
         pending_close_session_ = document;
@@ -297,9 +306,10 @@ void TextltApp::ActivateOpenSession(size_t index) {
 
     if (!IsGitCompareSession(document_workspace_.ActiveSessionPtr())) CloseGitCompare();
     BindEditorComponentsToWorkspace();
-    const auto editor_ptr = ActiveEditor();
+    const auto document = document_workspace_.ActiveSessionPtr();
     UpdateFileMenuLabels();
-    active_action_ = "Switched to " + (editor_ptr ? editor_ptr->CurrentFilePath() : "file");
+    FocusActiveDocumentPane();
+    active_action_ = "Switched to " + (document ? document->CurrentFilePath() : "file");
     screen_.PostEvent(ftxui::Event::Custom);
 }
 
