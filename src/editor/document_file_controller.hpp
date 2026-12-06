@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,12 +62,10 @@ public:
     bool ActivateSession(size_t index, size_t visible_pane_count);
 
     bool OpenSession(const std::filesystem::path& path, std::string& error,
-        FileOpenMode mode = FileOpenMode::Text);
+        FileOpenMode mode = FileOpenMode::Automatic);
     bool OpenOrCreateSession(const std::filesystem::path& path, std::string& error);
     bool SaveActiveSession(std::string& error);
     bool SaveSessionAs(const std::shared_ptr<DocumentSession>& document,
-        const std::filesystem::path& path, std::string& error);
-    bool ExportSheetCsv(const std::shared_ptr<DocumentSession>& document, size_t index,
         const std::filesystem::path& path, std::string& error);
     SaveAllResult SaveAllDirtySessions();
 
@@ -104,6 +103,7 @@ private:
     struct OpenedFileState {
         std::filesystem::path path;
         std::string content;
+        std::optional<SpreadsheetSession> draft_workbook;
         size_t row = 0;
         size_t column = 0;
         bool memory_only = false;

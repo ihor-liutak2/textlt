@@ -332,8 +332,6 @@ std::string FilesModalContent::ModeTitle() const {
             return "Open";
         case FilesModalMode::SaveAs:
             return "Save As";
-        case FilesModalMode::ExportSheetCsv:
-            return "Save Sheet as CSV";
         case FilesModalMode::Import:
             return "Import";
         case FilesModalMode::ImportCsv:
@@ -360,8 +358,6 @@ std::string FilesModalContent::FooterActionLabel(FilesModalMode mode) const {
             return "Open File";
         case FilesModalMode::SaveAs:
             return "Save As";
-        case FilesModalMode::ExportSheetCsv:
-            return "Save Sheet";
         case FilesModalMode::Import:
             return "Import";
         case FilesModalMode::ImportCsv:

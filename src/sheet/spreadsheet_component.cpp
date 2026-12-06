@@ -97,6 +97,9 @@ private:
         view.visible_columns = static_cast<size_t>(
             std::max(1, (width - kRowLabelWidth) / kCellWidth));
         if (view.follow_selection) component.KeepSelectionVisible();
+        view.first_row = std::min(view.first_row, Sheet::kMaxRows - std::min(view.visible_rows, Sheet::kMaxRows));
+        view.first_column = std::min(view.first_column,
+            Sheet::kMaxColumns - std::min(view.visible_columns, Sheet::kMaxColumns));
 
         for (int y = grid.y_min; y <= grid.y_max; ++y) {
             const int offset = y - grid.y_min;
@@ -107,11 +110,13 @@ private:
 
             const bool header = offset == 0;
             const size_t row = header ? 0 : view.first_row + static_cast<size_t>(offset / row_step - 1);
+            if (row >= Sheet::kMaxRows) break;
             AddCell(grid.x_min, y, std::min(kRowLabelWidth, width),
                 header ? "" : std::to_string(row + 1), true, false);
             for (int x = grid.x_min + kRowLabelWidth; x <= grid.x_max; x += kCellWidth) {
                 const size_t column = view.first_column +
                     static_cast<size_t>((x - grid.x_min - kRowLabelWidth) / kCellWidth);
+                if (column >= Sheet::kMaxColumns) break;
                 const bool selected = !header && row == view.selected.row && column == view.selected.column;
                 const auto label = header ? ColumnLabel(column) : DisplayText(sheet.TextAt({row, column}), kCellWidth - 3);
                 AddCell(x, y, std::min(kCellWidth, grid.x_max - x + 1), label, header, selected);
@@ -119,10 +124,10 @@ private:
         }
 
         // Grow the scroll range with navigation or data without allocating empty cells.
-        view.scroll_rows = std::max({view.scroll_rows, sheet.RowCount(), view.selected.row + 1,
-            view.first_row + view.visible_rows, 2 * view.visible_rows});
-        view.scroll_columns = std::max({view.scroll_columns, sheet.ColumnCount(),
-            view.selected.column + 1, view.first_column + view.visible_columns, 2 * view.visible_columns});
+        view.scroll_rows = std::min(Sheet::kMaxRows, std::max({view.scroll_rows, sheet.RowCount(),
+            view.selected.row + 1, view.first_row + view.visible_rows, 2 * view.visible_rows}));
+        view.scroll_columns = std::min(Sheet::kMaxColumns, std::max({view.scroll_columns, sheet.ColumnCount(),
+            view.selected.column + 1, view.first_column + view.visible_columns, 2 * view.visible_columns}));
         if (show_vertical) {
             const Box track{box.x_max, box.x_max, grid.y_min + 1, grid.y_max};
             component.vertical_scrollbar_ = {track, ScrollbarMetrics(track.y_max - track.y_min + 1,
@@ -279,7 +284,13 @@ SpreadsheetComponent::SpreadsheetComponent(const Theme& theme) : theme_(theme) {
 }
 
 void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
-    if (document_ == document) return;
+    if (document_ == document) {
+        if (document_ && active_sheet_ >= document_->spreadsheet->SheetCount()) {
+            first_sheet_tab_ = 0;
+            SelectSheet(0);
+        }
+        return;
+    }
     CommitEdit();
     scrollbar_drag_.reset();
     document_ = std::move(document);
@@ -337,7 +348,9 @@ void SpreadsheetComponent::SelectSheet(size_t index) {
     scrollbar_drag_.reset();
     active_sheet_ = index;
     viewport_ = {};
-    viewport_.selected = CurrentSheet().cursor;
+    const auto cursor = CurrentSheet().cursor;
+    viewport_.selected = {std::min(cursor.row, Sheet::kMaxRows - 1),
+        std::min(cursor.column, Sheet::kMaxColumns - 1)};
     reveal_active_sheet_ = true;
 }
 
@@ -399,8 +412,8 @@ void SpreadsheetComponent::KeepSelectionVisible() {
 
 void SpreadsheetComponent::MoveSelection(int rows, int columns) {
     auto& address = viewport_.selected;
-    address.row = Shift(address.row, rows);
-    address.column = Shift(address.column, columns);
+    address.row = std::min(Shift(address.row, rows), Sheet::kMaxRows - 1);
+    address.column = std::min(Shift(address.column, columns), Sheet::kMaxColumns - 1);
     viewport_.follow_selection = true;
     KeepSelectionVisible();
     CurrentSheet().cursor = address;
@@ -480,10 +493,12 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
 
     CommitEdit();
     if (row_offset > 0) {
-        viewport_.selected.row = viewport_.first_row + static_cast<size_t>(row_offset / row_step - 1);
+        viewport_.selected.row = std::min(Sheet::kMaxRows - 1,
+            viewport_.first_row + static_cast<size_t>(row_offset / row_step - 1));
     }
     if (column_offset >= 0) {
-        viewport_.selected.column = viewport_.first_column + static_cast<size_t>(column_offset / kCellWidth);
+        const auto column = viewport_.first_column + static_cast<size_t>(column_offset / kCellWidth);
+        if (column < Sheet::kMaxColumns) viewport_.selected.column = column;
     }
     viewport_.follow_selection = true;
     KeepSelectionVisible();

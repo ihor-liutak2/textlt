@@ -24,7 +24,6 @@ public:
     bool Edits(const DocumentSession* document) const;
     SpreadsheetViewOptions ViewOptions() const { return options_; }
     void SetViewOptions(SpreadsheetViewOptions options) { options_ = options; }
-    size_t ActiveSheetIndex() const { return active_sheet_; }
     std::string AddressLabel() const;
     const ftxui::Box& Bounds() const { return bounds_; }
     bool IsDraggingScrollbar() const { return static_cast<bool>(scrollbar_drag_); }

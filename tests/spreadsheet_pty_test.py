@@ -3,8 +3,81 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from xml.etree import ElementTree as ET
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from editor_context_menu_pty_test import ESC, Terminal
+
+
+SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def read_xlsx(path):
+    def tag(name):
+        return f"{{{SHEET_NS}}}{name}"
+
+    sheets = {}
+    with ZipFile(path) as book:
+        assert book.testzip() is None
+        workbook = ET.fromstring(book.read("xl/workbook.xml"))
+        relationships = ET.fromstring(book.read("xl/_rels/workbook.xml.rels"))
+        targets = {link.attrib["Id"]: link.attrib["Target"] for link in relationships}
+        for sheet in workbook.find(tag("sheets")):
+            target = targets[sheet.attrib[f"{{{OFFICE_RELS}}}id"]]
+            worksheet = ET.fromstring(book.read("xl/" + target))
+            cells = {}
+            for cell in worksheet.iter(tag("c")):
+                assert cell.find(tag("f")) is None
+                kind = cell.get("t", "n")
+                value = cell.findtext(".//" + tag("t")) if kind == "inlineStr" else cell.findtext(tag("v"))
+                cells[cell.attrib["r"]] = (kind, value)
+            sheets[sheet.attrib["name"]] = cells
+    return sheets
+
+
+def write_excel_style_fixture(path):
+    # Exercise relationships, shared strings, cached results and ignored workbook features.
+    def relationships(*entries):
+        links = "".join(f'<Relationship Id="{key}" Type="{OFFICE_RELS}/{kind}" Target="{part}"/>'
+                        for key, kind, part in entries)
+        return f'<Relationships xmlns="{PACKAGE_RELS}">{links}</Relationships>'
+
+    with ZipFile(path, "w", ZIP_DEFLATED) as book:
+        book.writestr("[Content_Types].xml",
+                      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                      '<Default Extension="xml" ContentType="application/xml"/>'
+                      '<Override PartName="/xl/workbook.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                      '<Override PartName="/xl/worksheets/input.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                      '<Override PartName="/xl/worksheets/other.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                      '<Override PartName="/xl/strings.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+                      '</Types>')
+        book.writestr("_rels/.rels", relationships(("root", "officeDocument", "xl/workbook.xml")))
+        book.writestr("xl/_rels/workbook.xml.rels", relationships(
+            ("rId9", "worksheet", "worksheets/other.xml"), ("rId4", "sharedStrings", "strings.xml"),
+            ("rId8", "worksheet", "/xl/worksheets/input.xml")))
+        book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:rel="{OFFICE_RELS}">'
+                      '<sheets><sheet name="Imported" sheetId="8" rel:id="rId8"/>'
+                      '<sheet name="Sheet 3" sheetId="12" rel:id="rId9"/></sheets></workbook>')
+        book.writestr("xl/strings.xml", f'<sst xmlns="{SHEET_NS}"><si>'
+                      '<r><t>Shared </t></r><r><t>value</t></r><rPh sb="0" eb="1"><t>ignored</t></rPh>'
+                      '</si></sst>')
+        book.writestr("xl/worksheets/input.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData><row r="2">'
+                      '<c r="B2" t="s"><v>0</v></c><c r="D2"><f>21*2</f><v>42</v></c>'
+                      '<c r="E2" t="b"><v>1</v></c><c r="F2" t="e"><v>#N/A</v></c>'
+                      '<c r="G2"><f>21*3</f></c><c r="H2" t="d"><v>2026-12-06</v></c></row></sheetData>'
+                      '<mergeCells><mergeCell ref="B2:C2"/></mergeCells></worksheet>')
+        book.writestr("xl/worksheets/other.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData>'
+                      '<row r="1"><c r="A1" t="inlineStr"><is><t>second tab</t></is></c>'
+                      '<c r="B1" t="inlineStr"><is><t>_x005F_x000D_</t></is></c></row>'
+                      '<row r="1048576"><c r="XFD1048576"><v>9.75</v></c></row>'
+                      '</sheetData></worksheet>')
 
 
 def choose_file(term, action, dialog_title, filename):
@@ -56,22 +129,22 @@ def run(binary):
             term.send("00124\r")
             assert any("* data.CSV" in row for row in term.rows), term.rows
             term.send("\x13")
-            saved = table.read_bytes()
-            assert saved.startswith(b"\xef\xbb\xbf")
-            assert b'first\r\nline ""two""' in saved
-            assert saved.endswith(b"Alice,00123,last,")
-            with table.open(encoding="utf-8-sig", newline="") as stream:
-                assert list(csv.reader(stream)) == [
-                    ["Name", "Code", "Comment", ""],
-                    ["Bob, Jr.", "00124", 'first\r\nline "two"', ""],
-                    ["Alice", "00123", "last", ""],
-                ]
+            term.click_at(term.wait_for("data.xlsx"))
+            term.send("\r")
+            term.wait_for("data.xlsx | XLSX")
+            assert read_xlsx(root / "data.xlsx") == {"Sheet 1": {
+                "A1": ("inlineStr", "Name"), "B1": ("inlineStr", "Code"), "C1": ("inlineStr", "Comment"),
+                "A2": ("inlineStr", "Bob, Jr."), "B2": ("inlineStr", "00124"),
+                "C2": ("inlineStr", 'first_x000D_\nline "two"'),
+                "A3": ("inlineStr", "Alice"), "B3": ("inlineStr", "00123"), "C3": ("inlineStr", "last"),
+            }}
+            assert table.read_bytes() == source
 
             choose_file(term, " Open... ", "Open File", table.name)
             term.wait_for("data.CSV | Plain Text")
             term.position("Name,Code,Comment,")
             assert all("Sheet 1" not in row for row in term.rows), term.rows
-            assert table.read_bytes() == saved
+            assert table.read_bytes() == source
             choose_file(term, " Import... ", " Import ", table.name)
             term.wait_for("Sheet 1")
 
@@ -113,8 +186,8 @@ def run(binary):
             assert text_contents == "xplain document", (text_contents, term.rows)
             term.click("data.CSV")
             term.wait_for("Sheet 1")
-            term.position("00124")
-            assert table.read_bytes() == saved
+            term.position("=A1")
+            assert table.read_bytes() == source
 
             term.click("Alice")
             term.send("draft")
@@ -127,20 +200,21 @@ def run(binary):
             term.click_at((close_x, y))
             term.wait_for("Save changes to data.CSV before closing?")
             term.click("Don't Save")
+            term.click("notes.txt")
             term.wait_for("xplain document")
-            assert table.read_bytes() == saved
+            assert table.read_bytes() == source
 
             term.click("File")
             term.wait_for(" New Text ")
             term.click(" New Sheet ")
-            term.wait_for("● 1: Untitled Sheet | CSV")
+            term.wait_for("● 1: Untitled Sheet | XLSX")
             term.position("Sheet 1")
             term.send("00123")
             term.send("\x13")
-            term.click_at(term.wait_for("Untitled.csv"))
+            term.click_at(term.wait_for("Untitled.xlsx"))
             term.send("\r")
-            term.wait_for("● 1: Untitled.csv | CSV")
-            assert (root / "Untitled.csv").read_bytes() == b"00123"
+            term.wait_for("● 1: Untitled.xlsx | XLSX")
+            assert read_xlsx(root / "Untitled.xlsx") == {"Sheet 1": {"A1": ("inlineStr", "00123")}}
             assert text.read_text(encoding="utf-8") == "xplain document"
 
         wide = root / "wide.csv"
@@ -189,15 +263,13 @@ def run(binary):
             term.click("Sheet 2")
             term.wait_for("H29")
             term.send("\x13")
-            term.wait_for("Save Sheet as CSV")
-            term.click("wide - Sheet 2.csv")
+            term.click_at(term.wait_for("wide.xlsx"))
             term.send("\r")
-            term.wait_for("Sheet 2")
-            with (root / "wide - Sheet 2.csv").open(newline="", encoding="utf-8") as stream:
-                exported = list(csv.reader(stream))
-            assert len(exported) == 8
-            assert exported[0] == ["extra"]
-            assert exported[-1] == [""] * 7 + ["far"]
+            term.wait_for("wide.xlsx | XLSX")
+            workbook = read_xlsx(root / "wide.xlsx")
+            assert list(workbook) == ["Sheet 1", "Sheet 2"]
+            assert workbook["Sheet 1"]["O60"] == ("inlineStr", "r60c15")
+            assert workbook["Sheet 2"] == {"A1": ("inlineStr", "extra"), "H8": ("inlineStr", "far")}
             assert wide.read_bytes() == original
 
             for index in range(3, 10):
@@ -210,6 +282,42 @@ def run(binary):
             term.click("[>]")
             term.wait_for("Sheet 2")
             assert all("Sheet 1 " not in row for row in term.rows), term.rows
+
+
+        incoming = root / "incoming.xlsx"
+        write_excel_style_fixture(incoming)
+        with Terminal(binary, root, incoming, env) as term:
+            term.wait_for("incoming.xlsx | XLSX")
+            term.position("Imported")
+            term.position("Shared value")
+            term.position("42")
+            term.position("TRUE")
+            term.position("#N/A")
+            term.click("Sheet 3")
+            term.wait_for("second tab")
+            term.position("_x000D_")
+            term.click("[+]")
+            term.wait_for("Sheet 4")
+            term.send("=literal\r")
+            term.send("\x13")
+            saved = read_xlsx(incoming)
+            assert list(saved) == ["Imported", "Sheet 3", "Sheet 4"]
+            assert saved["Imported"] == {
+                "B2": ("inlineStr", "Shared value"), "D2": ("n", "42"),
+                "E2": ("b", "1"), "F2": ("e", "#N/A"), "H2": ("d", "2026-12-06"),
+            }
+            assert saved["Sheet 3"] == {
+                "A1": ("inlineStr", "second tab"), "B1": ("inlineStr", "_x005F_x000D_"),
+                "XFD1048576": ("n", "9.75"),
+            }
+            assert saved["Sheet 4"] == {"A1": ("inlineStr", "=literal")}
+
+        with Terminal(binary, root, text, env) as term:
+            choose_file(term, " Open... ", "Open File", incoming.name)
+            term.wait_for("incoming.xlsx | XLSX")
+            term.wait_for("Shared value")
+            term.click("Sheet 4")
+            term.wait_for("=literal")
 
 
 if __name__ == "__main__":

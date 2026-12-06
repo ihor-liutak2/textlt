@@ -42,6 +42,21 @@ in a native C++17 app for Linux, Windows, and macOS.</p>
 
 ---
 
+## Spreadsheets
+
+Use **File → New Sheet** to create a workbook or **File → Open** to open an Excel
+`.xlsx` file directly in the spreadsheet grid. **Save** and **Save As** write every
+worksheet to one XLSX file. **Import CSV as Sheet** loads CSV data into a workbook
+you can save as XLSX.
+
+TextLT preserves worksheet names and order, cell addresses, and scalar values.
+Rich text becomes plain text. A formula contributes its cached result if the
+workbook contains one. Excel formatting, formulas, charts, and other features
+outside the spreadsheet model are omitted when saving. Dates formatted through
+Excel cell styles retain their numeric serial values.
+
+---
+
 ## Tech Stack
 
 - **Core Engine:** Modern C++17 (Object-Oriented, clean module subsystem split)

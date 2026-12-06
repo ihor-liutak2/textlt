@@ -72,7 +72,7 @@ void TextltApp::OpenSpreadsheetViewSettings() {
     const auto sheet = ActiveSpreadsheet();
     CloseDropdown();
     if (!sheet) {
-        NotifyWarning("Open a CSV document to change spreadsheet settings.");
+        NotifyWarning("Open a spreadsheet to change its view settings.");
         return;
     }
     SetActiveLayer(UiLayer::SpreadsheetViewSettings);
@@ -355,7 +355,8 @@ ftxui::Element TextltApp::RenderEditorPane(size_t pane_index) {
 
     const std::string title = DocumentTitle(doc);
     const bool dirty = doc && doc->is_dirty;
-    const std::string type_label = spreadsheet ? "CSV" : (doc ? doc->Label() : "Plain Text");
+    const std::string type_label = spreadsheet ? (FileManager::IsCsvPath(doc->path) ? "CSV" : "XLSX")
+        : (doc ? doc->Label() : "Plain Text");
 
     const bool active = !sidebar_has_focus_ && pane_index == document_workspace_.ActiveEditorPaneIndex();
     const std::string marker = active ? "●" : "○";

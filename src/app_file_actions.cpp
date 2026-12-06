@@ -53,6 +53,10 @@ bool TextltApp::OpenFile(const std::string& path, std::string& error, FileOpenMo
         CloseGitCompare();
         BindEditorComponentsToWorkspace();
         UpdateFileMenuLabels();
+        const auto document = ActiveSessionPtr();
+        if (document && document->spreadsheet && workspace_mode_ != WorkspaceMode::Documents) {
+            ShowDocumentsWorkspace();
+        }
         active_action_ = (mode == FileOpenMode::CsvSheet ? "Imported " : "Opened ") + path;
         return true;
     } catch (const std::exception& exception) {
@@ -73,7 +77,7 @@ void TextltApp::InitializeWithFiles(const std::vector<std::string>& files_to_ope
         const std::filesystem::path path = PathFromUtf8(files_to_open[index]);
         if (!document_file_controller_.OpenOrCreateSession(path, error)) {
             active_action_ = error.empty() ? "Could not open " + Utf8FromPath(path) : error;
-            if (FileManager::IsCsvPath(path)) NotifyError(active_action_);
+            if (FileManager::IsXlsxPath(path) || FileManager::IsCsvPath(path)) NotifyError(active_action_);
             continue;
         }
         active_action_ = std::filesystem::exists(path)
@@ -92,7 +96,7 @@ void TextltApp::OpenSidebarFile(const std::filesystem::path& path) {
     if (OpenFile(Utf8FromPath(path), error)) {
         FocusEditor();
         screen_.PostEvent(ftxui::Event::Custom);
-    } else if (FileManager::IsCsvPath(path)) {
+    } else if (FileManager::IsXlsxPath(path) || FileManager::IsCsvPath(path)) {
         NotifyError(error);
     }
 }
@@ -257,7 +261,7 @@ void TextltApp::SaveCurrentFile() {
     if (document) CommitSpreadsheetEdits(document.get());
     const DocumentSession* session = document_workspace_.ActiveSession();
     if (!document || DocumentWorkspace::IsMemoryOnlySession(session) ||
-        (session->spreadsheet && session->spreadsheet->SheetCount() > 1)) {
+        (session->spreadsheet && !FileManager::IsXlsxPath(session->path))) {
         OpenFilesModal(FilesModalMode::SaveAs);
         return;
     }
@@ -305,25 +309,17 @@ bool TextltApp::ConfirmFilesModalAction(
 
     if (mode == FilesModalMode::SendConnectFile) {
         success = connect_workspace_->SendFile(path, error);
-    } else if (mode == FilesModalMode::Open) {
+    } else if (mode == FilesModalMode::Open ||
+               (mode == FilesModalMode::Import && FileManager::IsXlsxPath(path))) {
         success = OpenFile(Utf8FromPath(path), error);
     } else if (mode == FilesModalMode::ImportCsv ||
                (mode == FilesModalMode::Import && FileManager::IsCsvPath(path))) {
         success = OpenFile(Utf8FromPath(path), error, FileOpenMode::CsvSheet);
-        if (success && workspace_mode_ != WorkspaceMode::Documents) {
-            ShowDocumentsWorkspace();
-        }
-    } else if (mode == FilesModalMode::ExportSheetCsv) {
-        if (!sheet_export_) {
-            error = "No sheet selected.";
-            return false;
-        }
-        success = document_file_controller_.ExportSheetCsv(sheet_export_->document,
-            sheet_export_->index, path, error);
-        sheet_export_->saved = success;
     } else if (mode == FilesModalMode::SaveAs) {
         const auto document = PendingSaveDocument();
-        success = SaveFile(document, path, error);
+        auto destination = path;
+        if (document && document->spreadsheet && !destination.has_extension()) destination += ".xlsx";
+        success = SaveFile(document, destination, error);
         if (success && pending_close_session_) {
             CloseOpenSession(std::exchange(pending_close_session_, {}));
         }

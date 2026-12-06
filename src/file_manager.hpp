@@ -39,23 +39,23 @@ enum class FileClipboardMode {
     Cut,
 };
 
-enum class FileOpenMode { Text, CsvSheet };
+enum class FileOpenMode { Automatic, CsvSheet };
 
 class FileManager {
 public:
+    static bool IsXlsxPath(const std::filesystem::path& path);
     static bool IsCsvPath(const std::filesystem::path& path);
     FileManager() = default;
 
     // Opens an existing file and returns a populated Document.
     std::shared_ptr<DocumentSession> Open(const std::filesystem::path& path, std::string& error,
-        FileOpenMode mode = FileOpenMode::Text);
+        FileOpenMode mode = FileOpenMode::Automatic);
 
     // Saves the document content to its current path.
     bool Save(std::shared_ptr<DocumentSession> doc, std::string& error);
 
     // Saves the document content to a new path and updates document path/type after success.
     bool SaveAs(std::shared_ptr<DocumentSession> doc, const std::filesystem::path& path, std::string& error);
-    bool SaveSheetCsv(const Sheet& sheet, const std::filesystem::path& path, std::string& error);
 
     bool ListDirectory(
         const std::filesystem::path& directory,

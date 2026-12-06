@@ -242,7 +242,7 @@ private:
     bool SaveFile(const std::shared_ptr<DocumentSession>& document,
         const std::filesystem::path& path, std::string& error);
     bool OpenFile(const std::string& path, std::string& error,
-        FileOpenMode mode = FileOpenMode::Text);
+        FileOpenMode mode = FileOpenMode::Automatic);
     void ActivateOpenSession(size_t index);
     void AddOpenSession(std::shared_ptr<DocumentSession> doc);
     void EnsureOneOpenSession();
@@ -575,12 +575,6 @@ private:
     bool show_goto_line_bar_ = false;
     NavigationPopupMode navigation_popup_mode_ = NavigationPopupMode::GoToLine;
     bool exit_after_save_as_ = false;
-    struct SheetExport {
-        std::shared_ptr<DocumentSession> document;
-        size_t index = 0;
-        bool saved = false;
-    };
-    std::optional<SheetExport> sheet_export_;
     std::shared_ptr<DocumentSession> pending_close_session_;
     bool closing_all_files_ = false;
     std::shared_ptr<DocumentSession> pending_exit_spreadsheet_;

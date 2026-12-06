@@ -29,7 +29,6 @@ enum class FilesModalMode {
     None,
     Open,
     SaveAs,
-    ExportSheetCsv,
     Import,
     ImportCsv,
     ImportActions,

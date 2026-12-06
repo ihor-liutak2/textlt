@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstddef>
-#include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,48 +11,57 @@ namespace textlt {
 struct CellAddress {
     size_t row = 0;
     size_t column = 0;
+
+    bool operator<(const CellAddress& other) const {
+        return row < other.row || (row == other.row && column < other.column);
+    }
 };
 
 struct Cell {
+    enum class Kind { Text, Number, Boolean, Error, Date };
     std::string text;
+    Kind kind = Kind::Text;
 };
 
 class CsvCodec;
+class XlsxCodec;
 
 class Sheet {
 public:
     const std::string& TextAt(CellAddress address) const;
     bool SetCell(CellAddress address, std::string text);
-    size_t RowCount() const { return rows.size(); }
-    size_t ColumnCount() const { return widest_row_; }
+    static constexpr size_t kMaxRows = 1'048'576;
+    static constexpr size_t kMaxColumns = 16'384;
+
+    size_t RowCount() const { return row_count_; }
+    size_t ColumnCount() const { return column_count_; }
+    const std::map<CellAddress, Cell>& Cells() const { return cells_; }
 
     std::string name = "Sheet 1";
     CellAddress cursor;
-    std::filesystem::path csv_path;
     bool dirty = false;
 
 private:
     friend class CsvCodec;
+    friend class XlsxCodec;
 
-    enum class RecordEnding { None, LF, CRLF, CR };
-    std::vector<std::vector<Cell>> rows;
-    size_t widest_row_ = 0;
-    std::vector<RecordEnding> record_endings_;
-    RecordEnding default_ending_ = RecordEnding::LF;
-    bool bom_ = false;
+    void SetValue(CellAddress address, Cell cell);
+    std::map<CellAddress, Cell> cells_;
+    size_t row_count_ = 0;
+    size_t column_count_ = 0;
 };
 
 class SpreadsheetSession {
 public:
     SpreadsheetSession() = default;
     explicit SpreadsheetSession(Sheet sheet);
+    explicit SpreadsheetSession(std::vector<Sheet> sheets);
 
     Sheet& At(size_t index) { return sheets_.at(index); }
     const Sheet& At(size_t index) const { return sheets_.at(index); }
     size_t SheetCount() const { return sheets_.size(); }
     size_t AddSheet();
-    bool IsDirty() const;
-    size_t FirstDirtySheet() const;
+    void MarkSaved();
 
 private:
     std::vector<Sheet> sheets_ = {Sheet{}};
@@ -67,7 +76,6 @@ struct SpreadsheetViewOptions {
 class CsvCodec {
 public:
     static Sheet Decode(std::string_view input);
-    static std::string Encode(const Sheet& sheet);
 };
 
 } // namespace textlt

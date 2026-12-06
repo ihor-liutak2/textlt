@@ -332,7 +332,7 @@ bool FilesModalContent::SelectedPath(std::filesystem::path& path, std::string& e
 
 bool FilesModalContent::TargetPathForMode(
     FilesModalMode mode, std::filesystem::path& path, std::string& error) const {
-    if (mode == FilesModalMode::SaveAs || mode == FilesModalMode::ExportSheetCsv) {
+    if (mode == FilesModalMode::SaveAs) {
         if (file_name_input_value_.empty()) {
             error = "Enter a file name.";
             return false;
@@ -379,7 +379,7 @@ FileFilter FilesModalContent::FilterForMode() const {
     filter.show_hidden = true;
     switch (mode_) {
         case FilesModalMode::Import:
-            filter.extensions = {".docx", ".fb2", ".fb2.zip", ".rtf", ".odt", ".ott", ".gdoc", ".csv"};
+            filter.extensions = {".docx", ".fb2", ".fb2.zip", ".rtf", ".odt", ".ott", ".gdoc", ".csv", ".xlsx"};
             break;
         case FilesModalMode::ImportCsv:
             filter.extensions = {".csv"};
@@ -396,7 +396,6 @@ FileFilter FilesModalContent::FilterForMode() const {
         case FilesModalMode::Open:
         case FilesModalMode::SendConnectFile:
         case FilesModalMode::SaveAs:
-        case FilesModalMode::ExportSheetCsv:
             break;
     }
     return filter;
@@ -411,5 +410,5 @@ bool FilesModalContent::IsFileActionMode() const {
 }
 
 bool FilesModalContent::IsSaveLikeMode() const {
-    return mode_ == FilesModalMode::SaveAs || mode_ == FilesModalMode::ExportSheetCsv;
+    return mode_ == FilesModalMode::SaveAs;
 }

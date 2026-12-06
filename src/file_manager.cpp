@@ -1,5 +1,7 @@
 #include "file_manager.hpp"
 
+#include "sheet/xlsx_codec.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -90,32 +92,32 @@ void WriteFileContent(const std::filesystem::path& path, const std::string& cont
     }
 }
 
-void WriteCsvAtomically(const std::filesystem::path& path, const std::string& content) {
+void WriteWorkbookAtomically(const std::filesystem::path& path, const SpreadsheetSession& workbook) {
     namespace fs = std::filesystem;
     const auto target = fs::weakly_canonical(fs::absolute(path));
     const auto parent = target.parent_path();
     const auto serial = std::chrono::steady_clock::now().time_since_epoch().count();
     fs::path staging;
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
-        staging = parent / (".textlt-csv-" + std::to_string(serial) + "-" + std::to_string(attempt));
+        staging = parent / (".textlt-xlsx-" + std::to_string(serial) + "-" + std::to_string(attempt));
         if (fs::create_directory(staging)) break;
         staging.clear();
     }
-    if (staging.empty()) throw std::runtime_error("Unable to stage CSV save.");
+    if (staging.empty()) throw std::runtime_error("Unable to stage workbook save.");
 
     const auto temporary = staging / "document";
     try {
-        WriteFileContent(temporary, content);
+        XlsxCodec::Write(workbook, temporary);
         const auto status = fs::status(target);
         if (fs::is_regular_file(status)) {
             fs::permissions(temporary, status.permissions());
         } else if (fs::exists(status)) {
-            throw std::runtime_error("CSV destination is not a regular file.");
+            throw std::runtime_error("Workbook destination is not a regular file.");
         }
 #ifdef _WIN32
         if (!MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
-                "Unable to replace CSV");
+                "Unable to replace workbook");
         }
 #else
         fs::rename(temporary, target);
@@ -504,6 +506,10 @@ bool MoveOne(
 
 } // namespace
 
+bool FileManager::IsXlsxPath(const std::filesystem::path& path) {
+    return Lowercase(PathToUtf8Text(path.extension())) == ".xlsx";
+}
+
 bool FileManager::IsCsvPath(const std::filesystem::path& path) {
     return Lowercase(PathToUtf8Text(path.extension())) == ".csv";
 }
@@ -512,11 +518,12 @@ std::shared_ptr<DocumentSession> FileManager::Open(const std::filesystem::path& 
     FileOpenMode mode) {
     try {
         auto doc = std::make_shared<DocumentSession>(path);
-        const auto content = ReadFileContent(path);
-        if (mode == FileOpenMode::CsvSheet) {
-            doc->spreadsheet.emplace(CsvCodec::Decode(content));
+        if (IsXlsxPath(path)) {
+            doc->spreadsheet.emplace(XlsxCodec::Read(path));
+        } else if (mode == FileOpenMode::CsvSheet) {
+            doc->spreadsheet.emplace(CsvCodec::Decode(ReadFileContent(path)));
         } else {
-            doc->LoadContent(content, path);
+            doc->LoadContent(ReadFileContent(path), path);
         }
         return doc;
     } catch (const std::exception& e) {
@@ -545,14 +552,11 @@ bool FileManager::SaveAs(
 
     try {
         if (doc->spreadsheet) {
-            if (doc->spreadsheet->SheetCount() != 1) {
-                error = "Save each sheet as a separate CSV.";
-                return false;
-            }
-            auto& sheet = doc->spreadsheet->At(0);
-            if (!SaveSheetCsv(sheet, path, error)) return false;
-            sheet.dirty = false;
+            if (!IsXlsxPath(path)) throw std::runtime_error("Choose a .xlsx filename for this workbook.");
+            WriteWorkbookAtomically(path, *doc->spreadsheet);
+            doc->spreadsheet->MarkSaved();
         } else {
+            if (IsXlsxPath(path)) throw std::runtime_error("Only workbooks can be saved as .xlsx.");
             WriteFileContent(path, doc->ToContent());
         }
         doc->SetPath(path);
@@ -560,17 +564,6 @@ bool FileManager::SaveAs(
         return true;
     } catch (const std::exception& e) {
         error = e.what();
-        return false;
-    }
-}
-
-bool FileManager::SaveSheetCsv(const Sheet& sheet, const std::filesystem::path& path, std::string& error) {
-    try {
-        if (!IsCsvPath(path)) throw std::runtime_error("Choose a .csv filename.");
-        WriteCsvAtomically(path, CsvCodec::Encode(sheet));
-        return true;
-    } catch (const std::exception& exception) {
-        error = exception.what();
         return false;
     }
 }

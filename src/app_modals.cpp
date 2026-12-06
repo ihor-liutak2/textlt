@@ -317,30 +317,15 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
     if (mode == FilesModalMode::SaveAs) {
         const auto document = PendingSaveDocument();
         const std::string current_path = document ? document->CurrentFilePath() : std::string{};
-        if (document && document->spreadsheet && document->spreadsheet->SheetCount() > 1) {
-            CommitSpreadsheetEdits(document.get());
-            mode = FilesModalMode::ExportSheetCsv;
-            const auto pane = ActiveSpreadsheet();
-            const auto& workbook = *document->spreadsheet;
-            const bool saving_before_close = pending_close_session_ || pending_exit_spreadsheet_;
-            const size_t index = saving_before_close ? workbook.FirstDirtySheet() :
-                (pane && pane->Edits(document.get()) ? pane->ActiveSheetIndex() : 0);
-            const auto& sheet = workbook.At(index);
-            const auto destination = !sheet.csv_path.empty() ? sheet.csv_path :
-                (!document->IsMemoryOnly() && index == 0 ? document->path : std::filesystem::path{});
-            if (destination.empty()) {
-                if (!document->IsMemoryOnly()) {
-                    start_path = document->path.parent_path();
-                    suggested_file_name = Utf8FromPath(document->path.stem()) + " - ";
-                }
-                suggested_file_name += sheet.name + ".csv";
+        if (document && document->spreadsheet) {
+            if (document->IsMemoryOnly()) {
+                suggested_file_name = "Untitled.xlsx";
             } else {
-                start_path = destination.parent_path();
+                auto destination = document->path;
+                if (!FileManager::IsXlsxPath(destination)) destination.replace_extension(".xlsx");
                 suggested_file_name = Utf8FromPath(destination.filename());
+                if (destination.has_parent_path()) start_path = destination.parent_path();
             }
-            sheet_export_ = SheetExport{document, index};
-        } else if (document && document->spreadsheet && document->IsMemoryOnly()) {
-            suggested_file_name = "Untitled.csv";
         } else if (!current_path.empty() &&
             current_path != "Untitled" &&
             current_path != "untitled.txt") {
@@ -356,7 +341,6 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
     active_action_ = "Opened " +
         std::string(mode == FilesModalMode::Open ? "Open" :
             mode == FilesModalMode::SaveAs ? "Save As" :
-            mode == FilesModalMode::ExportSheetCsv ? "Save Sheet as CSV" :
             mode == FilesModalMode::Import ? "Import" :
             mode == FilesModalMode::ImportCsv ? "Import CSV as Sheet" :
             mode == FilesModalMode::ImportActions ? "Import Actions" :
@@ -376,23 +360,6 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
 
 
 void TextltApp::CloseFilesModal() {
-    if (sheet_export_) {
-        const auto export_state = std::exchange(sheet_export_, {});
-        files_modal_.Close();
-        if (!export_state->saved) {
-            CancelUnsavedChanges();
-        } else if (pending_close_session_ || pending_exit_spreadsheet_) {
-            if (export_state->document->is_dirty) {
-                OpenFilesModal(FilesModalMode::SaveAs);
-            } else {
-                FinishPendingClose();
-            }
-        } else {
-            FocusEditor();
-            screen_.PostEvent(ftxui::Event::Custom);
-        }
-        return;
-    }
     const bool continue_exit = pending_exit_spreadsheet_ && !exit_after_save_as_;
     const bool continue_close_all = closing_all_files_ && !pending_close_session_;
     files_modal_.Close();
@@ -1133,12 +1100,8 @@ std::shared_ptr<DocumentSession> TextltApp::PendingSaveDocument() const {
 
 void TextltApp::SavePendingChanges() {
     const auto document = PendingSaveDocument();
-    if (document && document->spreadsheet && document->spreadsheet->SheetCount() > 1) {
-        unsaved_changes_dialog_.Close();
-        OpenFilesModal(FilesModalMode::SaveAs);
-        return;
-    }
-    if (DocumentWorkspace::IsMemoryOnlySession(document)) {
+    if (DocumentWorkspace::IsMemoryOnlySession(document) ||
+        (document && document->spreadsheet && !FileManager::IsXlsxPath(document->path))) {
         unsaved_changes_dialog_.Close();
         exit_after_save_as_ = !pending_close_session_;
         OpenFilesModal(FilesModalMode::SaveAs);

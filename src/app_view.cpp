@@ -64,7 +64,8 @@ BottomBarRowState TextltApp::CurrentBottomBarRowState() {
         state.line_ending = editor ? editor->ActiveLineEndingLabel() : "LF";
         if (const auto sheet = ActiveSpreadsheet()) {
             state.show_cursor_position = false;
-            state.workspace_label = "CSV";
+            const auto* document = document_workspace_.ActiveSession();
+            state.workspace_label = document && FileManager::IsCsvPath(document->path) ? "CSV" : "XLSX";
             state.line_ending = sheet->AddressLabel();
         }
     }
