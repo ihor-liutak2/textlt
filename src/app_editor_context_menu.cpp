@@ -26,11 +26,16 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
     for (; pane < pane_count; ++pane) {
         if (document_pane_kinds_[pane] == 1) {
             const auto& sheet = spreadsheet_panes_[pane];
-            if (!sheet->SelectContextCellAt(x, y)) continue;
+            const auto tab = sheet->SheetTabAt(x, y);
+            if (!tab && !sheet->SelectContextCellAt(x, y)) continue;
             SetActiveEditorPane(pane);
             if (find_panel_focus_) {
                 find_panel_focus_ = false;
                 find_replace_panel_->SetFocused(false);
+            }
+            if (tab) {
+                OpenSpreadsheetTabContextMenu(x, y, sheet, *tab);
+                return true;
             }
             const auto document = ActiveSessionPtr();
             using State = SpreadsheetComponent::SelectionState;
@@ -125,6 +130,74 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
         item("file.copy_path", HasFilePath(*document)),
     });
     return true;
+}
+
+void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
+    const std::shared_ptr<SpreadsheetComponent>& pane, size_t index) {
+    const auto document = ActiveSessionPtr();
+    const auto& workbook = *document->spreadsheet;
+    const bool editable = !document->read_only;
+    const bool different_dates = copied_sheet_ && copied_sheet_->date1904 != workbook.date1904;
+    editor_context_menu_.Open(x, y, {
+        {"copy", "Copy Sheet"},
+        {"paste", different_dates ? "Paste Sheet (different date system)" : "Paste Sheet After",
+            editable && copied_sheet_.has_value() && !different_dates},
+        {"insert", "Insert Sheet Before", editable},
+        {},
+        {"left", "Move Sheet Left", editable && index > 0},
+        {"right", "Move Sheet Right", editable && index + 1 < workbook.SheetCount()},
+        {},
+        {"delete", "Delete Sheet...", editable && workbook.SheetCount() > 1},
+    }, [this, pane, target = std::weak_ptr<DocumentSession>(document), sheet_id = workbook.At(index).Id()]
+        (const std::string& command) {
+        const auto document = target.lock();
+        if (!document || !document->spreadsheet || !pane->Edits(document.get())) return;
+        auto& workbook = *document->spreadsheet;
+        const auto index = workbook.FindSheet(sheet_id);
+        if (!index) return;
+        CommitSpreadsheetEdits(document.get());
+        if (command == "copy") {
+            copied_sheet_ = CopiedSheet{workbook.At(*index), workbook.date1904};
+            return;
+        }
+        if (document->read_only) return;
+
+        const auto refresh = [this](const std::shared_ptr<DocumentSession>& document) {
+            document->is_dirty = true;
+            for (const auto& pane : spreadsheet_panes_) {
+                if (pane->Edits(document.get())) pane->Bind(document);
+            }
+        };
+        if (command == "delete") {
+            if (workbook.SheetCount() == 1) return;
+            ConfirmSpreadsheetChange("Delete Sheet", "Delete \"" + workbook.At(*index).name +
+                "\" and all its cells?", "Delete", [this, target, sheet_id, refresh] {
+                const auto document = target.lock();
+                if (!document || document->read_only || !document->spreadsheet) return;
+                auto& workbook = *document->spreadsheet;
+                const auto index = workbook.FindSheet(sheet_id);
+                if (!index) return;
+                CommitSpreadsheetEdits(document.get());
+                if (workbook.DeleteSheet(*index)) refresh(document);
+            });
+            return;
+        }
+
+        std::optional<size_t> inserted;
+        if (command == "insert") {
+            inserted = workbook.InsertSheet(*index);
+        } else if (command == "paste" && copied_sheet_ && copied_sheet_->date1904 == workbook.date1904) {
+            inserted = workbook.InsertSheet(*index + 1, copied_sheet_->sheet);
+        } else if (command == "left" && *index > 0) {
+            workbook.MoveSheet(*index, *index - 1);
+        } else if (command == "right" && *index + 1 < workbook.SheetCount()) {
+            workbook.MoveSheet(*index, *index + 1);
+        } else {
+            return;
+        }
+        refresh(document);
+        if (inserted) pane->SelectSheet(*inserted);
+    });
 }
 
 void TextltApp::OpenSpreadsheetCellFormat() {

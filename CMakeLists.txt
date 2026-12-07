@@ -1025,6 +1025,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> fill)
     set_tests_properties(textlt_spreadsheet_fill_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_tabs_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> tabs)
+    set_tests_properties(textlt_spreadsheet_tabs_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)

@@ -136,6 +136,7 @@ public:
     size_t RowCount() const { return row_count_; }
     size_t ColumnCount() const { return column_count_; }
     const std::map<CellAddress, Cell>& Cells() const { return cells_; }
+    uint64_t Id() const { return id_; }
 
     std::string name = "Sheet 1";
     CellAddress cursor;
@@ -146,6 +147,8 @@ public:
     bool dirty = false;
 
 private:
+    friend class SpreadsheetSession;
+    uint64_t id_ = 0;
     std::map<CellAddress, Cell> cells_;
     std::vector<CellRange> locked_ranges_;
     std::vector<CellRange> merged_ranges_;
@@ -155,19 +158,24 @@ private:
 
 class SpreadsheetSession {
 public:
-    SpreadsheetSession() = default;
+    SpreadsheetSession();
     explicit SpreadsheetSession(Sheet sheet);
     explicit SpreadsheetSession(std::vector<Sheet> sheets);
 
     Sheet& At(size_t index) { return sheets_.at(index); }
     const Sheet& At(size_t index) const { return sheets_.at(index); }
     size_t SheetCount() const { return sheets_.size(); }
+    std::optional<size_t> FindSheet(uint64_t id) const;
     size_t AddSheet();
+    size_t InsertSheet(size_t index);
+    size_t InsertSheet(size_t index, Sheet sheet);
+    void MoveSheet(size_t from, size_t to);
+    bool DeleteSheet(size_t index);
     void MarkSaved();
     bool date1904 = false;
 
 private:
-    std::vector<Sheet> sheets_ = {Sheet{}};
+    std::vector<Sheet> sheets_;
 };
 
 struct SpreadsheetViewOptions {

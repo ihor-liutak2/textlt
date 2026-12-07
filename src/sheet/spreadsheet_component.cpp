@@ -583,9 +583,14 @@ SpreadsheetComponent::SpreadsheetComponent(const Theme& theme, RequestFill reque
 
 void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
     if (document_ == document) {
-        if (document_ && active_sheet_ >= document_->spreadsheet->SheetCount()) {
-            first_sheet_tab_ = 0;
-            SelectSheet(0);
+        if (document_) {
+            const auto& workbook = *document_->spreadsheet;
+            if (const auto index = workbook.FindSheet(active_sheet_id_)) {
+                if (active_sheet_ != *index) reveal_active_sheet_ = true;
+                active_sheet_ = *index;
+            } else {
+                SelectSheet(std::min(active_sheet_, workbook.SheetCount() - 1));
+            }
         }
         return;
     }
@@ -602,6 +607,7 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
     input_box_ = {};
     first_sheet_tab_ = 0;
     sheet_tabs_box_ = {};
+    sheet_tab_boxes_.clear();
     if (document_) SelectSheet(0);
 }
 
@@ -712,11 +718,20 @@ void SpreadsheetComponent::SelectSheet(size_t index) {
     fill_drag_.reset();
     active_sheet_ = index;
     viewport_ = {};
+    active_sheet_id_ = CurrentSheet().Id();
     const auto cursor = CurrentSheet().cursor;
     viewport_.selected = {std::min(cursor.row, Sheet::kMaxRows - 1),
         std::min(cursor.column, Sheet::kMaxColumns - 1)};
     viewport_.anchor = viewport_.selected;
     reveal_active_sheet_ = true;
+}
+
+std::optional<size_t> SpreadsheetComponent::SheetTabAt(int x, int y) const {
+    if (!document_ || !sheet_tabs_box_.Contain(x, y)) return std::nullopt;
+    for (const auto& [box, index] : sheet_tab_boxes_) {
+        if (box.Contain(x, y)) return index;
+    }
+    return std::nullopt;
 }
 
 bool SpreadsheetComponent::HandleSheetTabs(int x, int y) {
@@ -732,13 +747,8 @@ bool SpreadsheetComponent::HandleSheetTabs(int x, int y) {
     } else if (next_sheet_box_.Contain(x, y) && visible_sheet_tabs_ > 0 &&
         first_sheet_tab_ + visible_sheet_tabs_ < session.SheetCount()) {
         ++first_sheet_tab_;
-    } else {
-        for (const auto& [box, index] : sheet_tab_boxes_) {
-            if (box.Contain(x, y)) {
-                if (index != active_sheet_) SelectSheet(index);
-                break;
-            }
-        }
+    } else if (const auto index = SheetTabAt(x, y); index && *index != active_sheet_) {
+        SelectSheet(*index);
     }
     return true;
 }
@@ -757,8 +767,10 @@ void SpreadsheetComponent::BeginEdit() {
 
 void SpreadsheetComponent::CommitEdit() {
     if (!editing_) return;
-    if (!document_->read_only && draft_ != original_ &&
-        CurrentSheet().SetCell(draft_address_, std::move(draft_), document_->spreadsheet->date1904)) {
+    auto& workbook = *document_->spreadsheet;
+    const auto index = workbook.FindSheet(active_sheet_id_);
+    if (index && !document_->read_only && draft_ != original_ &&
+        workbook.At(*index).SetCell(draft_address_, std::move(draft_), workbook.date1904)) {
         document_->is_dirty = true;
         if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
             reveal_active_sheet_ = true;
@@ -998,14 +1010,14 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
         request.overwrite_count = occupied->size();
         const size_t first_index = drag.seeds.Area();
         const size_t last_index = first_index + destination->Area() - 1;
-        const auto apply = [document = std::weak_ptr<DocumentSession>(document_), sheet_index = active_sheet_,
+        const auto apply = [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_,
             seeds = drag.seeds, destination = *destination, first = std::move(drag.first), second = std::move(drag.second),
             occupied, first_index](const CellFillSeries& series) {
             const auto target = document.lock();
-            if (!target || target->read_only || !target->spreadsheet || sheet_index >= target->spreadsheet->SheetCount()) {
-                return false;
-            }
-            auto& target_sheet = target->spreadsheet->At(sheet_index);
+            if (!target || target->read_only || !target->spreadsheet) return false;
+            const auto sheet_index = target->spreadsheet->FindSheet(sheet_id);
+            if (!sheet_index) return false;
+            auto& target_sheet = target->spreadsheet->At(*sheet_index);
             if (target_sheet.TextAt(seeds.First()) != first || target_sheet.MergedRangeAt(seeds.First()) ||
                 (second && (target_sheet.TextAt(seeds.Last()) != *second || target_sheet.MergedRangeAt(seeds.Last())))) {
                 return false;
@@ -1153,10 +1165,11 @@ bool SpreadsheetComponent::MergeWouldDiscardValues() {
 }
 
 std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
-    return [document = std::weak_ptr<DocumentSession>(document_), sheet = active_sheet_, range = Selection()](bool discard) {
+    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_, range = Selection()](bool discard) {
         const auto target = document.lock();
-        if (!target || target->read_only || !target->spreadsheet || sheet >= target->spreadsheet->SheetCount()) return;
-        if (target->spreadsheet->At(sheet).MergeCells(range, discard)) target->is_dirty = true;
+        if (!target || target->read_only || !target->spreadsheet) return;
+        const auto index = target->spreadsheet->FindSheet(sheet_id);
+        if (index && target->spreadsheet->At(*index).MergeCells(range, discard)) target->is_dirty = true;
     };
 }
 
@@ -1184,12 +1197,13 @@ void SpreadsheetComponent::ClearSelectedCell() {
 }
 
 std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
-    return [document = std::weak_ptr<DocumentSession>(document_), sheet = active_sheet_,
+    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_,
         address = viewport_.selected](std::string text) {
         const auto session = document.lock();
-        if (!session || session->read_only || !session->spreadsheet || sheet >= session->spreadsheet->SheetCount()) return;
+        if (!session || session->read_only || !session->spreadsheet) return;
         auto& workbook = *session->spreadsheet;
-        if (workbook.At(sheet).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
+        const auto index = workbook.FindSheet(sheet_id);
+        if (index && workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
             session->is_dirty = true;
         }
     };

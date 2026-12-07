@@ -42,6 +42,8 @@ public:
     void CommitEdit();
     void PasteText(std::string text);
     bool SelectContextCellAt(int x, int y);
+    std::optional<size_t> SheetTabAt(int x, int y) const;
+    void SelectSheet(size_t index);
     bool HasCellRange() const;
     bool CanEditSelection();
     const std::string& SelectedCellText();
@@ -122,7 +124,6 @@ private:
     void MarkChanged();
     int RowHeight(size_t row);
     int RowResizeEdge(const GridSpan& row) const;
-    void SelectSheet(size_t index);
     bool HandleSheetTabs(int x, int y);
     bool SelectGridPosition(int x, int y, bool context_menu);
     void BeginEdit();
@@ -149,6 +150,7 @@ private:
     bool editing_ = false;
     SpreadsheetViewOptions options_;
     size_t active_sheet_ = 0;
+    uint64_t active_sheet_id_ = 0;
     size_t first_sheet_tab_ = 0;
     size_t visible_sheet_tabs_ = 0;
     bool reveal_active_sheet_ = true;

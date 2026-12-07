@@ -261,6 +261,8 @@ private:
     std::shared_ptr<SpreadsheetComponent> ActiveSpreadsheet() const;
     void FocusActiveDocumentPane();
     void CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
+    void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
+        size_t index);
     void OpenSpreadsheetViewSettings();
     void CloseSpreadsheetViewSettings();
     void OpenSpreadsheetCellFormat();
@@ -622,6 +624,11 @@ private:
     ftxui::Box remove_project_delete_box_;
     ftxui::Box delete_sidebar_item_cancel_box_;
     ftxui::Box delete_sidebar_item_confirm_box_;
+    struct CopiedSheet {
+        Sheet sheet;
+        bool date1904;
+    };
+    std::optional<CopiedSheet> copied_sheet_;
     std::function<void()> pending_spreadsheet_change_;
     std::string spreadsheet_confirmation_title_;
     std::string spreadsheet_confirmation_message_;

@@ -1,15 +1,34 @@
 #include "sheet/spreadsheet_session.hpp"
 
 #include <algorithm>
-#include <cctype>
+#include <atomic>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
+
+#include "unicode_case.hpp"
 
 namespace textlt {
 namespace {
 
 constexpr std::string_view kBom = "\xEF\xBB\xBF";
+
+uint64_t NextSheetId() {
+    static std::atomic<uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::string UpperSheetName(std::string_view name) {
+    std::string upper;
+    for (size_t offset = 0, length = 1; offset < name.size(); offset += length) {
+        uint32_t character;
+        if (!unicode::DecodeUtf8At(name, offset, character, length) ||
+            !unicode::AppendUpper(upper, character)) {
+            upper.append(name.substr(offset, length));
+        }
+    }
+    return upper;
+}
 
 std::optional<std::pair<CellAddress, CellSide>> Neighbor(CellAddress address, CellSide side) {
     switch (side) {
@@ -335,26 +354,66 @@ bool Sheet::LoadMergedRange(const CellRange& range) {
     return true;
 }
 
+SpreadsheetSession::SpreadsheetSession() : SpreadsheetSession(Sheet{}) {}
+
 SpreadsheetSession::SpreadsheetSession(Sheet sheet) {
-    sheets_.front() = std::move(sheet);
+    sheet.id_ = NextSheetId();
+    sheets_.push_back(std::move(sheet));
 }
 
 SpreadsheetSession::SpreadsheetSession(std::vector<Sheet> sheets) : sheets_(std::move(sheets)) {
     if (sheets_.empty()) sheets_.emplace_back();
+    for (auto& sheet : sheets_) sheet.id_ = NextSheetId();
+}
+
+std::optional<size_t> SpreadsheetSession::FindSheet(uint64_t id) const {
+    const auto found = std::find_if(sheets_.begin(), sheets_.end(),
+        [id](const Sheet& sheet) { return sheet.Id() == id; });
+    if (found == sheets_.end()) return std::nullopt;
+    return static_cast<size_t>(found - sheets_.begin());
 }
 
 size_t SpreadsheetSession::AddSheet() {
+    return InsertSheet(sheets_.size());
+}
+
+size_t SpreadsheetSession::InsertSheet(size_t index) {
     Sheet sheet;
-    size_t suffix = sheets_.size();
-    do {
-        sheet.name = "Sheet " + std::to_string(++suffix);
-    } while (std::any_of(sheets_.begin(), sheets_.end(), [&](const Sheet& existing) {
-        return std::equal(existing.name.begin(), existing.name.end(), sheet.name.begin(), sheet.name.end(),
-            [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
-    }));
+    sheet.name.clear();
+    return InsertSheet(index, std::move(sheet));
+}
+
+size_t SpreadsheetSession::InsertSheet(size_t index, Sheet sheet) {
+    const auto name_in_use = [&](const std::string& name) {
+        const auto upper = UpperSheetName(name);
+        return std::any_of(sheets_.begin(), sheets_.end(), [&](const Sheet& existing) {
+            return UpperSheetName(existing.name) == upper;
+        });
+    };
+    if (sheet.name.empty() || name_in_use(sheet.name)) {
+        size_t suffix = sheets_.size();
+        do {
+            sheet.name = "Sheet " + std::to_string(++suffix);
+        } while (name_in_use(sheet.name));
+    }
+    index = std::min(index, sheets_.size());
+    sheet.id_ = NextSheetId();
     sheet.dirty = true;
-    sheets_.push_back(std::move(sheet));
-    return sheets_.size() - 1;
+    sheets_.insert(sheets_.begin() + index, std::move(sheet));
+    return index;
+}
+
+void SpreadsheetSession::MoveSheet(size_t from, size_t to) {
+    if (from >= sheets_.size() || to >= sheets_.size() || from == to) return;
+    const auto first = sheets_.begin() + std::min(from, to);
+    const auto last = sheets_.begin() + std::max(from, to) + 1;
+    std::rotate(first, from < to ? first + 1 : last - 1, last);
+}
+
+bool SpreadsheetSession::DeleteSheet(size_t index) {
+    if (index >= sheets_.size() || sheets_.size() == 1) return false;
+    sheets_.erase(sheets_.begin() + index);
+    return true;
 }
 
 void SpreadsheetSession::MarkSaved() {

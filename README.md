@@ -53,6 +53,11 @@ Drag the right edge of a column header to resize that column. Drag the bottom
 edge of a row header to change that row's text height. Taller rows wrap cell
 text. Right-click a cell to cut, copy, paste, or open **Format Cell**.
 
+Right-click a worksheet tab to copy the sheet, paste a copy after that tab,
+insert a blank sheet before it, move it left or right, or delete it. You can
+paste between open workbooks that use the same Excel date system. Deleting a
+sheet requires confirmation, and each workbook keeps at least one sheet.
+
 XLSX preserves worksheet names and order, cell values, row heights, column
 widths, and number formats. **Format Cell** offers General, Number, Currency,
 Accounting, Date, Time, Percentage, Fraction, Scientific, Text, and Custom.

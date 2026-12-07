@@ -42,7 +42,7 @@ def read_xlsx(path):
     return sheets
 
 
-def write_excel_style_fixture(path):
+def write_excel_style_fixture(path, *, short_name="Q"):
     # Exercise relationships, shared strings, cached results and ignored workbook features.
     def relationships(*entries):
         links = "".join(f'<Relationship Id="{key}" Type="{OFFICE_RELS}/{kind}" Target="{part}"/>'
@@ -75,7 +75,7 @@ def write_excel_style_fixture(path):
         book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:rel="{OFFICE_RELS}">'
                       '<workbookPr date1904="1"/>'
                       f'<sheets><sheet name="{LONG_SHEET_NAME}" sheetId="8" rel:id="rId8"/>'
-                      '<sheet name="Q" sheetId="9" rel:id="rId5"/>'
+                      f'<sheet name="{short_name}" sheetId="9" rel:id="rId5"/>'
                       '<sheet name="Sheet 4" sheetId="12" rel:id="rId9"/></sheets></workbook>')
         book.writestr("xl/strings.xml", f'<sst xmlns="{SHEET_NS}"><si>'
                       '<r><t>Shared </t></r><r><t>value</t></r><rPh sb="0" eb="1"><t>ignored</t></rPh>'
@@ -538,6 +538,77 @@ def run(binary):
             term.wait_for("=literal")
 
 
+def run_tabs(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-tabs-") as directory:
+        root = Path(directory)
+        source = root / "tabs.xlsx"
+        write_excel_style_fixture(source, short_name="É")
+        destination = root / "destination.xlsx"
+        write_excel_style_fixture(destination, short_name="é")
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, source, env) as term:
+            term.wait_for("tabs.xlsx | XLSX")
+            term.send("\x13")
+            original = read_xlsx(source)
+
+            def choose_tab_action(tab, action):
+                term.click_at(term.position(tab), button=2)
+                term.click_at(term.wait_for(f" {action} "))
+
+            choose_tab_action("É  ┊", "Paste Sheet After")
+            term.position("Paste Sheet After")
+            term.send(ESC)
+            choose_tab_action("É  ┊", "Copy Sheet")
+            term.position("Shared value")
+            choose_tab_action(VISIBLE_SHEET_NAME, "Paste Sheet After")
+            term.wait_for("Sheet 5*┊")
+            term.position("12.50%")
+
+            choose_tab_action("É  ┊", "Insert Sheet Before")
+            term.wait_for("Sheet 6*┊")
+            term.send("inserted\r")
+            choose_tab_action("Sheet 5*┊", "Move Sheet Right")
+            choose_tab_action("Sheet 4┊", "Move Sheet Left")
+            choose_tab_action("É  ┊", "Delete Sheet...")
+            term.wait_for('Delete "É" and all its cells?')
+            term.send(ESC)
+            term.position("É  ┊")
+            choose_tab_action("É  ┊", "Delete Sheet...")
+            term.wait_for('Delete "É" and all its cells?')
+            term.send(f"{ESC}[C\r")
+            assert all("É  ┊" not in row for row in term.rows), term.rows
+            term.send("\x13")
+            saved = read_xlsx(source)
+            assert list(saved) == [LONG_SHEET_NAME, "Sheet 6", "Sheet 5", "Sheet 4"]
+            assert saved["Sheet 6"] == {"A1": ("inlineStr", "inserted")}
+            assert saved["Sheet 5"] == original["É"]
+            assert saved[LONG_SHEET_NAME] == original[LONG_SHEET_NAME]
+            assert saved["Sheet 4"] == original["Sheet 4"]
+            with ZipFile(source) as book:
+                worksheet = ET.fromstring(book.read("xl/worksheets/sheet3.xml"))
+                cols = worksheet.find(f"{{{SHEET_NS}}}cols")
+                assert cols[0].get("width") == "25.25"
+
+            choose_file(term, " Open... ", "Open File", destination.name)
+            term.wait_for("destination.xlsx | XLSX")
+            choose_tab_action("Sheet 4┊", "Paste Sheet After")
+            term.wait_for("Sheet 5*┊")
+            term.send("\x13")
+            assert read_xlsx(destination)["Sheet 5"] == original["É"]
+
+            term.click("File")
+            term.click_at(term.wait_for(" New Sheet "))
+            term.wait_for("Untitled Sheet | XLSX")
+            choose_tab_action("Sheet 1┊", "Delete Sheet...")
+            term.position("Paste Sheet (different date system)")
+            term.position("Delete Sheet...")
+            term.send(ESC)
+            term.position("Sheet 1┊")
+
+
 def check_range_workbook(path, expected_locks):
     with ZipFile(path) as book:
         ns = {"s": SHEET_NS, "lock": LOCKS_NS}
@@ -797,5 +868,7 @@ if __name__ == "__main__":
         run_merge(binary)
     elif sys.argv[2:] == ["fill"]:
         run_fill(binary)
+    elif sys.argv[2:] == ["tabs"]:
+        run_tabs(binary)
     else:
         run(binary)
