@@ -1,0 +1,198 @@
+#include "sheet/spreadsheet_component.hpp"
+
+#include <algorithm>
+#include <utility>
+
+#include "editor/document_session.hpp"
+#include "ftxui/component/event.hpp"
+#include "sheet/spreadsheet_component/grid_geometry.hpp"
+
+namespace textlt {
+
+using namespace ftxui;
+using spreadsheet_grid::IsDragRelease;
+using spreadsheet_grid::kRowLabelWidth;
+using spreadsheet_grid::ScrollbarUnits;
+using spreadsheet_grid::Shift;
+
+int SpreadsheetComponent::RowResizeEdge(const GridSpan& row) const {
+    return row.last + static_cast<int>(row.last < grid_box_.y_max);
+}
+
+bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
+    const auto mouse = Event(event).mouse();
+    auto& sheet = CurrentSheet();
+    if (resize_drag_) {
+        const auto& drag = *resize_drag_;
+        if (mouse.motion == Mouse::Moved || mouse.motion == Mouse::Released) {
+            auto& sizes = drag.column ? sheet.column_widths : sheet.row_heights;
+            const int position = drag.column ? mouse.x : mouse.y;
+            const int size = position == drag.start ? drag.initial_size : drag.displayed_size + position - drag.start;
+            if (sizes.Set(drag.index, size)) {
+                sheet.dirty = true;
+                document_->is_dirty = true;
+            }
+        }
+        if (mouse.motion == Mouse::Released) resize_drag_.reset();
+        return true;
+    }
+
+    if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed ||
+        !grid_box_.Contain(mouse.x, mouse.y)) return false;
+    const bool column = mouse.y == grid_box_.y_min;
+    const bool row = mouse.x < grid_box_.x_min + kRowLabelWidth;
+    if (document_->read_only || (!column && !row)) return false;
+
+    const auto& spans = column ? grid_columns_ : grid_rows_;
+    const auto span = std::find_if(spans.begin(), spans.end(), [&](const GridSpan& span) {
+        return span.complete && (column ? mouse.x == span.last : mouse.y == RowResizeEdge(span));
+    });
+    if (span == spans.end()) return false;
+    auto capture = CaptureMouse(event);
+    if (!capture) return false;
+
+    CommitEdit();
+    viewport_.follow_selection = false;
+    const int initial = column ? sheet.column_widths.At(span->index) : sheet.row_heights.At(span->index);
+    resize_drag_ = ResizeDrag{column, span->index, column ? mouse.x : mouse.y, initial,
+        column ? initial : RowHeight(span->index), std::move(capture)};
+    return true;
+}
+
+bool SpreadsheetComponent::HandleScrollbarMouse(const Event& event) {
+    const auto mouse = Event(event).mouse();
+    if (scrollbar_drag_ && mouse.motion == Mouse::Released) {
+        scrollbar_drag_.reset();
+        return true;
+    }
+
+    const bool horizontal = scrollbar_drag_ ? dragging_horizontal_
+        : horizontal_scrollbar_.box.Contain(mouse.x, mouse.y);
+    const auto& bar = horizontal ? horizontal_scrollbar_ : vertical_scrollbar_;
+    const auto& metrics = bar.metrics;
+    auto& offset = horizontal ? viewport_.first_column : viewport_.first_row;
+    const int position = horizontal ? mouse.x - bar.box.x_min : mouse.y - bar.box.y_min;
+    if (scrollbar_drag_) {
+        if (mouse.motion == Mouse::Moved && metrics.Travel() > 0) {
+            const int thumb = std::clamp(position - scrollbar_grab_, 0, metrics.Travel());
+            if (thumb != metrics.thumb_start) offset = static_cast<size_t>(metrics.OffsetForThumb(thumb));
+        }
+        return true;
+    }
+
+    if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed ||
+        !bar.box.Contain(mouse.x, mouse.y)) return false;
+    if (metrics.Travel() <= 0 || metrics.max_offset == 0) return true;
+
+    CommitEdit();
+    viewport_.follow_selection = false;
+    const int relative = position - metrics.thumb_start;
+    if (relative >= 0 && relative < metrics.thumb_length) {
+        scrollbar_drag_ = CaptureMouse(event);
+        dragging_horizontal_ = horizontal;
+        scrollbar_grab_ = relative;
+    } else {
+        const auto page = horizontal ? viewport_.visible_columns : viewport_.visible_rows;
+        const int step = ScrollbarUnits(page);
+        offset = std::min(Shift(offset, relative < 0 ? -step : step),
+            static_cast<size_t>(metrics.max_offset));
+    }
+    return true;
+}
+
+bool SpreadsheetComponent::HandleMouse(Event event) {
+    const auto& mouse = event.mouse();
+    if (fill_drag_) return HandleFillDrag(mouse);
+    if (selection_drag_) return HandleSelectionDrag(mouse);
+    if (HandleResizeMouse(event) || HandleScrollbarMouse(event)) return true;
+    if (!bounds_.Contain(mouse.x, mouse.y)) return false;
+    const bool vertical_wheel = mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelDown;
+    const bool horizontal_wheel = mouse.button == Mouse::WheelLeft || mouse.button == Mouse::WheelRight;
+    if (vertical_wheel || horizontal_wheel) {
+        CommitEdit();
+        auto& offset = horizontal_wheel || mouse.shift ? viewport_.first_column : viewport_.first_row;
+        offset = Shift(offset, mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelLeft ? -3 : 3);
+        viewport_.follow_selection = false;
+        return true;
+    }
+    if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed) return false;
+    if (fill_handle_.Contain(mouse.x, mouse.y) && BeginFillDrag(event)) return true;
+
+    if (HandleSheetTabs(mouse.x, mouse.y)) return true;
+
+    if (input_box_.Contain(mouse.x, mouse.y)) {
+        const bool was_editing = editing_;
+        BeginEdit();
+        if (was_editing) input_->OnEvent(event);
+        return true;
+    }
+
+    if (SelectGridPosition(mouse.x, mouse.y, false) &&
+        mouse.x >= grid_box_.x_min + kRowLabelWidth && mouse.y > grid_box_.y_min) {
+        selection_drag_ = CaptureMouse(event);
+    }
+    return true;
+}
+
+bool SpreadsheetComponent::HandleSelectionDrag(const Mouse& mouse) {
+    const bool release = IsDragRelease(mouse);
+    if (mouse.motion != Mouse::Moved && !release) return true;
+    if (const auto address = DragAddress(mouse, release)) {
+        viewport_.selected = *address;
+        viewport_.follow_selection = true;
+        CurrentSheet().cursor = *address;
+    }
+    if (release) selection_drag_.reset();
+    return true;
+}
+
+std::optional<CellAddress> SpreadsheetComponent::DragAddress(const Mouse& mouse, bool release) const {
+    if (grid_rows_.empty() || grid_columns_.empty()) return std::nullopt;
+    const bool outside = mouse.y < grid_rows_.front().first || mouse.y > grid_rows_.back().last ||
+        mouse.x < grid_columns_.front().first || mouse.x > grid_columns_.back().last;
+    if (release && outside) return std::nullopt;
+    const auto index_at = [](const auto& spans, int coordinate, size_t limit) {
+        if (coordinate < spans.front().first) return Shift(spans.front().index, -1);
+        if (coordinate > spans.back().last) return std::min(limit - 1, spans.back().index + 1);
+        const auto next = std::lower_bound(spans.begin(), spans.end(), coordinate,
+            [](const GridSpan& span, int point) { return span.last < point; });
+        return coordinate < next->first ? next->index - 1 : next->index;
+    };
+    return CellAddress{index_at(grid_rows_, mouse.y, Sheet::kMaxRows),
+        index_at(grid_columns_, mouse.x, Sheet::kMaxColumns)};
+}
+
+bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
+    if (!grid_box_.Contain(x, y)) return false;
+    const auto column = std::find_if(grid_columns_.begin(), grid_columns_.end(),
+        [&](const GridSpan& span) { return span.Contains(x); });
+    auto row = std::find_if(grid_rows_.begin(), grid_rows_.end(),
+        [&](const GridSpan& span) { return span.Contains(y); });
+    if (row == grid_rows_.end() && column != grid_columns_.end()) {
+        const auto upper = std::find_if(grid_rows_.begin(), grid_rows_.end(),
+            [&](const GridSpan& span) { return span.last + 1 == y; });
+        if (upper != grid_rows_.end()) {
+            const auto* merged = CurrentSheet().MergedRangeAt({upper->index, column->index});
+            if (merged && merged->Last().row > upper->index) row = upper;
+        }
+    }
+    if (context_menu && (column == grid_columns_.end() || row == grid_rows_.end())) return false;
+    const bool column_header = y == grid_box_.y_min && column != grid_columns_.end();
+    if (!column_header && row == grid_rows_.end()) return false;
+
+    CommitEdit();
+    auto address = viewport_.selected;
+    if (row != grid_rows_.end()) address.row = row->index;
+    if (column != grid_columns_.end()) address.column = column->index;
+    if (context_menu && Selection().Contains(address)) return true;
+    viewport_.selected = viewport_.anchor = address;
+    viewport_.follow_selection = true;
+    CurrentSheet().cursor = viewport_.selected;
+    return true;
+}
+
+bool SpreadsheetComponent::SelectContextCellAt(int x, int y) {
+    return document_ && SelectGridPosition(x, y, true);
+}
+
+} // namespace textlt

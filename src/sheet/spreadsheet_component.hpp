@@ -4,7 +4,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "ftxui/component/component.hpp"
 #include "ftxui/component/mouse.hpp"
@@ -119,6 +121,13 @@ private:
     };
 
     ftxui::Element OnRender() override;
+    ftxui::Element RenderGrid();
+    ftxui::Element RenderSheetTabs();
+    static std::string ColumnLabel(size_t column);
+    static std::string CellLabel(CellAddress address);
+    static std::string DisplayText(std::string_view value, int width);
+    static std::vector<std::string> CellLines(std::string_view value, int width, int height, bool wrap);
+    static int RangeWidth(const Sheet& sheet, const CellRange& range);
     Sheet& CurrentSheet();
     CellRange Selection() const;
     void MarkChanged();

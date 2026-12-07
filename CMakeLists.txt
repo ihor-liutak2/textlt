@@ -372,6 +372,12 @@ add_executable(textlt
   src/sheet/cell_number_format.cpp
   src/sheet/xlsx_codec.cpp
   src/sheet/spreadsheet_component.cpp
+  src/sheet/spreadsheet_component/display.cpp
+  src/sheet/spreadsheet_component/fill.cpp
+  src/sheet/spreadsheet_component/grid.cpp
+  src/sheet/spreadsheet_component/mouse.cpp
+  src/sheet/spreadsheet_component/selection.cpp
+  src/sheet/spreadsheet_component/tabs.cpp
   src/sheet/spreadsheet_view_settings.cpp
   src/sheet/spreadsheet_cell_format.cpp
   src/search_in_files.cpp

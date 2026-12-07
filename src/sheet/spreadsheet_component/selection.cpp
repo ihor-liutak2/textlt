@@ -1,0 +1,177 @@
+#include "sheet/spreadsheet_component.hpp"
+
+#include <algorithm>
+
+#include "editor/clipboard_controller.hpp"
+#include "editor/document_session.hpp"
+#include "sheet/spreadsheet_component/grid_geometry.hpp"
+
+namespace textlt {
+
+using spreadsheet_grid::Shift;
+
+CellRange SpreadsheetComponent::Selection() const {
+    CellRange selected(viewport_.anchor, viewport_.selected);
+    if (!document_) return selected;
+    const auto& ranges = document_->spreadsheet->At(active_sheet_).MergedRanges();
+    bool expanded;
+    do {
+        expanded = false;
+        for (const auto& merged : ranges) {
+            if (selected.Contains(merged) || !selected.Intersection(merged)) continue;
+            selected = {
+                {std::min(selected.First().row, merged.First().row), std::min(selected.First().column, merged.First().column)},
+                {std::max(selected.Last().row, merged.Last().row), std::max(selected.Last().column, merged.Last().column)},
+            };
+            expanded = true;
+        }
+    } while (expanded);
+    return selected;
+}
+
+bool SpreadsheetComponent::HasCellRange() const {
+    if (!document_) return false;
+    const auto range = Selection();
+    const auto* merged = document_->spreadsheet->At(active_sheet_).MergedRangeAt(range.First());
+    return merged ? !merged->Contains(range) : !range.IsSingleCell();
+}
+
+void SpreadsheetComponent::MoveSelection(int rows, int columns, bool extend) {
+    auto& address = viewport_.selected;
+    if (const auto* merged = CurrentSheet().MergedRangeAt(address)) {
+        if (rows != 0) address.row = rows < 0 ? merged->First().row : merged->Last().row;
+        if (columns != 0) address.column = columns < 0 ? merged->First().column : merged->Last().column;
+    }
+    address.row = std::min(Shift(address.row, rows), Sheet::kMaxRows - 1);
+    address.column = std::min(Shift(address.column, columns), Sheet::kMaxColumns - 1);
+    if (!extend) viewport_.anchor = address;
+    viewport_.follow_selection = true;
+    CurrentSheet().cursor = address;
+}
+
+const std::string& SpreadsheetComponent::SelectedCellText() {
+    return CurrentSheet().TextAt(CurrentSheet().ContentAddress(viewport_.selected));
+}
+
+NumberFormat SpreadsheetComponent::SelectedCellFormat() {
+    return CurrentSheet().CellAt(CurrentSheet().ContentAddress(viewport_.selected)).format;
+}
+
+bool SpreadsheetComponent::CanEditSelection() {
+    return document_ && !document_->read_only && !CurrentSheet().HasLockedCells(Selection());
+}
+
+SpreadsheetComponent::SelectionState SpreadsheetComponent::SelectionWrap() {
+    const auto& sheet = CurrentSheet();
+    const bool wrap = sheet.CellAt(sheet.ContentAddress(viewport_.selected)).layout.wrap;
+    const bool uniform = Selection().AllOf([&](CellAddress cell) {
+        return !(cell == sheet.ContentAddress(cell)) || sheet.CellAt(cell).layout.wrap == wrap;
+    });
+    if (!uniform) return SelectionState::Mixed;
+    return wrap ? SelectionState::On : SelectionState::Off;
+}
+
+SpreadsheetComponent::SelectionState SpreadsheetComponent::SelectionLock() {
+    const auto& sheet = CurrentSheet();
+    const auto selection = Selection();
+    if (!sheet.HasLockedCells(selection)) return SelectionState::Off;
+    return sheet.IsRangeLocked(selection) ? SelectionState::On : SelectionState::Mixed;
+}
+
+bool SpreadsheetComponent::SelectionBorderHidden(CellSide side) {
+    const auto& sheet = CurrentSheet();
+    return Selection().Edge(side).AllOf([&](CellAddress cell) { return sheet.BorderHidden(cell, side); });
+}
+
+bool SpreadsheetComponent::CanEditSelectionBorder(CellSide side) {
+    if (!CanEditSelection()) return false;
+    const auto& sheet = CurrentSheet();
+    return Selection().Edge(side).AllOf([&](CellAddress cell) { return sheet.CanEditBorder(cell, side); });
+}
+
+void SpreadsheetComponent::SetSelectionWrap(bool wrap) {
+    if (!CanEditSelection()) return;
+    CommitEdit();
+    auto& sheet = CurrentSheet();
+    bool changed = false;
+    Selection().ForEach([&](CellAddress cell) { changed |= sheet.SetCellWrap(cell, wrap); });
+    if (changed) MarkChanged();
+}
+
+void SpreadsheetComponent::SetSelectionLocked(bool locked) {
+    if (!document_ || document_->read_only) return;
+    CommitEdit();
+    if (CurrentSheet().SetRangeLocked(Selection(), locked)) MarkChanged();
+}
+
+void SpreadsheetComponent::ToggleSelectionBorder(CellSide side) {
+    if (!CanEditSelectionBorder(side)) return;
+    CommitEdit();
+    const bool hide = !SelectionBorderHidden(side);
+    auto& sheet = CurrentSheet();
+    bool changed = false;
+    Selection().Edge(side).ForEach([&](CellAddress cell) { changed |= sheet.SetCellBorderHidden(cell, side, hide); });
+    if (changed) MarkChanged();
+}
+
+bool SpreadsheetComponent::CanMergeSelection() {
+    return document_ && !document_->read_only && CurrentSheet().CanMerge(Selection());
+}
+
+bool SpreadsheetComponent::CanUnmergeSelection() {
+    if (!CanEditSelection()) return false;
+    const auto range = Selection();
+    const auto& merged = CurrentSheet().MergedRanges();
+    return std::any_of(merged.begin(), merged.end(), [&](const CellRange& part) { return range.Contains(part); });
+}
+
+bool SpreadsheetComponent::MergeWouldDiscardValues() {
+    return CurrentSheet().HasCoveredValues(Selection());
+}
+
+std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
+    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_, range = Selection()](bool discard) {
+        const auto target = document.lock();
+        if (!target || target->read_only || !target->spreadsheet) return;
+        const auto index = target->spreadsheet->FindSheet(sheet_id);
+        if (index && target->spreadsheet->At(*index).MergeCells(range, discard)) target->is_dirty = true;
+    };
+}
+
+void SpreadsheetComponent::UnmergeSelection() {
+    if (!CanUnmergeSelection()) return;
+    CommitEdit();
+    if (CurrentSheet().UnmergeCells(Selection())) MarkChanged();
+}
+
+void SpreadsheetComponent::ApplyCellFormat(NumberFormat format) {
+    if (!CanEditSelection()) return;
+    CommitEdit();
+    auto& sheet = CurrentSheet();
+    const bool date1904 = document_->spreadsheet->date1904;
+    bool changed = false;
+    Selection().ForEach([&](CellAddress cell) { changed |= sheet.SetCellFormat(cell, format, date1904); });
+    if (changed) MarkChanged();
+}
+
+void SpreadsheetComponent::ClearSelectedCell() {
+    if (document_ && !document_->read_only && CurrentSheet().SetCell(viewport_.selected, {})) {
+        document_->is_dirty = true;
+        reveal_active_sheet_ = true;
+    }
+}
+
+std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
+    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_,
+        address = viewport_.selected](std::string text) {
+        const auto session = document.lock();
+        if (!session || session->read_only || !session->spreadsheet) return;
+        auto& workbook = *session->spreadsheet;
+        const auto index = workbook.FindSheet(sheet_id);
+        if (index && workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
+            session->is_dirty = true;
+        }
+    };
+}
+
+} // namespace textlt
