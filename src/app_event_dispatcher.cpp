@@ -234,6 +234,9 @@ bool AppEventDispatcher::RestoreClosedModalFocus() {
 }
 
 bool AppEventDispatcher::HandleActiveModalEvent(const ftxui::Event& event) {
+    if (app_.ActiveLayer() == TextltApp::UiLayer::SpreadsheetConfirmation) {
+        return app_.HandleSpreadsheetConfirmationEvent(event);
+    }
     if (app_.ActiveLayer() == TextltApp::UiLayer::SpreadsheetCellFormat &&
         event == ftxui::Event::Escape) {
         app_.CloseSpreadsheetCellFormat();

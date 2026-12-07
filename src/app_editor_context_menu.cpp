@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "modals/delete_confirmation_popup.hpp"
 #include "path_utils.hpp"
 
 namespace textlt {
@@ -25,22 +26,59 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
     for (; pane < pane_count; ++pane) {
         if (document_pane_kinds_[pane] == 1) {
             const auto& sheet = spreadsheet_panes_[pane];
-            if (!sheet->SelectCellAt(x, y)) continue;
+            if (!sheet->SelectContextCellAt(x, y)) continue;
             SetActiveEditorPane(pane);
             if (find_panel_focus_) {
                 find_panel_focus_ = false;
                 find_replace_panel_->SetFocused(false);
             }
             const auto document = ActiveSessionPtr();
-            const bool editable = document && !document->read_only;
-            const bool has_text = !sheet->SelectedCellText().empty();
-            editor_context_menu_.Open(x, y, {
+            using State = SpreadsheetComponent::SelectionState;
+            const bool editable = sheet->CanEditSelection();
+            const bool range = sheet->HasCellRange();
+            const bool has_text = !range && !sheet->SelectedCellText().empty();
+            const auto border = [&](const char* command, const char* label, CellSide side) {
+                return ContextMenuComponent::Item{command,
+                    (sheet->SelectionBorderHidden(side) ? "Show " : "Hide ") + std::string(label),
+                    sheet->CanEditSelectionBorder(side)};
+            };
+            std::vector<ContextMenuComponent::Item> items{
                 {"sheet.cut", "Cut", editable && has_text},
                 {"sheet.copy", "Copy", has_text},
-                {"sheet.paste", "Paste", editable},
+                {"sheet.paste", "Paste", editable && !range},
                 {},
                 {"sheet.format_cell", "Format Cell...", editable},
+            };
+            const auto wrap = sheet->SelectionWrap();
+            if (wrap != State::On) items.push_back({"sheet.enable_wrap", "Enable Word Wrap", editable});
+            if (wrap != State::Off) items.push_back({"sheet.disable_wrap", "Disable Word Wrap", editable});
+            items.insert(items.end(), {
+                {},
+                border("sheet.toggle_border_top", "Top Border", CellSide::Top),
+                border("sheet.toggle_border_bottom", "Bottom Border", CellSide::Bottom),
+                border("sheet.toggle_border_left", "Left Border", CellSide::Left),
+                border("sheet.toggle_border_right", "Right Border", CellSide::Right),
+                {},
             });
+            const auto lock = sheet->SelectionLock();
+            const bool can_change_lock = document && !document->read_only;
+            if (lock != State::On) {
+                items.push_back({"sheet.lock_selection", range ? "Lock Range" : "Lock Cell", can_change_lock});
+            }
+            if (lock != State::Off) {
+                items.push_back({"sheet.unlock_selection", range ? "Unlock Range" : "Unlock Cell", can_change_lock});
+            }
+            const bool can_unmerge = sheet->CanUnmergeSelection();
+            if (range || can_unmerge) {
+                items.push_back({});
+                items.push_back({"sheet.merge_cells", "Merge Cells", sheet->CanMergeSelection()});
+                items.push_back({"sheet.unmerge_cells", "Unmerge Cells", can_unmerge});
+            }
+            if (!range && IsValidCellFillAlphabet(sheet->SelectedCellText())) {
+                items.push_back({});
+                items.push_back({"sheet.use_fill_alphabet", "Use Cell as Fill Alphabet"});
+            }
+            editor_context_menu_.Open(x, y, std::move(items));
             return true;
         }
         const auto* viewport = document_workspace_.PaneViewport(pane);
@@ -92,7 +130,7 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
 void TextltApp::OpenSpreadsheetCellFormat() {
     const auto sheet = ActiveSpreadsheet();
     const auto document = ActiveSessionPtr();
-    if (!sheet || !document || document->read_only) return;
+    if (!sheet || !document || !sheet->CanEditSelection()) return;
     CommitSpreadsheetEdits(document.get());
     SetActiveLayer(UiLayer::SpreadsheetCellFormat);
     spreadsheet_cell_format_.Open(sheet->SelectedCellFormat(), sheet->AddressLabel());
@@ -103,10 +141,108 @@ void TextltApp::CloseSpreadsheetCellFormat() {
     FocusEditor();
 }
 
+void TextltApp::MergeSpreadsheetCells() {
+    const auto sheet = ActiveSpreadsheet();
+    if (!sheet || !sheet->CanMergeSelection()) return;
+    sheet->CommitEdit();
+    auto merge = sheet->MergeSelectionTarget();
+    if (sheet->MergeWouldDiscardValues()) {
+        ConfirmSpreadsheetChange("Merge Cells",
+            "Merging keeps the upper-left cell's value and clears the other selected values.", "Merge",
+            [merge = std::move(merge)] { merge(true); });
+    } else {
+        merge(false);
+    }
+}
+
+void TextltApp::PresentSpreadsheetFill(SpreadsheetComponent::FillRequest request) {
+    if (!request.error.empty()) {
+        NotifyWarning(request.error);
+        return;
+    }
+    const auto run = [this, count = request.overwrite_count](std::function<bool()> apply) {
+        const auto commit = [this, apply = std::move(apply)] {
+            if (!apply()) NotifyWarning("The sheet changed before Fill Series could apply. Start the fill again.");
+        };
+        if (count) {
+            ConfirmSpreadsheetChange("Fill Series", "Replace " + std::to_string(count) +
+                (count == 1 ? " existing cell value?" : " existing cell values?"), "Fill", commit);
+        } else {
+            commit();
+        }
+    };
+    if (request.choices.size() == 1) {
+        run(std::move(request.choices.front().apply));
+        return;
+    }
+    std::vector<ContextMenuComponent::Item> items;
+    for (size_t i = 0; i < request.choices.size(); ++i) {
+        items.push_back({std::to_string(i), std::move(request.choices[i].label)});
+    }
+    editor_context_menu_.Open(request.x, request.y, std::move(items),
+        [choices = std::move(request.choices), run](const std::string& command) {
+            run(choices.at(std::stoul(command)).apply);
+        });
+}
+
+void TextltApp::UseSelectedCellAsFillAlphabet() {
+    const auto sheet = ActiveSpreadsheet();
+    if (!sheet || sheet->HasCellRange()) return;
+    sheet->CommitEdit();
+    const auto alphabet = sheet->SelectedCellText();
+    if (!IsValidCellFillAlphabet(alphabet)) {
+        NotifyWarning("Use a cell containing 2 to 128 distinct characters in the desired order, with no spaces.");
+        return;
+    }
+    for (const auto& pane : spreadsheet_panes_) pane->SetFillAlphabet(alphabet);
+    NotifySuccess("Custom fill alphabet set.");
+}
+
+void TextltApp::ConfirmSpreadsheetChange(std::string title, std::string message, std::string label,
+    std::function<void()> apply) {
+    pending_spreadsheet_change_ = std::move(apply);
+    spreadsheet_confirmation_title_ = std::move(title);
+    spreadsheet_confirmation_message_ = std::move(message);
+    spreadsheet_confirmation_label_ = std::move(label);
+    spreadsheet_confirm_focused_ = false;
+    SetActiveLayer(UiLayer::SpreadsheetConfirmation);
+}
+
+ftxui::Element TextltApp::RenderSpreadsheetConfirmation() {
+    return RenderConfirmationPopup(current_theme_, spreadsheet_confirmation_title_, spreadsheet_confirmation_message_,
+        spreadsheet_confirmation_label_, spreadsheet_cancel_box_, spreadsheet_confirm_box_,
+        !spreadsheet_confirm_focused_, spreadsheet_confirm_focused_);
+}
+
+bool TextltApp::HandleSpreadsheetConfirmationEvent(ftxui::Event event) {
+    using namespace ftxui;
+    if (event == Event::Custom) return false;
+    if (event == Event::Tab || event == Event::TabReverse) {
+        spreadsheet_confirm_focused_ = !spreadsheet_confirm_focused_;
+        return true;
+    }
+    if (event == Event::ArrowLeft || event == Event::ArrowRight) {
+        spreadsheet_confirm_focused_ = event == Event::ArrowRight;
+        return true;
+    }
+    const bool click = event.is_mouse() && event.mouse().button == Mouse::Left &&
+        event.mouse().motion == Mouse::Pressed;
+    const bool confirm = (event == Event::Return && spreadsheet_confirm_focused_) ||
+        (click && spreadsheet_confirm_box_.Contain(event.mouse().x, event.mouse().y));
+    const bool cancel = event == Event::Escape || (event == Event::Return && !confirm) || (click &&
+        spreadsheet_cancel_box_.Contain(event.mouse().x, event.mouse().y));
+    if (confirm || cancel) {
+        auto apply = std::exchange(pending_spreadsheet_change_, {});
+        if (confirm && apply) apply();
+        FocusEditor();
+    }
+    return true;
+}
+
 void TextltApp::CopySpreadsheetCell(bool cut) {
     const auto sheet = ActiveSpreadsheet();
     const auto document = ActiveSessionPtr();
-    if (!sheet || !document || (cut && document->read_only)) return;
+    if (!sheet || !document || sheet->HasCellRange() || (cut && !sheet->CanEditSelection())) return;
     CommitSpreadsheetEdits(document.get());
     if (!clipboard_controller_.WriteText(sheet->SelectedCellText())) {
         NotifyError(ClipboardController::kWriteFailed);
@@ -118,7 +254,7 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
 void TextltApp::PasteSpreadsheetCell() {
     const auto sheet = ActiveSpreadsheet();
     const auto document = ActiveSessionPtr();
-    if (!sheet || !document || document->read_only) return;
+    if (!sheet || !document || sheet->HasCellRange() || !sheet->CanEditSelection()) return;
     CommitSpreadsheetEdits(document.get());
     clipboard_controller_.ReadText([this, paste = sheet->CellPasteTarget()](std::optional<std::string> text) {
         if (text && !text->empty()) {

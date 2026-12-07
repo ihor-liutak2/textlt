@@ -1,9 +1,13 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "sheet/cell_number_format.hpp"
@@ -14,9 +18,59 @@ struct CellAddress {
     size_t row = 0;
     size_t column = 0;
 
+    bool operator==(const CellAddress& other) const { return row == other.row && column == other.column; }
     bool operator<(const CellAddress& other) const {
         return row < other.row || (row == other.row && column < other.column);
     }
+};
+
+enum class CellSide { Left, Right, Top, Bottom };
+
+class CellRange {
+public:
+    CellRange(CellAddress first, CellAddress last);
+    CellAddress First() const { return first_; }
+    CellAddress Last() const { return last_; }
+    bool IsSingleCell() const { return first_ == last_; }
+    bool Contains(CellAddress cell) const;
+    bool Contains(const CellRange& range) const { return Contains(range.First()) && Contains(range.Last()); }
+    uint64_t Area() const;
+    CellRange Edge(CellSide side) const;
+    std::optional<CellRange> Intersection(const CellRange& other) const;
+    void AppendDifference(const CellRange& other, std::vector<CellRange>& result) const;
+
+    template <typename Predicate>
+    bool AllOf(Predicate predicate) const {
+        for (size_t row = first_.row; row <= last_.row; ++row) {
+            for (size_t column = first_.column; column <= last_.column; ++column) {
+                if (!predicate(CellAddress{row, column})) return false;
+            }
+        }
+        return true;
+    }
+
+    template <typename Action>
+    void ForEach(Action action) const {
+        AllOf([&](CellAddress cell) { action(cell); return true; });
+    }
+
+private:
+    CellAddress first_;
+    CellAddress last_;
+};
+
+struct CellLayout {
+    using HiddenBorders = std::array<bool, 4>;
+
+    bool wrap = false;
+    HiddenBorders hidden_borders{};
+
+    bool operator==(const CellLayout& other) const {
+        return wrap == other.wrap && hidden_borders == other.hidden_borders;
+    }
+    bool IsDefault() const { return *this == CellLayout{}; }
+    bool Hidden(CellSide side) const { return hidden_borders[static_cast<size_t>(side)]; }
+    void SetHidden(CellSide side, bool hidden) { hidden_borders[static_cast<size_t>(side)] = hidden; }
 };
 
 struct Cell {
@@ -24,6 +78,7 @@ struct Cell {
     std::string text;
     Kind kind = Kind::Text;
     NumberFormat format{};
+    CellLayout layout{};
 };
 
 class SheetAxisSizes {
@@ -53,10 +108,30 @@ public:
     const std::string& TextAt(CellAddress address) const;
     const Cell& CellAt(CellAddress address) const;
     bool SetCell(CellAddress address, std::string text, bool date1904 = false);
+    std::optional<bool> ApplyFill(std::vector<std::pair<CellAddress, std::string>> values, bool numeric);
     bool SetCellFormat(CellAddress address, NumberFormat format, bool date1904);
+    bool SetCellWrap(CellAddress address, bool wrap);
+    bool BorderHidden(CellAddress address, CellSide side) const;
+    bool CanEditBorder(CellAddress address, CellSide side) const;
+    bool SetCellBorderHidden(CellAddress address, CellSide side, bool hide);
+    bool IsLocked(CellAddress address) const;
+    bool HasLockedCells(const CellRange& range) const;
+    bool IsRangeLocked(const CellRange& range) const;
+    bool SetRangeLocked(const CellRange& range, bool locked);
+    const std::vector<CellRange>& LockedRanges() const { return locked_ranges_; }
+    const CellRange* MergedRangeAt(CellAddress address) const;
+    const std::vector<CellRange>& MergedRanges() const { return merged_ranges_; }
+    CellAddress ContentAddress(CellAddress address) const;
+    bool CanEditCell(CellAddress address) const;
+    bool CanMerge(const CellRange& range) const;
+    bool HasCoveredValues(const CellRange& range) const;
+    bool MergeCells(const CellRange& range, bool discard_covered_values);
+    bool UnmergeCells(const CellRange& range);
+    bool LoadMergedRange(const CellRange& range);
     void LoadCell(CellAddress address, Cell cell);
     static constexpr size_t kMaxRows = 1'048'576;
     static constexpr size_t kMaxColumns = 16'384;
+    static constexpr int kMaxRowHeight = 27;
 
     size_t RowCount() const { return row_count_; }
     size_t ColumnCount() const { return column_count_; }
@@ -65,13 +140,15 @@ public:
     std::string name = "Sheet 1";
     CellAddress cursor;
     // File dimensions are measured in Excel points for rows and character units for columns.
-    SheetAxisSizes row_heights{15, 1, 27, 15};
+    SheetAxisSizes row_heights{15, 1, kMaxRowHeight, 15};
     SheetAxisSizes column_widths{15, 4, 255};
     bool has_default_column_width = true;
     bool dirty = false;
 
 private:
     std::map<CellAddress, Cell> cells_;
+    std::vector<CellRange> locked_ranges_;
+    std::vector<CellRange> merged_ranges_;
     size_t row_count_ = 0;
     size_t column_count_ = 0;
 };

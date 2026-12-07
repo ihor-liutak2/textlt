@@ -7,7 +7,9 @@
 #include <utility>
 
 #include "ftxui/component/component.hpp"
+#include "ftxui/component/mouse.hpp"
 #include "ftxui/screen/box.hpp"
+#include "sheet/cell_fill_series.hpp"
 #include "sheet/spreadsheet_session.hpp"
 #include "ui_scrollbar.hpp"
 
@@ -18,14 +20,44 @@ struct Theme;
 
 class SpreadsheetComponent : public ftxui::ComponentBase {
 public:
-    explicit SpreadsheetComponent(const Theme& theme);
+    enum class SelectionState { Off, On, Mixed };
+
+    struct FillChoice {
+        std::string label;
+        std::function<bool()> apply;
+    };
+    struct FillRequest {
+        int x;
+        int y;
+        std::string error;
+        size_t overwrite_count = 0;
+        std::vector<FillChoice> choices;
+    };
+    using RequestFill = std::function<void(FillRequest)>;
+
+    explicit SpreadsheetComponent(const Theme& theme, RequestFill request_fill = {});
+    void SetFillAlphabet(std::string alphabet) { fill_alphabet_ = std::move(alphabet); }
 
     void Bind(std::shared_ptr<DocumentSession> document);
     void CommitEdit();
     void PasteText(std::string text);
-    bool SelectCellAt(int x, int y);
+    bool SelectContextCellAt(int x, int y);
+    bool HasCellRange() const;
+    bool CanEditSelection();
     const std::string& SelectedCellText();
     NumberFormat SelectedCellFormat();
+    SelectionState SelectionWrap();
+    SelectionState SelectionLock();
+    bool SelectionBorderHidden(CellSide side);
+    bool CanEditSelectionBorder(CellSide side);
+    void SetSelectionWrap(bool wrap);
+    void SetSelectionLocked(bool locked);
+    void ToggleSelectionBorder(CellSide side);
+    bool CanMergeSelection();
+    bool CanUnmergeSelection();
+    bool MergeWouldDiscardValues();
+    std::function<void(bool)> MergeSelectionTarget() const;
+    void UnmergeSelection();
     void ApplyCellFormat(NumberFormat format);
     void ClearSelectedCell();
     std::function<void(std::string)> CellPasteTarget() const;
@@ -34,7 +66,7 @@ public:
     void SetViewOptions(SpreadsheetViewOptions options) { options_ = options; }
     std::string AddressLabel() const;
     const ftxui::Box& Bounds() const { return bounds_; }
-    bool HasMouseDrag() const { return scrollbar_drag_ || resize_drag_; }
+    bool HasMouseDrag() const { return scrollbar_drag_ || resize_drag_ || selection_drag_ || fill_drag_; }
 
     bool Focusable() const override { return true; }
     bool OnEvent(ftxui::Event event) override;
@@ -43,6 +75,7 @@ private:
     class GridNode;
     class SheetTabsNode;
     struct Viewport {
+        CellAddress anchor;
         CellAddress selected;
         size_t first_row = 0;
         size_t first_column = 0;
@@ -65,26 +98,48 @@ private:
         size_t index;
         int start;
         int initial_size;
+        int displayed_size;
         ftxui::CapturedMouse capture;
     };
     struct Scrollbar {
         ftxui::Box box{0, -1, 0, -1};
         ScrollbarMetrics metrics{0, 0, 0};
     };
+    struct FillDrag {
+        CellRange seeds;
+        std::string first;
+        std::optional<std::string> second;
+        CellAddress end;
+        std::vector<CellFillSeries> choices;
+        ftxui::CapturedMouse capture;
+
+        std::optional<CellRange> Destination() const;
+    };
 
     ftxui::Element OnRender() override;
     Sheet& CurrentSheet();
+    CellRange Selection() const;
+    void MarkChanged();
+    int RowHeight(size_t row);
     int RowResizeEdge(const GridSpan& row) const;
     void SelectSheet(size_t index);
     bool HandleSheetTabs(int x, int y);
-    bool SelectGridPosition(int x, int y, bool allow_headers);
+    bool SelectGridPosition(int x, int y, bool context_menu);
     void BeginEdit();
-    void MoveSelection(int rows, int columns);
+    void MoveSelection(int rows, int columns, bool extend = false);
     bool HandleResizeMouse(const ftxui::Event& event);
     bool HandleScrollbarMouse(const ftxui::Event& event);
+    bool HandleSelectionDrag(const ftxui::Mouse& mouse);
+    std::optional<CellAddress> DragAddress(const ftxui::Mouse& mouse, bool release) const;
+    std::vector<CellFillSeries> FillSeriesFor(const CellRange& seeds);
+    bool BeginFillDrag(const ftxui::Event& event);
+    bool HandleFillDrag(const ftxui::Mouse& mouse);
+    void FinishFillDrag(FillDrag drag, int x, int y);
     bool HandleMouse(ftxui::Event event);
 
     const Theme& theme_;
+    RequestFill request_fill_;
+    std::string fill_alphabet_;
     std::shared_ptr<DocumentSession> document_;
     Viewport viewport_;
     ftxui::Component input_;
@@ -112,6 +167,9 @@ private:
     Scrollbar vertical_scrollbar_;
     Scrollbar horizontal_scrollbar_;
     ftxui::CapturedMouse scrollbar_drag_;
+    ftxui::CapturedMouse selection_drag_;
+    std::optional<FillDrag> fill_drag_;
+    ftxui::Box fill_handle_{0, -1, 0, -1};
     bool dragging_horizontal_ = false;
     int scrollbar_grab_ = 0;
 };

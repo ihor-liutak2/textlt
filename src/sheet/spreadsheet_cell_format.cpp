@@ -27,7 +27,7 @@ public:
     ftxui::Element Render() override {
         using namespace ftxui;
         return vbox({
-            text("Cell " + address_) | bold,
+            text((address_.find(':') == std::string::npos ? "Cell " : "Range ") + address_) | bold,
             choices_->Render(),
             category_ == static_cast<int>(NumberFormatCategory::Custom)
                 ? hbox({text("Format code  "), custom_->Render() | flex}) : emptyElement(),

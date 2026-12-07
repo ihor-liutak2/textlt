@@ -11,7 +11,79 @@ namespace {
 
 constexpr std::string_view kBom = "\xEF\xBB\xBF";
 
+std::optional<std::pair<CellAddress, CellSide>> Neighbor(CellAddress address, CellSide side) {
+    switch (side) {
+        case CellSide::Left:
+            if (address.column > 0) return {{{address.row, address.column - 1}, CellSide::Right}};
+            break;
+        case CellSide::Right:
+            if (address.column + 1 < Sheet::kMaxColumns) return {{{address.row, address.column + 1}, CellSide::Left}};
+            break;
+        case CellSide::Top:
+            if (address.row > 0) return {{{address.row - 1, address.column}, CellSide::Bottom}};
+            break;
+        case CellSide::Bottom:
+            if (address.row + 1 < Sheet::kMaxRows) return {{{address.row + 1, address.column}, CellSide::Top}};
+            break;
+    }
+    return std::nullopt;
+}
+
 } // namespace
+
+CellRange::CellRange(CellAddress first, CellAddress last)
+    : first_{std::min(first.row, last.row), std::min(first.column, last.column)},
+      last_{std::max(first.row, last.row), std::max(first.column, last.column)} {}
+
+bool CellRange::Contains(CellAddress cell) const {
+    return cell.row >= first_.row && cell.row <= last_.row &&
+        cell.column >= first_.column && cell.column <= last_.column;
+}
+
+uint64_t CellRange::Area() const {
+    return static_cast<uint64_t>(last_.row - first_.row + 1) * (last_.column - first_.column + 1);
+}
+
+CellRange CellRange::Edge(CellSide side) const {
+    auto first = first_;
+    auto last = last_;
+    switch (side) {
+        case CellSide::Left: last.column = first.column; break;
+        case CellSide::Right: first.column = last.column; break;
+        case CellSide::Top: last.row = first.row; break;
+        case CellSide::Bottom: first.row = last.row; break;
+    }
+    return {first, last};
+}
+
+std::optional<CellRange> CellRange::Intersection(const CellRange& other) const {
+    const CellAddress first{std::max(first_.row, other.first_.row), std::max(first_.column, other.first_.column)};
+    const CellAddress last{std::min(last_.row, other.last_.row), std::min(last_.column, other.last_.column)};
+    if (first.row > last.row || first.column > last.column) return std::nullopt;
+    return CellRange(first, last);
+}
+
+void CellRange::AppendDifference(const CellRange& other, std::vector<CellRange>& result) const {
+    const auto overlap = Intersection(other);
+    if (!overlap) {
+        result.push_back(*this);
+        return;
+    }
+    const auto first = overlap->First();
+    const auto last = overlap->Last();
+    if (first_.row < first.row) {
+        result.emplace_back(first_, CellAddress{first.row - 1, last_.column});
+    }
+    if (last.row < last_.row) {
+        result.emplace_back(CellAddress{last.row + 1, first_.column}, last_);
+    }
+    if (first_.column < first.column) {
+        result.emplace_back(CellAddress{first.row, first_.column}, CellAddress{last.row, first.column - 1});
+    }
+    if (last.column < last_.column) {
+        result.emplace_back(CellAddress{first.row, last.column + 1}, CellAddress{last.row, last_.column});
+    }
+}
 
 int SheetAxisSizes::At(size_t index) const {
     return static_cast<int>(std::clamp(std::round(FileSizeAt(index) / units_per_step_),
@@ -57,7 +129,7 @@ void Sheet::LoadCell(CellAddress address, Cell cell) {
     if (address.row >= kMaxRows || address.column >= kMaxColumns) {
         throw std::runtime_error("Cell is outside the Excel worksheet limits.");
     }
-    if (cell.text.empty() && cell.format.IsGeneral()) {
+    if (cell.text.empty() && cell.format.IsGeneral() && cell.layout.IsDefault()) {
         cells_.erase(address);
     } else {
         cells_.insert_or_assign(address, std::move(cell));
@@ -67,9 +139,11 @@ void Sheet::LoadCell(CellAddress address, Cell cell) {
 }
 
 bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
+    if (!CanEditCell(address)) return false;
+    address = ContentAddress(address);
     const auto& original = CellAt(address);
     if (original.text == text) return false;
-    Cell cell{std::move(text), Cell::Kind::Text, original.format};
+    Cell cell{std::move(text), Cell::Kind::Text, original.format, original.layout};
     if (!cell.format.IsGeneral() || original.kind == Cell::Kind::Number) {
         if (auto number = ParseCellNumber(cell.text, cell.format, date1904)) {
             cell.kind = Cell::Kind::Number;
@@ -81,7 +155,31 @@ bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
     return true;
 }
 
+std::optional<bool> Sheet::ApplyFill(std::vector<std::pair<CellAddress, std::string>> values, bool numeric) {
+    std::map<CellAddress, Cell> staged;
+    const auto kind = numeric ? Cell::Kind::Number : Cell::Kind::Text;
+    for (auto& [address, value] : values) {
+        if (address.row >= kMaxRows || address.column >= kMaxColumns || IsLocked(address) ||
+            MergedRangeAt(address)) return std::nullopt;
+        const auto& original = CellAt(address);
+        if (original.text != value || original.kind != kind) {
+            staged.emplace(address, Cell{std::move(value), kind, original.format, original.layout});
+        }
+    }
+    if (staged.empty()) return false;
+    for (const auto& entry : staged) {
+        const auto address = entry.first;
+        cells_.erase(address);
+        row_count_ = std::max(row_count_, address.row + 1);
+        column_count_ = std::max(column_count_, address.column + 1);
+    }
+    cells_.merge(staged);
+    dirty = true;
+    return true;
+}
+
 bool Sheet::SetCellFormat(CellAddress address, NumberFormat format, bool date1904) {
+    if (IsLocked(address)) return false;
     Cell cell = CellAt(address);
     if (cell.format == format) return false;
     cell.format = std::move(format);
@@ -93,6 +191,147 @@ bool Sheet::SetCellFormat(CellAddress address, NumberFormat format, bool date190
     }
     LoadCell(address, std::move(cell));
     dirty = true;
+    return true;
+}
+
+bool Sheet::SetCellWrap(CellAddress address, bool wrap) {
+    if (IsLocked(address)) return false;
+    Cell cell = CellAt(address);
+    if (cell.layout.wrap == wrap) return false;
+    cell.layout.wrap = wrap;
+    LoadCell(address, std::move(cell));
+    dirty = true;
+    return true;
+}
+
+bool Sheet::BorderHidden(CellAddress address, CellSide side) const {
+    const auto neighbor = Neighbor(address, side);
+    const auto* merged = MergedRangeAt(address);
+    if (merged && neighbor && merged->Contains(neighbor->first)) return true;
+    if (CellAt(address).layout.Hidden(side)) return true;
+    return neighbor && CellAt(neighbor->first).layout.Hidden(neighbor->second);
+}
+
+bool Sheet::CanEditBorder(CellAddress address, CellSide side) const {
+    const auto neighbor = Neighbor(address, side);
+    if (neighbor) {
+        const auto* merged = MergedRangeAt(address);
+        if (merged && merged->Contains(neighbor->first)) return false;
+    }
+    return CanEditCell(address) && (!neighbor || CanEditCell(neighbor->first));
+}
+
+bool Sheet::SetCellBorderHidden(CellAddress address, CellSide side, bool hide) {
+    if (BorderHidden(address, side) == hide || !CanEditBorder(address, side)) return false;
+    Cell cell = CellAt(address);
+    cell.layout.SetHidden(side, hide);
+    LoadCell(address, std::move(cell));
+    // Either cell can restore their shared edge.
+    if (!hide) {
+        const auto neighbor = Neighbor(address, side);
+        if (neighbor && CellAt(neighbor->first).layout.Hidden(neighbor->second)) {
+            Cell other = CellAt(neighbor->first);
+            other.layout.SetHidden(neighbor->second, false);
+            LoadCell(neighbor->first, std::move(other));
+        }
+    }
+    dirty = true;
+    return true;
+}
+
+bool Sheet::IsLocked(CellAddress address) const {
+    return std::any_of(locked_ranges_.begin(), locked_ranges_.end(),
+        [&](const CellRange& range) { return range.Contains(address); });
+}
+
+bool Sheet::HasLockedCells(const CellRange& range) const {
+    return std::any_of(locked_ranges_.begin(), locked_ranges_.end(),
+        [&](const CellRange& locked) { return locked.Intersection(range).has_value(); });
+}
+
+bool Sheet::IsRangeLocked(const CellRange& range) const {
+    uint64_t locked_area = 0;
+    for (const auto& locked : locked_ranges_) {
+        if (const auto overlap = locked.Intersection(range)) locked_area += overlap->Area();
+    }
+    return locked_area == range.Area();
+}
+
+bool Sheet::SetRangeLocked(const CellRange& range, bool locked) {
+    if (range.Last().row >= kMaxRows || range.Last().column >= kMaxColumns) return false;
+    if (locked ? IsRangeLocked(range) : !HasLockedCells(range)) return false;
+    std::vector<CellRange> ranges;
+    for (const auto& existing : locked_ranges_) existing.AppendDifference(range, ranges);
+    if (locked) ranges.push_back(range);
+    locked_ranges_.swap(ranges);
+    dirty = true;
+    return true;
+}
+
+const CellRange* Sheet::MergedRangeAt(CellAddress address) const {
+    const auto range = std::find_if(merged_ranges_.begin(), merged_ranges_.end(),
+        [&](const CellRange& merged) { return merged.Contains(address); });
+    return range == merged_ranges_.end() ? nullptr : &*range;
+}
+
+CellAddress Sheet::ContentAddress(CellAddress address) const {
+    if (const auto* merged = MergedRangeAt(address)) return merged->First();
+    return address;
+}
+
+bool Sheet::CanEditCell(CellAddress address) const {
+    if (const auto* merged = MergedRangeAt(address)) return !HasLockedCells(*merged);
+    return !IsLocked(address);
+}
+
+bool Sheet::CanMerge(const CellRange& range) const {
+    return !range.IsSingleCell() && range.Last().row < kMaxRows && range.Last().column < kMaxColumns &&
+        !HasLockedCells(range) && std::none_of(merged_ranges_.begin(), merged_ranges_.end(),
+            [&](const CellRange& merged) { return merged.Intersection(range).has_value(); });
+}
+
+bool Sheet::HasCoveredValues(const CellRange& range) const {
+    const auto first = cells_.lower_bound(range.First());
+    const auto last = cells_.upper_bound({range.Last().row, kMaxColumns});
+    return std::any_of(first, last, [&](const auto& entry) {
+        return !(entry.first == range.First()) && range.Contains(entry.first) && !entry.second.text.empty();
+    });
+}
+
+bool Sheet::MergeCells(const CellRange& range, bool discard_covered_values) {
+    if (!CanMerge(range) || (!discard_covered_values && HasCoveredValues(range))) return false;
+    if (!LoadMergedRange(range)) return false;
+    // Keep covered-cell formatting so it is available after unmerging.
+    auto iter = cells_.lower_bound(range.First());
+    while (iter != cells_.end() && iter->first.row <= range.Last().row) {
+        auto current = iter++;
+        if (current->first == range.First() || !range.Contains(current->first)) continue;
+        auto& cell = current->second;
+        cell.text.clear();
+        cell.kind = Cell::Kind::Text;
+        if (cell.format.IsGeneral() && cell.layout.IsDefault()) cells_.erase(current);
+    }
+    dirty = true;
+    return true;
+}
+
+bool Sheet::UnmergeCells(const CellRange& range) {
+    if (HasLockedCells(range)) return false;
+    const auto end = std::remove_if(merged_ranges_.begin(), merged_ranges_.end(),
+        [&](const CellRange& merged) { return range.Contains(merged); });
+    if (end == merged_ranges_.end()) return false;
+    merged_ranges_.erase(end, merged_ranges_.end());
+    dirty = true;
+    return true;
+}
+
+bool Sheet::LoadMergedRange(const CellRange& range) {
+    if (range.IsSingleCell() || range.Last().row >= kMaxRows || range.Last().column >= kMaxColumns ||
+        std::any_of(merged_ranges_.begin(), merged_ranges_.end(),
+            [&](const CellRange& merged) { return merged.Intersection(range).has_value(); })) return false;
+    merged_ranges_.push_back(range);
+    row_count_ = std::max(row_count_, range.Last().row + 1);
+    column_count_ = std::max(column_count_, range.Last().column + 1);
     return true;
 }
 

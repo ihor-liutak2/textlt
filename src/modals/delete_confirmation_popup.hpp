@@ -6,12 +6,13 @@
 
 namespace textlt {
 
-inline ftxui::Element RenderDeleteConfirmationPopup(
+inline ftxui::Element RenderConfirmationPopup(
     const Theme& theme, const std::string& title, const std::string& message,
-    ftxui::Box& cancel_box, ftxui::Box& delete_box) {
+    const std::string& confirm_label, ftxui::Box& cancel_box, ftxui::Box& confirm_box,
+    bool focus_cancel = false, bool focus_confirm = false) {
     using namespace ftxui;
     const ButtonSpec confirm = ButtonSpecFromLabel(
-        "Delete", ButtonRole::Danger, ButtonVariant::AccentEdges, ButtonSize::Compact);
+        confirm_label, ButtonRole::Danger, ButtonVariant::AccentEdges, ButtonSize::Compact);
     const ButtonSpec cancel = ButtonSpecFromLabel(
         "Cancel", ButtonRole::Cancel, ButtonVariant::Minimal, ButtonSize::Compact);
     return vbox({
@@ -20,13 +21,19 @@ inline ftxui::Element RenderDeleteConfirmationPopup(
         paragraph(message) | color(theme.modal_text_color),
         hbox({
             filler(),
-            RenderModalFlatButton(theme, cancel) | reflect(cancel_box),
+            RenderModalFlatButton(theme, cancel, focus_cancel) | reflect(cancel_box),
             text("  "),
-            RenderModalFlatButton(theme, confirm) | reflect(delete_box),
+            RenderModalFlatButton(theme, confirm, focus_confirm) | reflect(confirm_box),
             filler(),
         }),
     }) | size(WIDTH, EQUAL, 54) | borderStyled(HEAVY, theme.modal_border) |
         bgcolor(theme.modal_background) | clear_under;
+}
+
+inline ftxui::Element RenderDeleteConfirmationPopup(
+    const Theme& theme, const std::string& title, const std::string& message,
+    ftxui::Box& cancel_box, ftxui::Box& delete_box) {
+    return RenderConfirmationPopup(theme, title, message, "Delete", cancel_box, delete_box);
 }
 
 } // namespace textlt

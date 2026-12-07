@@ -68,6 +68,27 @@ void ReadAxisDraft(const Json& item, const char* key, SheetAxisSizes& axis, size
     }
 }
 
+Json RangesDraftToJson(const std::vector<CellRange>& ranges) {
+    Json result = Json::array();
+    for (const auto& range : ranges) {
+        result.push_back({{"first_row", range.First().row}, {"first_column", range.First().column},
+            {"last_row", range.Last().row}, {"last_column", range.Last().column}});
+    }
+    return result;
+}
+
+template <typename LoadRange>
+void ReadRangesDraft(const Json& item, const char* key, LoadRange load) {
+    const auto ranges = item.find(key);
+    if (ranges == item.end() || !ranges->is_array()) return;
+    for (const auto& range : *ranges) {
+        if (!range.is_object()) continue;
+        load(CellRange(
+            {JsonSize(range, "first_row", Sheet::kMaxRows), JsonSize(range, "first_column", Sheet::kMaxColumns)},
+            {JsonSize(range, "last_row", Sheet::kMaxRows), JsonSize(range, "last_column", Sheet::kMaxColumns)}));
+    }
+}
+
 Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
     Json sheets = Json::array();
     for (size_t index = 0; index < workbook.SheetCount(); ++index) {
@@ -77,12 +98,20 @@ Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
             Json value = {{"row", address.row}, {"column", address.column}, {"text", cell.text}};
             if (cell.kind != Cell::Kind::Text) value["kind"] = static_cast<int>(cell.kind);
             if (!cell.format.IsGeneral()) value["format"] = {{"builtin", cell.format.builtin}, {"code", cell.format.code}};
+            if (cell.layout.wrap) value["wrap"] = true;
+            if (std::any_of(cell.layout.hidden_borders.begin(), cell.layout.hidden_borders.end(), [](bool hidden) {
+                return hidden;
+            })) {
+                value["hidden_borders"] = cell.layout.hidden_borders;
+            }
             cells.push_back(std::move(value));
         }
         Json item = {{"name", sheet.name}, {"row", sheet.cursor.row}, {"column", sheet.cursor.column},
             {"cells", std::move(cells)}, {"dirty", sheet.dirty}};
         if (!sheet.row_heights.Overrides().empty()) item["row_heights"] = AxisDraftToJson(sheet.row_heights);
         if (!sheet.column_widths.Overrides().empty()) item["column_widths"] = AxisDraftToJson(sheet.column_widths);
+        if (!sheet.LockedRanges().empty()) item["locked_ranges"] = RangesDraftToJson(sheet.LockedRanges());
+        if (!sheet.MergedRanges().empty()) item["merged_ranges"] = RangesDraftToJson(sheet.MergedRanges());
         sheets.push_back(std::move(item));
     }
     return sheets;
@@ -115,11 +144,23 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
                             JsonSize(*format, "builtin", 0), std::numeric_limits<unsigned>::max()));
                         value.format.code = JsonString(*format, "code");
                     }
+                    value.layout.wrap = JsonBool(cell, "wrap", false);
+                    const auto borders = cell.find("hidden_borders");
+                    if (borders != cell.end() && borders->is_array() &&
+                        borders->size() == value.layout.hidden_borders.size()) {
+                        for (size_t side = 0; side < borders->size(); ++side) {
+                            const auto& hidden = (*borders)[side];
+                            value.layout.hidden_borders[side] = hidden.is_boolean() && hidden.get<bool>();
+                        }
+                    }
                     sheet.LoadCell({row, column}, std::move(value));
                 }
             }
         }
-        sheet.dirty = JsonBool(item, "dirty", !sheet.Cells().empty());
+        ReadRangesDraft(item, "merged_ranges", [&](const CellRange& range) { sheet.LoadMergedRange(range); });
+        ReadRangesDraft(item, "locked_ranges", [&](const CellRange& range) { sheet.SetRangeLocked(range, true); });
+        sheet.dirty = JsonBool(item, "dirty",
+            !sheet.Cells().empty() || !sheet.LockedRanges().empty() || !sheet.MergedRanges().empty());
         sheets.push_back(std::move(sheet));
     }
     if (sheets.empty()) return std::nullopt;

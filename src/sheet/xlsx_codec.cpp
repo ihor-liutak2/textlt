@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #ifdef _WIN32
@@ -30,6 +31,20 @@ constexpr char kOfficeRelationships[] = "http://schemas.openxmlformats.org/offic
 constexpr char kPackageRelationships[] = "http://schemas.openxmlformats.org/package/2006/relationships";
 constexpr char kWorkbookPath[] = "xl/workbook.xml";
 constexpr char kStylesPath[] = "xl/styles.xml";
+constexpr char kLockedRangesExtension[] = "urn:textlt:spreadsheet:locked-ranges";
+// SpreadsheetML reserves indexed color 65 for the system background.
+constexpr unsigned kSystemBackgroundColor = 65;
+constexpr std::array<const char*, 4> kBorderSideNames{"left", "right", "top", "bottom"};
+
+struct CellStyle {
+    NumberFormat number;
+    CellLayout layout;
+
+    bool operator<(const CellStyle& other) const {
+        return std::tie(number, layout.wrap, layout.hidden_borders) <
+            std::tie(other.number, other.layout.wrap, other.layout.hidden_borders);
+    }
+};
 
 [[noreturn]] void Invalid(std::string message) {
     throw std::runtime_error("Invalid XLSX: " + message);
@@ -192,6 +207,49 @@ std::string FormatAddress(CellAddress address) {
     return column + std::to_string(address.row + 1);
 }
 
+CellRange ParseRangeReference(std::string_view ref) {
+    const auto separator = ref.find(':');
+    const auto first = ParseAddress(ref.substr(0, separator));
+    return {first, separator == ref.npos ? first : ParseAddress(ref.substr(separator + 1))};
+}
+
+std::string FormatRangeReference(const CellRange& range) {
+    std::string ref = FormatAddress(range.First());
+    if (!range.IsSingleCell()) ref += ':' + FormatAddress(range.Last());
+    return ref;
+}
+
+void ReadLockedRanges(pugi::xml_node worksheet, Sheet& sheet) {
+    for (const auto extension : Child(worksheet, "extLst").children()) {
+        if (LocalName(extension.name()) != "ext" ||
+            std::string_view(extension.attribute("uri").value()) != kLockedRangesExtension) continue;
+        for (const auto node : Child(extension, "lockedRanges").children()) {
+            if (LocalName(node.name()) != "range") continue;
+            sheet.SetRangeLocked(ParseRangeReference(node.attribute("ref").value()), true);
+        }
+    }
+}
+
+void WriteLockedRanges(pugi::xml_node worksheet, const Sheet& sheet) {
+    if (sheet.LockedRanges().empty()) return;
+    auto extension = worksheet.append_child("extLst").append_child("ext");
+    extension.append_attribute("uri") = kLockedRangesExtension;
+    auto ranges = extension.append_child("textlt:lockedRanges");
+    ranges.append_attribute("xmlns:textlt") = kLockedRangesExtension;
+    for (const auto& range : sheet.LockedRanges()) {
+        ranges.append_child("textlt:range").append_attribute("ref") = FormatRangeReference(range).c_str();
+    }
+}
+
+void WriteMergedRanges(pugi::xml_node worksheet, const Sheet& sheet) {
+    if (sheet.MergedRanges().empty()) return;
+    auto merges = worksheet.append_child("mergeCells");
+    merges.append_attribute("count") = static_cast<unsigned>(sheet.MergedRanges().size());
+    for (const auto& range : sheet.MergedRanges()) {
+        merges.append_child("mergeCell").append_attribute("ref") = FormatRangeReference(range).c_str();
+    }
+}
+
 // Excel escapes some characters as _xHHHH_ using UTF-16 code units.
 constexpr unsigned kNoEscape = 0x10000;
 
@@ -327,7 +385,7 @@ Cell ReadCell(pugi::xml_node node, const std::vector<std::string>& strings) {
     return {};
 }
 
-std::vector<NumberFormat> ReadNumberFormats(pugi::xml_node styles) {
+std::vector<CellStyle> ReadStyles(pugi::xml_node styles) {
     std::map<unsigned, std::string> custom;
     for (const auto node : Child(styles, "numFmts").children()) {
         if (LocalName(node.name()) == "numFmt") {
@@ -335,17 +393,34 @@ std::vector<NumberFormat> ReadNumberFormats(pugi::xml_node styles) {
         }
     }
 
-    std::vector<unsigned> parent_formats;
-    for (const auto node : Child(styles, "cellStyleXfs").children()) {
-        if (LocalName(node.name()) == "xf") parent_formats.push_back(node.attribute("numFmtId").as_uint());
+    std::vector<CellLayout::HiddenBorders> borders;
+    for (const auto border : Child(styles, "borders").children()) {
+        if (LocalName(border.name()) != "border") continue;
+        auto& hidden = borders.emplace_back();
+        for (size_t side = 0; side < kBorderSideNames.size(); ++side) {
+            const auto edge = Child(border, kBorderSideNames[side]);
+            hidden[side] = std::string_view(edge.attribute("style").value()) == "thin" &&
+                Child(edge, "color").attribute("indexed").as_uint() == kSystemBackgroundColor;
+        }
     }
-    std::vector<NumberFormat> formats;
+
+    std::vector<pugi::xml_node> parent_styles;
+    for (const auto node : Child(styles, "cellStyleXfs").children()) {
+        if (LocalName(node.name()) == "xf") parent_styles.push_back(node);
+    }
+    std::vector<CellStyle> formats;
     for (const auto node : Child(styles, "cellXfs").children()) {
         if (LocalName(node.name()) != "xf") continue;
-        const auto parent = node.attribute("xfId").as_uint();
-        const auto id = node.attribute("numFmtId").as_uint(parent < parent_formats.size() ? parent_formats[parent] : 0);
+        const auto parent_id = node.attribute("xfId").as_uint();
+        const auto parent = parent_id < parent_styles.size() ? parent_styles[parent_id] : pugi::xml_node{};
+        const auto id = node.attribute("numFmtId").as_uint(parent.attribute("numFmtId").as_uint());
         const auto match = custom.find(id);
-        formats.push_back(match == custom.end() ? NumberFormat{id, {}} : NumberFormat{0, match->second});
+        auto& style = formats.emplace_back();
+        style.number = match == custom.end() ? NumberFormat{id, {}} : NumberFormat{0, match->second};
+        const auto border = node.attribute("borderId").as_uint(parent.attribute("borderId").as_uint());
+        if (border < borders.size()) style.layout.hidden_borders = borders[border];
+        const auto alignment = Child(node, "alignment");
+        style.layout.wrap = (alignment ? alignment : Child(parent, "alignment")).attribute("wrapText").as_bool();
     }
     return formats;
 }
@@ -416,46 +491,61 @@ void AppendContentType(pugi::xml_node root, const std::string& path, const char*
         (std::string("application/vnd.openxmlformats-officedocument.spreadsheetml.") + part + "+xml").c_str();
 }
 
-using StyleIndices = std::map<NumberFormat, unsigned>;
+using StyleIndices = std::map<CellStyle, unsigned>;
 
 StyleIndices CollectStyles(const SpreadsheetSession& workbook) {
-    StyleIndices styles{{NumberFormat{}, 0}};
+    StyleIndices styles{{CellStyle{}, 0}};
     for (size_t index = 0; index < workbook.SheetCount(); ++index) {
         for (const auto& entry : workbook.At(index).Cells()) {
-            styles.try_emplace(entry.second.format, static_cast<unsigned>(styles.size()));
+            styles.try_emplace(CellStyle{entry.second.format, entry.second.layout}, static_cast<unsigned>(styles.size()));
         }
     }
     return styles;
 }
 
-void AppendXf(pugi::xml_node parent, unsigned number_format, bool cell) {
+void AppendXf(pugi::xml_node parent, unsigned number_format, unsigned border, bool wrap, bool cell) {
     auto xf = parent.append_child("xf");
     xf.append_attribute("numFmtId") = number_format;
     xf.append_attribute("fontId") = 0;
     xf.append_attribute("fillId") = 0;
-    xf.append_attribute("borderId") = 0;
+    xf.append_attribute("borderId") = border;
     if (cell) xf.append_attribute("xfId") = 0;
     if (number_format != 0) xf.append_attribute("applyNumberFormat") = 1;
+    if (border != 0) xf.append_attribute("applyBorder") = 1;
+    if (wrap) {
+        xf.append_attribute("applyAlignment") = 1;
+        xf.append_child("alignment").append_attribute("wrapText") = 1;
+    }
 }
 
 void WriteStyles(archive* zip, const StyleIndices& styles) {
-    std::vector<NumberFormat> ordered(styles.size());
+    std::vector<CellStyle> ordered(styles.size());
+    std::map<NumberFormat, unsigned> custom_formats;
+    std::map<CellLayout::HiddenBorders, unsigned> border_ids{{{}, 0}};
+    std::vector<CellLayout::HiddenBorders> ordered_borders(1);
     unsigned next_custom = 164;
-    for (const auto& [format, index] : styles) {
-        ordered[index] = format;
-        if (format.code.empty()) next_custom = std::max(next_custom, format.builtin + 1);
+    for (const auto& [style, index] : styles) {
+        ordered[index] = style;
+        if (style.number.code.empty()) next_custom = std::max(next_custom, style.number.builtin + 1);
+        else custom_formats.try_emplace(style.number, 0);
+        const auto& hidden = style.layout.hidden_borders;
+        if (border_ids.try_emplace(hidden, static_cast<unsigned>(ordered_borders.size())).second) {
+            ordered_borders.push_back(hidden);
+        }
     }
 
     pugi::xml_document doc;
     auto root = doc.append_child("styleSheet");
     root.append_attribute("xmlns") = kSheetNamespace;
-    const auto custom_count = std::count_if(ordered.begin(), ordered.end(), [](const NumberFormat& format) {
-        return !format.code.empty();
-    });
-    pugi::xml_node number_formats;
-    if (custom_count > 0) {
-        number_formats = root.append_child("numFmts");
-        number_formats.append_attribute("count") = static_cast<unsigned>(custom_count);
+    if (!custom_formats.empty()) {
+        auto number_formats = root.append_child("numFmts");
+        number_formats.append_attribute("count") = static_cast<unsigned>(custom_formats.size());
+        for (auto& [format, id] : custom_formats) {
+            id = next_custom++;
+            auto custom = number_formats.append_child("numFmt");
+            custom.append_attribute("numFmtId") = id;
+            custom.append_attribute("formatCode") = EncodeText(format.code).c_str();
+        }
     }
     auto fonts = root.append_child("fonts");
     fonts.append_attribute("count") = 1;
@@ -465,22 +555,26 @@ void WriteStyles(archive* zip, const StyleIndices& styles) {
     fills.append_child("fill").append_child("patternFill").append_attribute("patternType") = "none";
     fills.append_child("fill").append_child("patternFill").append_attribute("patternType") = "gray125";
     auto borders = root.append_child("borders");
-    borders.append_attribute("count") = 1;
-    borders.append_child("border");
+    borders.append_attribute("count") = static_cast<unsigned>(ordered_borders.size());
+    for (const auto& hidden : ordered_borders) {
+        auto border = borders.append_child("border");
+        for (size_t side = 0; side < kBorderSideNames.size(); ++side) {
+            auto edge = border.append_child(kBorderSideNames[side]);
+            if (hidden[side]) {
+                edge.append_attribute("style") = "thin";
+                edge.append_child("color").append_attribute("indexed") = kSystemBackgroundColor;
+            }
+        }
+    }
     auto bases = root.append_child("cellStyleXfs");
     bases.append_attribute("count") = 1;
-    AppendXf(bases, 0, false);
+    AppendXf(bases, 0, 0, false, false);
     auto cells = root.append_child("cellXfs");
     cells.append_attribute("count") = static_cast<unsigned>(ordered.size());
-    for (const auto& format : ordered) {
-        unsigned id = format.builtin;
-        if (!format.code.empty()) {
-            id = next_custom++;
-            auto custom = number_formats.append_child("numFmt");
-            custom.append_attribute("numFmtId") = id;
-            custom.append_attribute("formatCode") = EncodeText(format.code).c_str();
-        }
-        AppendXf(cells, id, true);
+    for (const auto& style : ordered) {
+        const auto& format = style.number;
+        const unsigned id = format.code.empty() ? format.builtin : custom_formats.at(format);
+        AppendXf(cells, id, border_ids.at(style.layout.hidden_borders), style.layout.wrap, true);
     }
     auto cell_styles = root.append_child("cellStyles");
     cell_styles.append_attribute("count") = 1;
@@ -533,7 +627,8 @@ void WriteSheetData(pugi::xml_node worksheet, const Sheet& sheet, const StyleInd
             ++height;
         }
         for (; cell != cells.end() && cell->first.row == index; ++cell) {
-            AppendCell(row, cell->first, cell->second, styles.at(cell->second.format));
+            const auto& value = cell->second;
+            AppendCell(row, cell->first, value, styles.at({value.format, value.layout}));
         }
     }
 }
@@ -587,10 +682,10 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
     const auto stringPart = FindPart(relationships, "sharedStrings");
     if (!stringPart.empty()) wanted.insert(stringPart);
     auto parts = ReadParts(file.get(), std::move(wanted));
-    std::vector<NumberFormat> formats;
+    std::vector<CellStyle> formats;
     if (!stylesPart.empty()) {
         pugi::xml_document doc;
-        formats = ReadNumberFormats(ParsePart(parts, stylesPart, "styleSheet", doc));
+        formats = ReadStyles(ParsePart(parts, stylesPart, "styleSheet", doc));
         parts.erase(stylesPart);
     }
     std::vector<std::string> strings;
@@ -639,16 +734,28 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
                 const auto address = ref ? ParseAddress(ref.value()) : CellAddress{rowIndex, columnIndex};
                 auto cell = ReadCell(node, strings);
                 const auto style = node.attribute("s").as_uint();
-                if (style < formats.size()) cell.format = formats[style];
-                if (!cell.text.empty() || !cell.format.IsGeneral()) sheet.LoadCell(address, std::move(cell));
+                if (style < formats.size()) {
+                    cell.format = formats[style].number;
+                    cell.layout = formats[style].layout;
+                }
+                if (!cell.text.empty() || !cell.format.IsGeneral() || !cell.layout.IsDefault()) {
+                    sheet.LoadCell(address, std::move(cell));
+                }
                 columnIndex = address.column + 1;
             }
             ++rowIndex;
         }
+        for (const auto range : Child(worksheet, "mergeCells").children()) {
+            if (LocalName(range.name()) == "mergeCell") {
+                sheet.LoadMergedRange(ParseRangeReference(range.attribute("ref").value()));
+            }
+        }
+        ReadLockedRanges(worksheet, sheet);
         sheets.push_back(std::move(sheet));
     }
     SpreadsheetSession result(std::move(sheets));
     result.date1904 = date1904;
+    result.MarkSaved();
     return result;
 }
 
@@ -711,6 +818,8 @@ void XlsxCodec::Write(const SpreadsheetSession& workbook, const std::filesystem:
         worksheet.append_attribute("xmlns") = kSheetNamespace;
         WriteDimensions(worksheet, sheet);
         WriteSheetData(worksheet, sheet, styles);
+        WriteMergedRanges(worksheet, sheet);
+        WriteLockedRanges(worksheet, sheet);
         WritePart(zip.get(), "xl/" + part, doc);
     }
 

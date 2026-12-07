@@ -133,6 +133,7 @@ private:
         JsonTools,
         SpreadsheetViewSettings,
         SpreadsheetCellFormat,
+        SpreadsheetConfirmation,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -264,6 +265,13 @@ private:
     void CloseSpreadsheetViewSettings();
     void OpenSpreadsheetCellFormat();
     void CloseSpreadsheetCellFormat();
+    void MergeSpreadsheetCells();
+    void PresentSpreadsheetFill(SpreadsheetComponent::FillRequest request);
+    void UseSelectedCellAsFillAlphabet();
+    void ConfirmSpreadsheetChange(std::string title, std::string message, std::string label,
+        std::function<void()> apply);
+    bool HandleSpreadsheetConfirmationEvent(ftxui::Event event);
+    ftxui::Element RenderSpreadsheetConfirmation();
     void CopySpreadsheetCell(bool cut);
     void PasteSpreadsheetCell();
     size_t VisibleEditorPaneCount() const;
@@ -614,6 +622,13 @@ private:
     ftxui::Box remove_project_delete_box_;
     ftxui::Box delete_sidebar_item_cancel_box_;
     ftxui::Box delete_sidebar_item_confirm_box_;
+    std::function<void()> pending_spreadsheet_change_;
+    std::string spreadsheet_confirmation_title_;
+    std::string spreadsheet_confirmation_message_;
+    std::string spreadsheet_confirmation_label_;
+    bool spreadsheet_confirm_focused_ = false;
+    ftxui::Box spreadsheet_cancel_box_;
+    ftxui::Box spreadsheet_confirm_box_;
     ftxui::Component renderer_;
     ftxui::Component global_shortcuts_;
 };

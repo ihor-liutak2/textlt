@@ -368,6 +368,7 @@ add_executable(textlt
   src/theme.cpp
   src/file_manager.cpp
   src/sheet/spreadsheet_session.cpp
+  src/sheet/cell_fill_series.cpp
   src/sheet/cell_number_format.cpp
   src/sheet/xlsx_codec.cpp
   src/sheet/spreadsheet_component.cpp
@@ -1016,6 +1017,14 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_ranges_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> ranges)
+    set_tests_properties(textlt_spreadsheet_ranges_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_fill_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> fill)
+    set_tests_properties(textlt_spreadsheet_fill_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)

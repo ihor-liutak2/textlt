@@ -690,7 +690,8 @@ TextltApp::TextltApp()
 
     editor_pane_renderers_.clear();
     for (size_t pane_index = 0; pane_index < editor_pane_components_.size(); ++pane_index) {
-        spreadsheet_panes_[pane_index] = ftxui::Make<SpreadsheetComponent>(current_theme_);
+        spreadsheet_panes_[pane_index] = ftxui::Make<SpreadsheetComponent>(current_theme_,
+            [this](SpreadsheetComponent::FillRequest request) { PresentSpreadsheetFill(std::move(request)); });
         auto pane_content = ftxui::Container::Tab({
             editor_pane_components_[pane_index],
             spreadsheet_panes_[pane_index],
@@ -916,6 +917,7 @@ TextltApp::TextltApp()
         json_tools_modal_.View(),
         spreadsheet_view_settings_.View(),
         spreadsheet_cell_format_.View(),
+        ftxui::Renderer([this] { return RenderSpreadsheetConfirmation(); }),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

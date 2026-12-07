@@ -2,17 +2,19 @@ import base64
 import csv
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from editor_context_menu_pty_test import ESC, Terminal
+from editor_context_menu_pty_test import ANSI, ESC, Terminal, mouse
 
 
 SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+LOCKS_NS = "urn:textlt:spreadsheet:locked-ranges"
 LONG_SHEET_NAME = "年度123456789012345678901Extra"
 VISIBLE_SHEET_NAME = "年度123456789012345678901"
 
@@ -106,8 +108,39 @@ def write_excel_style_fixture(path):
 
 def choose_cell_action(term, point, action):
     term.click_at(point, button=2)
-    x, y = term.wait_for("Format Cell...")
-    return term.click_at((x, y + {"Cut": -4, "Copy": -3, "Paste": -2, "Format Cell...": 0}[action]))
+    if action in ("Cut", "Copy", "Paste", "Format Cell..."):
+        x, y = term.wait_for("Format Cell...")
+        return term.click_at((x, y + {"Cut": -4, "Copy": -3, "Paste": -2, "Format Cell...": 0}[action]))
+    return term.click_at(term.wait_for(f" {action} "))
+
+
+def grid_pixel(output, anchor, offset, column):
+    rows = output.split(b"\r\n")
+    row_index = max(index for index, row in enumerate(rows) if anchor in ANSI.sub(b"", row))
+    line = rows[row_index + offset].decode("utf-8")
+    foreground, background = ("default",), ("default",)
+    x = 0
+    for token in re.findall(r"\x1b\[[0-?]*[ -/]*[@-~]|.", line):
+        if token.startswith(ESC):
+            if token.endswith("m"):
+                code, *value = token[2:-1].split(";")
+                if code == "38":
+                    foreground = tuple(value)
+                elif code == "48":
+                    background = tuple(value)
+                elif code == "39":
+                    foreground = ("default",)
+                elif code == "49":
+                    background = ("default",)
+                elif code.isdigit() and 30 <= int(code) <= 37:
+                    foreground = (code[-1],)
+                elif code.isdigit() and 40 <= int(code) <= 47:
+                    background = (code[-1],)
+            continue
+        x += 1
+        if x == column:
+            return token, foreground, background
+    raise AssertionError(f"Missing column {column} in {line!r}")
 
 
 def terminal_clipboard_reply(term, value):
@@ -140,6 +173,13 @@ def check_sheet_formats(path):
         assert formats["D2"] == "49"
         assert custom[formats["B2"]] == '"ID "000'
         assert custom[formats["C1"]] == '"X"000'
+        first_sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        cell = first_sheet.find(f".//{tag('c')}[@r='B2']")
+        style = styles.find(tag("cellXfs"))[int(cell.get("s"))]
+        assert style.find(tag("alignment")).get("wrapText") == "1"
+        border = styles.find(tag("borders"))[int(style.get("borderId"))]
+        for side in ("top", "bottom", "left", "right"):
+            assert border.find(tag(side)).find(tag("color")).get("indexed") == "65"
 
 
 def choose_file(term, action, dialog_title, filename):
@@ -231,6 +271,8 @@ def run(binary):
             term.wait_for("Sheet 1")
 
             _, row = term.position("Bob, Jr.")
+            bob_row = row
+            column_b, _ = term.position(" B ")
             assert "│" in term.rows[row - 1][:-1] and "┼" in term.rows[row], term.rows
             assert "┊" not in term.rows[row - 1] and "┄" not in term.rows[row], term.rows
             term.click("Options")
@@ -242,16 +284,24 @@ def run(binary):
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Show vertical gridlines"))
-            term.click("Apply")
+            output = term.click("Apply")
             _, row = term.position("Bob, Jr.")
-            assert "┊" not in term.rows[row - 1] and "┄" in term.rows[row], term.rows
+            assert row == bob_row and term.position(" B ")[0] == column_b
+            glyph, fg, bg = grid_pixel(output, b"Bob, Jr.", 0, column_b - 1)
+            assert glyph == "┊" and fg == bg
+            glyph, fg, bg = grid_pixel(output, b"Bob, Jr.", 1, column_b + 1)
+            assert glyph == "┄" and fg != bg
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Show vertical gridlines"))
             term.click_at(term.wait_for("Show horizontal gridlines"))
-            term.click("Apply")
+            output = term.click("Apply")
             _, row = term.position("Bob, Jr.")
-            assert "┊" in term.rows[row - 1] and "┄" not in term.rows[row], term.rows
+            assert row == bob_row and term.position("Alice")[1] == row + 2
+            glyph, fg, bg = grid_pixel(output, b"Bob, Jr.", 0, column_b - 1)
+            assert glyph == "┊" and fg != bg
+            glyph, fg, bg = grid_pixel(output, b"Bob, Jr.", 1, column_b + 1)
+            assert glyph == "┄" and fg == bg
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Use dotted gridlines"))
@@ -375,6 +425,32 @@ def run(binary):
             term.position("42")
             term.position("TRUE")
             term.position("#N/A")
+            cell_b = term.position("Shared value")
+            term.click_at(cell_b)
+            term.position("B2:C2 │ Shared value")
+            choose_cell_action(term, cell_b, "Unmerge Cells")
+            column_b, header_y = term.position(" B ")
+            column_c, _ = term.position(" C ")
+            term.drag((column_c - 1, header_y), (column_b + 10, header_y))
+            choose_cell_action(term, cell_b, "Enable Word Wrap")
+            assert "Shared" in term.rows[cell_b[1] - 1] and "value" in term.rows[cell_b[1]]
+            choose_cell_action(term, cell_b, "Disable Word Wrap")
+            assert "value" not in term.rows[cell_b[1]]
+            choose_cell_action(term, cell_b, "Enable Word Wrap")
+            for label, offset, x, line in (
+                ("Top", -1, cell_b[0], "─"),
+                ("Bottom", 2, cell_b[0], "─"),
+                ("Left", 0, column_b - 1, "│"),
+                ("Right", 0, column_b + 10, "│"),
+            ):
+                output = choose_cell_action(term, cell_b, f"Hide {label} Border")
+                glyph, fg, bg = grid_pixel(output, b"Shared", offset, x)
+                assert glyph == line and fg == bg
+            neighbor = (column_b + 12, cell_b[1])
+            output = choose_cell_action(term, neighbor, "Show Left Border")
+            glyph, fg, bg = grid_pixel(output, b"Shared", 0, column_b + 10)
+            assert glyph == "│" and fg != bg
+            choose_cell_action(term, cell_b, "Hide Right Border")
             term.click("Q  ┊")
             original = term.wait_for("12.50%")
             _, row_two = term.position("01-02-04")
@@ -448,7 +524,13 @@ def run(binary):
         with Terminal(binary, root, text, env) as term:
             choose_file(term, " Open... ", "Open File", incoming.name)
             term.wait_for("incoming.xlsx | XLSX")
-            term.wait_for("Shared value")
+            column_b, header_y = term.position(" B ")
+            assert "Shared" in term.rows[header_y + 3] and "value" in term.rows[header_y + 4]
+            term.click_at((column_b + 1, header_y + 4), button=2)
+            term.wait_for("Disable Word Wrap")
+            for side in ("Top", "Bottom", "Left", "Right"):
+                term.position(f"Show {side} Border")
+            term.send(ESC)
             term.click("Q  ┊")
             term.wait_for("$1,234.50")
             term.position("X007")
@@ -456,5 +538,264 @@ def run(binary):
             term.wait_for("=literal")
 
 
+def check_range_workbook(path, expected_locks):
+    with ZipFile(path) as book:
+        ns = {"s": SHEET_NS, "lock": LOCKS_NS}
+        sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        locks = {item.attrib["ref"] for item in sheet.findall(".//lock:range", ns)}
+        assert locks == expected_locks
+        styles = ET.fromstring(book.read("xl/styles.xml"))
+        for address, expected_edges in {
+            "A1": set(), "B1": {"right"}, "A2": {"bottom"}, "B2": {"bottom", "right"},
+        }.items():
+            cell = sheet.find(f".//s:c[@r='{address}']", ns)
+            style = styles.find("s:cellXfs", ns)[int(cell.attrib["s"])]
+            assert style.get("numFmtId") == "7"
+            assert style.find("s:alignment", ns).get("wrapText") == "1"
+            border = styles.find("s:borders", ns)[int(style.attrib["borderId"])]
+            hidden = {side for side in ("left", "right", "top", "bottom")
+                      if border.find(f"s:{side}/s:color", ns) is not None}
+            assert hidden == expected_edges
+        assert sheet.find(".//s:c[@r='C1']", ns).get("s") is None
+
+
+def run_ranges(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-ranges-") as directory:
+        root = Path(directory)
+        csv_path = root / "ranges.csv"
+        xlsx_path = root / "ranges.xlsx"
+        csv_path.write_text("101,202,303\n404,505,606\n707,808,909\n", encoding="utf-8")
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        shift_up, shift_down, shift_right, shift_left = (f"{ESC}[1;2{key}" for key in "ABCD")
+        with Terminal(binary, root, csv_path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
+            term.wait_for("Sheet 1")
+            column_a, header_y = term.position(" A ")
+            a1, b2 = (column_a + 1, header_y + 2), term.position("505")
+            term.send(shift_down * 14)
+            term.position("A1:A15")
+            term.position(" 15 ")
+            term.send(shift_up * 14)
+            term.position("A1 │")
+            choose_cell_action(term, a1, "Enable Word Wrap")
+            term.click_at(b2)
+            term.send(shift_up + shift_left)
+            term.position("A1:B2")
+            term.send(shift_right)
+            term.position("B1:B2")
+            term.send(shift_left)
+            term.click_at(b2, button=2)
+            term.position("A1:B2")
+            term.position("Disable Word Wrap")
+            term.click(" Enable Word Wrap ")
+            choose_cell_action(term, b2, "Hide Bottom Border")
+            choose_cell_action(term, a1, "Hide Right Border")
+            choose_cell_action(term, a1, "Format Cell...")
+            term.wait_for("Range A1:B2")
+            term.click(" Currency")
+            term.click("Apply")
+            choose_cell_action(term, a1, "Lock Range")
+            term.position("A1:B2 [Locked]")
+            term.click_at(a1)
+            term.send(f"blocked{ESC}[3~")
+            term.send(f"{ESC}[200~blocked{ESC}[201~")
+            term.position("A1 [Locked]")
+            term.position("$101.00")
+            choose_cell_action(term, a1, "Format Cell...")
+            assert all("Cell A1" not in row for row in term.rows)
+            term.send(ESC)
+            term.send("\x13")
+            term.click_at(term.wait_for("ranges.xlsx"))
+            term.send("\r")
+            term.wait_for("ranges.xlsx | XLSX")
+
+        check_range_workbook(xlsx_path, {"A1:B2"})
+        with Terminal(binary, root, xlsx_path, env) as term:
+            term.wait_for("ranges.xlsx | XLSX")
+            term.position("A1 [Locked]")
+            b2 = term.position("$505.00")
+            choose_cell_action(term, b2, "Unlock Cell")
+            term.send("510\r")
+            term.position("$510.00")
+            term.click_at(b2)
+            term.send(shift_up + shift_left)
+            term.position("A1:B2 [Partially locked]")
+            term.send("\x13")
+        check_range_workbook(xlsx_path, {"A1:B1", "A2"})
+        assert read_xlsx(xlsx_path)["Sheet 1"]["B2"] == ("n", "510")
+
+
+def run_merge(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-merge-") as directory:
+        root = Path(directory)
+        csv_path = root / "merge.csv"
+        xlsx_path = root / "merge.xlsx"
+        csv_path.write_text("Wide value spans columns,extra,other\n,covered,more\nkeep,,\n", encoding="utf-8")
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, csv_path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
+            term.wait_for("Sheet 1")
+            column_a, header_y = term.position(" A ")
+            a1, b2 = (column_a + 1, header_y + 2), term.position("covered")
+            term.send(mouse(0, b2) + mouse(32, a1))
+            term.position("A1:B2")
+            term.send(mouse(0, a1, "m"))
+            term.position("A1:B2")
+            choose_cell_action(term, a1, "Lock Range")
+            choose_cell_action(term, b2, "Merge Cells")
+            assert all("Merging keeps" not in row for row in term.rows)
+            term.send(ESC)
+            choose_cell_action(term, a1, "Unlock Range")
+            choose_cell_action(term, b2, "Merge Cells")
+            term.wait_for("Merging keeps the upper-left")
+            term.send("\r")
+            term.position("covered")
+            term.position("A1:B2")
+            choose_cell_action(term, a1, "Merge Cells")
+            term.wait_for("Merging keeps the upper-left")
+            term.send("\t\r")
+            assert "Wide value spans columns" in term.rows[a1[1] - 1]
+            assert all("covered" not in row for row in term.rows)
+            term.click_at((b2[0], a1[1] + 1))
+            term.position("A1:B2 │ Wide value spans columns")
+            term.send(f"{ESC}[C")
+            term.position("C1 │ other")
+            term.click_at(b2)
+            term.send("new wide content\r")
+            term.send("\x13")
+            term.click_at(term.wait_for("merge.xlsx"))
+            term.send("\r")
+            term.wait_for("merge.xlsx | XLSX")
+
+        ns = {"s": SHEET_NS}
+        with ZipFile(xlsx_path) as book:
+            worksheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+            assert worksheet.find("s:mergeCells/s:mergeCell", ns).get("ref") == "A1:B2"
+        assert read_xlsx(xlsx_path)["Sheet 1"] == {
+            "A1": ("inlineStr", "new wide content"), "C1": ("inlineStr", "other"),
+            "C2": ("inlineStr", "more"), "A3": ("inlineStr", "keep"),
+        }
+        with Terminal(binary, root, xlsx_path, env) as term:
+            term.wait_for("merge.xlsx | XLSX")
+            term.position("A1:B2 │ new wide content")
+            choose_cell_action(term, b2, "Unmerge Cells")
+            term.click_at(b2)
+            term.position("B2 │")
+            keep = term.position("keep")
+            column_b, header_y = term.position(" B ")
+            term.drag(keep, (column_b + 1, header_y + 6))
+            choose_cell_action(term, keep, "Merge Cells")
+            term.position("A3:B3 │ keep")
+            term.send("\x13")
+        with ZipFile(xlsx_path) as book:
+            worksheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+            assert [item.get("ref") for item in worksheet.findall("s:mergeCells/s:mergeCell", ns)] == ["A3:B3"]
+
+
+def run_fill(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-fill-") as directory:
+        root = Path(directory)
+        csv_path = root / "fill.csv"
+        xlsx_path = root / "fill.xlsx"
+        csv_path.write_text(
+            "007,I,Y,١,А\n,,,,\n,,,,\n,,,,1.5\n5,10,old,,\n9,6,,,\n20,,,,\n10,,,,\nい,あいうえお,,,\n",
+            encoding="utf-8",
+        )
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, csv_path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
+            term.wait_for("Sheet 1")
+            columns = {letter: term.position(f" {letter} ")[0] + 1 for letter in "ABCDE"}
+            _, header_y = term.position(" A ")
+
+            def point(column, row):
+                return columns[column], header_y + 2 * row
+
+            def fill(source, target):
+                term.click_at(point(*source))
+                term.drag(term.position("▪"), point(*target))
+
+            term.click_at(point("A", 1))
+            handle = term.position("▪")
+            term.send(mouse(0, handle) + mouse(32, point("A", 3)))
+            term.position("Fill A2:A3")
+            term.position("009")
+            term.send(ESC)
+            term.send(mouse(0, point("A", 3), "m"))
+            assert all("009" not in row for row in term.rows)
+            fill(("A", 1), ("A", 3))
+            term.position("009")
+
+            fill(("B", 1), ("B", 3))
+            term.wait_for("Roman Numerals → III")
+            term.position("Letters (Latin) → K")
+            term.click("Roman Numerals → III")
+            term.position(" III ")
+            fill(("C", 1), ("C", 3))
+            term.position(" AA ")
+            fill(("D", 1), ("D", 2))
+            term.position(" ٢ ")
+            fill(("E", 1), ("E", 2))
+            term.click_at(term.wait_for("Letters (Ukrainian) → Б"))
+            fill(("E", 4), ("E", 5))
+            term.position(" 2.5 ")
+
+            term.drag(point("A", 5), point("B", 5))
+            term.drag(term.position("▪"), point("D", 5))
+            term.wait_for("Replace 1 existing cell value?")
+            term.send("\r")
+            term.position(" old ")
+            term.drag(term.position("▪"), point("D", 5))
+            term.wait_for("Replace 1 existing cell value?")
+            term.send("\t\r")
+            term.position(" 20 ")
+            term.drag(point("A", 6), point("B", 6))
+            term.drag(term.position("▪"), point("D", 6))
+            term.position(" 0 ")
+
+            choose_cell_action(term, point("C", 7), "Lock Cell")
+            fill(("A", 7), ("C", 7))
+            term.wait_for("C7 (locked)")
+            term.drag(point("C", 8), point("D", 8))
+            choose_cell_action(term, point("C", 8), "Merge Cells")
+            fill(("A", 8), ("C", 8))
+            term.wait_for("C8 (merged)")
+
+            choose_cell_action(term, point("B", 9), "Use Cell as Fill Alphabet")
+            fill(("A", 9), ("A", 10))
+            term.position(" う ")
+            term.send("\x13")
+            term.click_at(term.wait_for("fill.xlsx"))
+            term.send("\r")
+            term.wait_for("fill.xlsx | XLSX")
+
+        cells = read_xlsx(xlsx_path)["Sheet 1"]
+        expected = {
+            "A2": ("inlineStr", "008"), "A3": ("inlineStr", "009"), "B2": ("inlineStr", "II"),
+            "B3": ("inlineStr", "III"), "C2": ("inlineStr", "Z"), "C3": ("inlineStr", "AA"),
+            "D2": ("inlineStr", "٢"), "E2": ("inlineStr", "Б"), "C5": ("n", "15"),
+            "D5": ("n", "20"), "E5": ("n", "2.5"), "C6": ("n", "3"), "D6": ("n", "0"),
+            "A10": ("inlineStr", "う"),
+        }
+        assert {address: cells[address] for address in expected} == expected
+        assert all(address not in cells for address in ("B7", "C7", "B8", "C8"))
+
+
 if __name__ == "__main__":
-    run(str(Path(sys.argv[1]).resolve()))
+    binary = str(Path(sys.argv[1]).resolve())
+    if sys.argv[2:] == ["ranges"]:
+        run_ranges(binary)
+        run_merge(binary)
+    elif sys.argv[2:] == ["fill"]:
+        run_fill(binary)
+    else:
+        run(binary)

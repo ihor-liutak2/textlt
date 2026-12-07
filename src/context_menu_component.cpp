@@ -13,16 +13,18 @@ ContextMenuComponent::ContextMenuComponent(
     const Theme& theme, Execute execute, bool popup_style)
     : theme_(theme), execute_(std::move(execute)), popup_style_(popup_style) {}
 
-void ContextMenuComponent::Open(int x, int y, std::vector<Item> items) {
+void ContextMenuComponent::Open(int x, int y, std::vector<Item> items, Execute execute) {
     Close();
     anchor_x_ = x;
     anchor_y_ = y;
     items_ = std::move(items);
+    open_execute_ = std::move(execute);
     MoveSelection(1);
 }
 
 void ContextMenuComponent::Close() {
     items_.clear();
+    open_execute_ = {};
     selected_ = -1;
     pressed_ = -1;
     first_row_ = 0;
@@ -50,8 +52,10 @@ void ContextMenuComponent::ExecuteSelected() {
     if (!IsEnabled(selected_)) return;
 
     const std::string command_id = items_[selected_].command_id;
+    auto execute = std::move(open_execute_);
     Close();
-    if (execute_) execute_(command_id);
+    if (execute) execute(command_id);
+    else if (execute_) execute_(command_id);
 }
 
 ftxui::Element ContextMenuComponent::OnRender() {

@@ -242,9 +242,36 @@ void TextltApp::InitializeCommands() {
     add("sheet.view_settings", "Spreadsheet View Settings", "Options", "",
         [this] { OpenSpreadsheetViewSettings(); });
     add("sheet.format_cell", "Format Cell...", "Spreadsheet", "", [this] { OpenSpreadsheetCellFormat(); });
+    add("sheet.merge_cells", "Merge Cells", "Spreadsheet", "", [this] { MergeSpreadsheetCells(); });
+    add("sheet.use_fill_alphabet", "Use Cell as Fill Alphabet", "Spreadsheet", "",
+        [this] { UseSelectedCellAsFillAlphabet(); });
+    add("sheet.unmerge_cells", "Unmerge Cells", "Spreadsheet", "", [this] {
+        if (auto sheet = ActiveSpreadsheet()) sheet->UnmergeSelection();
+    });
     add("sheet.copy", "Copy", "Spreadsheet", "", [this] { CopySpreadsheetCell(false); });
     add("sheet.cut", "Cut", "Spreadsheet", "", [this] { CopySpreadsheetCell(true); });
     add("sheet.paste", "Paste", "Spreadsheet", "", [this] { PasteSpreadsheetCell(); });
+    add("sheet.enable_wrap", "Enable Word Wrap", "Spreadsheet", "", [this] {
+        if (auto sheet = ActiveSpreadsheet()) sheet->SetSelectionWrap(true);
+    });
+    add("sheet.disable_wrap", "Disable Word Wrap", "Spreadsheet", "", [this] {
+        if (auto sheet = ActiveSpreadsheet()) sheet->SetSelectionWrap(false);
+    });
+    add("sheet.lock_selection", "Lock Selected Cells", "Spreadsheet", "", [this] {
+        if (auto sheet = ActiveSpreadsheet()) sheet->SetSelectionLocked(true);
+    });
+    add("sheet.unlock_selection", "Unlock Selected Cells", "Spreadsheet", "", [this] {
+        if (auto sheet = ActiveSpreadsheet()) sheet->SetSelectionLocked(false);
+    });
+    const auto add_border = [&](const char* command, const char* title, CellSide side) {
+        add(command, title, "Spreadsheet", "", [this, side] {
+            if (auto sheet = ActiveSpreadsheet()) sheet->ToggleSelectionBorder(side);
+        });
+    };
+    add_border("sheet.toggle_border_top", "Toggle Top Border", CellSide::Top);
+    add_border("sheet.toggle_border_bottom", "Toggle Bottom Border", CellSide::Bottom);
+    add_border("sheet.toggle_border_left", "Toggle Left Border", CellSide::Left);
+    add_border("sheet.toggle_border_right", "Toggle Right Border", CellSide::Right);
     add("distraction.open_options", "Distraction Mode", "Options", "", [this] { CommandDistractionOpenOptions(); });
     add("distraction.enter", "Enter Distraction Mode", "Options", "", [this] { CommandDistractionEnter(); });
     add("distraction.exit", "Exit Distraction Mode", "Options", "", [this] { CommandDistractionExit(); });
