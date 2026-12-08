@@ -140,6 +140,7 @@ void SpreadsheetComponent::SelectSheet(size_t index) {
     selection_drag_.reset();
     fill_drag_.reset();
     active_sheet_ = index;
+    axis_selection_.reset();
     viewport_ = {};
     active_sheet_id_ = CurrentSheet().Id();
     const auto cursor = CurrentSheet().cursor;

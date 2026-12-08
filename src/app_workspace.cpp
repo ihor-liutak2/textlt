@@ -492,6 +492,12 @@ ftxui::Element TextltApp::RenderEditorPane(size_t pane_index) {
         bgcolor(active ? theme.modal_selected_item_bg : theme.menu_background) |
         size(WIDTH, GREATER_THAN, 12);
 
+    if (spreadsheet) {
+        const auto& pane = spreadsheet_panes_[pane_index];
+        const bool cutting_here = axis_clipboard_ && axis_clipboard_->cut && axis_clipboard_->origin.lock() == doc &&
+            axis_clipboard_->sheet == pane->ActiveSheetId();
+        pane->SetPendingAxisCut(cutting_here ? std::optional(axis_clipboard_->range) : std::nullopt);
+    }
     Element body = (spreadsheet ? spreadsheet_panes_[pane_index]->Render()
                                 : editor_pane_components_[pane_index]->Render()) | flex;
     if (spreadsheet) {

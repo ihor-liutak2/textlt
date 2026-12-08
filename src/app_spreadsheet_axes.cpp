@@ -1,0 +1,335 @@
+#include "app.hpp"
+
+#include <algorithm>
+#include <iterator>
+#include <stdexcept>
+
+namespace textlt {
+namespace {
+
+constexpr size_t kMaxAxisHistory = 16;
+
+std::optional<std::string> ClipboardTsv(SheetAxisRange range, const SheetCells& cells) {
+    constexpr size_t max_fields = 100'000;
+    constexpr size_t max_bytes = 2 * 1024 * 1024;
+    size_t rows = range.axis == SheetAxis::Row ? range.count : 1;
+    size_t columns = range.axis == SheetAxis::Column ? range.count : 1;
+    for (const auto& [address, cell] : cells) {
+        rows = std::max(rows, address.row + 1);
+        columns = std::max(columns, address.column + 1);
+    }
+    if (rows > max_fields / columns) return {};
+    std::string text;
+    for (size_t row = 0; row < rows; ++row) {
+        if (row) text += '\n';
+        for (size_t column = 0; column < columns; ++column) {
+            if (column) text += '\t';
+            if (text.size() >= max_bytes) return {};
+            const auto found = cells.find({row, column});
+            if (found == cells.end()) continue;
+            const auto& value = found->second.text;
+            if (value.size() > max_bytes - text.size()) return {};
+            if (value.find_first_of("\t\r\n\"") == std::string::npos) {
+                text += value;
+            } else {
+                text += '"';
+                for (char character : value) {
+                    if (character == '"') text += '"';
+                    text += character;
+                }
+                text += '"';
+            }
+            if (text.size() >= max_bytes) return {};
+        }
+    }
+    return text;
+}
+
+std::string AxisLabel(SheetAxisRange range) {
+    const auto singular = range.axis == SheetAxis::Row ? "Row" : "Column";
+    return range.count == 1 ? singular : std::to_string(range.count) + " " + singular + "s";
+}
+
+} // namespace
+
+void TextltApp::OpenSpreadsheetAxisMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
+    SheetAxisRange range) {
+    const auto document = pane->BoundDocument();
+    const auto id = pane->ActiveSheetId();
+    const auto& workbook = *document->spreadsheet;
+    const auto can_edit = [&](SheetAxisRange target, SheetAxisEdit edit) {
+        return !document->read_only && workbook.CanEditAxis(id, target, edit);
+    };
+    const SheetAxisRange after{range.axis, range.first + range.count, range.count};
+    const auto label = AxisLabel(range);
+    const auto row = range.axis == SheetAxis::Row;
+    editor_context_menu_.Open(x, y, {
+        {"cut", "Cut " + label, can_edit(range, SheetAxisEdit::Replace)},
+        {"copy", "Copy " + label},
+        {"paste", row ? "Paste Row" : "Paste Column", !document->read_only},
+        {},
+        {"before", "Insert " + label + (row ? " Above" : " Left"), can_edit(range, SheetAxisEdit::Insert)},
+        {"after", "Insert " + label + (row ? " Below" : " Right"), can_edit(after, SheetAxisEdit::Insert)},
+        {"delete", "Delete " + label, can_edit(range, SheetAxisEdit::Delete)},
+    }, [this, target = std::weak_ptr<DocumentSession>(document), id, range, after](const std::string& action) {
+        const auto current = target.lock();
+        if (!current || !current->spreadsheet) return;
+        if (action == "copy" || action == "cut") CopySpreadsheetAxis(current, id, range, action == "cut");
+        else if (action == "paste") PasteSpreadsheetAxis(current, id, range);
+        else if (action == "delete") EditSpreadsheetAxis(current, id, range, SheetAxisEdit::Delete);
+        else EditSpreadsheetAxis(current, id, action == "before" ? range : after, SheetAxisEdit::Insert);
+    });
+}
+
+void TextltApp::CopySpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t id,
+    SheetAxisRange range, bool cut) {
+    CommitSpreadsheetEdits(document.get());
+    const auto& book = *document->spreadsheet;
+    const auto index = book.FindSheet(id);
+    if (!index || !range.Valid() || (cut && (document->read_only || !book.CanEditAxis(id, range, SheetAxisEdit::Replace)))) return;
+    auto cells = book.At(*index).CopyAxisCells(range);
+    auto tsv = ClipboardTsv(range, cells);
+    if (tsv && !clipboard_controller_.WriteText(*tsv)) tsv.reset();
+    ++axis_clipboard_generation_;
+    axis_clipboard_ = AxisClipboard{range, std::move(cells), document, id, book.date1904, cut, std::move(tsv)};
+    active_action_ = cut ? "Cut ready to paste" : "Copied " + AxisLabel(range);
+}
+
+void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t id,
+    SheetAxisRange header, std::optional<std::string> supplied) {
+    if (document->read_only) return;
+    using Clip = AxisClipboard;
+    const auto clipboard = axis_clipboard_;
+    const auto paste = [this, destination = std::weak_ptr<DocumentSession>(document), id, header, clipboard,
+        generation = axis_clipboard_generation_, explicit_external = supplied.has_value()]
+        (std::optional<std::string> external) {
+        try {
+            if (generation != axis_clipboard_generation_) return;
+            const auto target = destination.lock();
+            if (!target || !target->spreadsheet || target->read_only) return;
+            CommitSpreadsheetEdits(target.get());
+            auto& book = *target->spreadsheet;
+            const auto index = book.FindSheet(id);
+            if (!index) return;
+            const bool internal = !explicit_external && clipboard && (!external || clipboard->published == external);
+            std::optional<Clip> parsed;
+            std::optional<CellRange> external_bounds;
+            if (!internal && external && !external->empty()) {
+                auto sheet = CsvCodec::DecodeClipboardTsv(*external);
+                const auto count = header.axis == SheetAxis::Row ? sheet.RowCount() : sheet.ColumnCount();
+                if (count) {
+                    const auto top = header.Offset({}, header.first);
+                    external_bounds.emplace(top, CellAddress{top.row + sheet.RowCount() - 1,
+                        top.column + sheet.ColumnCount() - 1});
+                    parsed = Clip{{header.axis, 0, count}, sheet.Cells(), {}, 0, book.date1904, false, {}};
+                }
+            }
+            const auto* payload = internal ? &*clipboard : parsed ? &*parsed : nullptr;
+            if (!payload) throw std::runtime_error("Clipboard has no rows or columns.");
+            if (payload->range.axis != header.axis) {
+                throw std::runtime_error("Paste copied rows on a row header or copied columns on a column header.");
+            }
+            if (payload->date1904 != book.date1904) {
+                throw std::runtime_error("The workbooks use different Excel date systems.");
+            }
+            const SheetAxisRange range{header.axis, header.first, payload->range.count};
+            if (!range.Valid()) throw std::runtime_error("The destination exceeds worksheet limits.");
+            const auto bounds = external_bounds.value_or(range.Cells());
+            if (!book.CanReplaceCells(id, bounds)) {
+                throw std::runtime_error("The destination includes protected cells or exceeds worksheet limits.");
+            }
+
+            AxisTransaction changes;
+            const auto& current = book.At(*index);
+            AxisChange target_change{target, current, current, {bounds}, book.date1904};
+            if (payload->cut) {
+                const auto origin = payload->origin.lock();
+                if (!origin || origin->read_only || !origin->spreadsheet) {
+                    throw std::runtime_error("The cut source is unavailable. Copy the cells again.");
+                }
+                CommitSpreadsheetEdits(origin.get());
+                auto& source_book = *origin->spreadsheet;
+                const auto source_index = source_book.FindSheet(payload->sheet);
+                if (!source_index || !source_book.CanEditAxis(payload->sheet, payload->range, SheetAxisEdit::Replace) ||
+                    source_book.At(*source_index).CopyAxisCells(payload->range) != payload->cells) {
+                    throw std::runtime_error("The cut source changed. Cut or copy the cells again.");
+                }
+                if (origin == target && payload->sheet == id) {
+                    target_change.after.ReplaceAxisCells(payload->range, {});
+                    target_change.edits.emplace_back(payload->range.Cells());
+                } else {
+                    const auto& source = source_book.At(*source_index);
+                    changes.push_back({origin, source, source, {payload->range.Cells()}, source_book.date1904});
+                    changes.back().after.ReplaceAxisCells(payload->range, {});
+                }
+            }
+            if (parsed) {
+                SheetCells destination_cells;
+                for (const auto& [address, cell] : payload->cells) {
+                    destination_cells.emplace(range.Offset(address, range.first + range.Position(address)), cell);
+                }
+                target_change.after.ReplaceCells(bounds, destination_cells);
+            } else {
+                target_change.after.ReplaceAxisCells(range, payload->cells);
+            }
+            changes.push_back(std::move(target_change));
+            CommitAxisTransaction(std::move(changes));
+            if (internal && payload->cut) {
+                axis_clipboard_->cut = false;
+                ++axis_clipboard_generation_;
+            } else if (!internal && axis_clipboard_) {
+                axis_clipboard_.reset();
+                ++axis_clipboard_generation_;
+            }
+            active_action_ = "Pasted " + AxisLabel(range);
+        } catch (const std::exception& error) {
+            NotifyWarning(error.what());
+        }
+        screen_.PostEvent(ftxui::Event::Custom);
+    };
+    if (supplied) paste(std::move(supplied));
+    else if (clipboard && !clipboard->published) paste(std::nullopt);
+    else clipboard_controller_.ReadText(paste);
+}
+
+void TextltApp::EditSpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t id,
+    SheetAxisRange range, SheetAxisEdit edit) {
+    if (document->read_only || !document->spreadsheet) return;
+    CommitSpreadsheetEdits(document.get());
+    auto& book = *document->spreadsheet;
+    const auto index = book.FindSheet(id);
+    if (!index || !book.CanEditAxis(id, range, edit)) {
+        NotifyWarning("This row or column edit would affect protected cells, pivot references, or worksheet limits.");
+        return;
+    }
+    try {
+        const auto& current = book.At(*index);
+        AxisChange change{document, current, current, {}, book.date1904};
+        if (edit == SheetAxisEdit::Replace) {
+            change.edits.emplace_back(range.Cells());
+            change.after.ReplaceAxisCells(range, {});
+        } else {
+            change.edits.emplace_back(SheetAxisShift{range, edit});
+            change.after.ShiftAxis(range, edit);
+        }
+        AxisTransaction changes;
+        changes.push_back(std::move(change));
+        CommitAxisTransaction(std::move(changes));
+        if (edit != SheetAxisEdit::Replace && axis_clipboard_ && axis_clipboard_->cut &&
+            axis_clipboard_->origin.lock() == document && axis_clipboard_->sheet == id) {
+            axis_clipboard_->cut = false;
+            ++axis_clipboard_generation_;
+        }
+        active_action_ = (edit == SheetAxisEdit::Insert ? "Inserted " : edit == SheetAxisEdit::Delete ? "Deleted " : "Cleared ") +
+            AxisLabel(range);
+    } catch (const std::exception& error) {
+        NotifyWarning(error.what());
+    }
+}
+
+void TextltApp::CommitAxisTransaction(AxisTransaction transaction) {
+    axis_undo_.push_back(std::move(transaction));
+    try {
+        if (!ApplyAxisTransaction(axis_undo_.back(), false)) {
+            throw std::runtime_error("The affected worksheets changed before the edit could be applied.");
+        }
+    } catch (...) {
+        axis_undo_.pop_back();
+        throw;
+    }
+    axis_redo_.clear();
+    if (axis_undo_.size() > kMaxAxisHistory) axis_undo_.erase(axis_undo_.begin());
+}
+
+bool TextltApp::ApplyAxisTransaction(const AxisTransaction& transaction, bool undo) {
+    struct Pending {
+        std::shared_ptr<DocumentSession> document;
+        size_t index;
+        Sheet replacement;
+    };
+    std::vector<Pending> pending;
+    pending.reserve(transaction.size());
+    for (const auto& change : transaction) {
+        const auto document = change.document.lock();
+        if (!document || document->read_only || !document->spreadsheet) return false;
+        auto& book = *document->spreadsheet;
+        const auto& expected = undo ? change.after : change.before;
+        const auto index = book.FindSheet(expected.Id());
+        if (!index || book.date1904 != change.date1904) return false;
+        for (const auto& edit : change.edits) {
+            if (const auto* rectangle = std::get_if<CellRange>(&edit)) {
+                if (!book.CanReplaceCells(expected.Id(), *rectangle)) return false;
+            } else {
+                const auto& shift = std::get<SheetAxisShift>(edit);
+                auto guard = shift.edit;
+                if (undo) guard = guard == SheetAxisEdit::Insert ? SheetAxisEdit::Delete : SheetAxisEdit::Insert;
+                if (!book.CanEditAxis(expected.Id(), shift.range, guard)) return false;
+            }
+        }
+        auto replacement = book.At(*index);
+        if (!replacement.RestoreAxisSnapshot(expected, undo ? change.before : change.after, change.edits)) return false;
+        pending.push_back({document, *index, std::move(replacement)});
+    }
+
+    for (size_t index = 0; index < pending.size(); ++index) {
+        auto& item = pending[index];
+        auto& book = *item.document->spreadsheet;
+        auto& sheet = book.At(item.index);
+        item.replacement.cursor = sheet.cursor;
+        item.replacement.dirty = true;
+        sheet = std::move(item.replacement);
+        item.document->is_dirty = true;
+        for (const auto& edit : transaction[index].edits) {
+            const auto* rectangle = std::get_if<CellRange>(&edit);
+            book.MarkPivotSourceChanged(sheet.Id(), rectangle ? *rectangle : std::get<SheetAxisShift>(edit).range.Cells());
+        }
+        for (const auto& pane : spreadsheet_panes_) {
+            if (pane->Edits(item.document.get()) && pane->ActiveSheetId() == sheet.Id()) pane->UpdateAfterAxisEdit();
+        }
+    }
+    return true;
+}
+
+void TextltApp::UndoSpreadsheetAxis(bool redo) {
+    const auto pane = ActiveSpreadsheet();
+    if (!pane) return;
+    const auto active = pane->BoundDocument();
+    if (active->read_only) return;
+    auto& from = redo ? axis_redo_ : axis_undo_;
+    auto& to = redo ? axis_undo_ : axis_redo_;
+    const auto involves_active = [&](const auto& transaction) {
+        return std::any_of(transaction.begin(), transaction.end(), [&](const auto& change) {
+            return change.document.lock() == active;
+        });
+    };
+    bool skipped = false;
+    try {
+        for (;;) {
+            const auto match = std::find_if(from.rbegin(), from.rend(), involves_active);
+            if (match == from.rend()) break;
+            for (const auto& change : *match) {
+                if (const auto document = change.document.lock()) CommitSpreadsheetEdits(document.get());
+            }
+            to.push_back(*match);
+            bool applied;
+            try {
+                applied = ApplyAxisTransaction(to.back(), !redo);
+            } catch (...) {
+                to.pop_back();
+                throw;
+            }
+            from.erase(std::prev(match.base()));
+            if (applied) {
+                active_action_ = redo ? "Redid row or column edit" : "Undid row or column edit";
+                break;
+            }
+            to.pop_back();
+            skipped = true;
+        }
+    } catch (const std::exception& error) {
+        NotifyWarning(error.what());
+    }
+    if (skipped) NotifyWarning("Skipped row or column history that conflicts with worksheet changes.");
+}
+
+} // namespace textlt

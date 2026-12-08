@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "sheet/cell_number_format.hpp"
@@ -61,6 +62,28 @@ private:
     CellAddress last_;
 };
 
+enum class SheetAxis { Row, Column };
+enum class SheetAxisEdit { Replace, Insert, Delete };
+
+struct SheetAxisRange {
+    SheetAxis axis;
+    size_t first;
+    size_t count = 1;
+
+    size_t Limit() const;
+    bool Valid() const { return count && first < Limit() && count <= Limit() - first; }
+    CellRange Cells() const;
+    CellAddress Offset(CellAddress address, size_t position) const;
+    size_t Position(CellAddress address) const { return axis == SheetAxis::Row ? address.row : address.column; }
+};
+
+struct SheetAxisShift {
+    SheetAxisRange range;
+    SheetAxisEdit edit;
+};
+
+using SheetEditScope = std::variant<CellRange, SheetAxisShift>;
+
 struct CellLayout {
     using HiddenBorders = std::array<bool, 4>;
 
@@ -81,7 +104,13 @@ struct Cell {
     Kind kind = Kind::Text;
     NumberFormat format{};
     CellLayout layout{};
+
+    bool operator==(const Cell& other) const {
+        return text == other.text && kind == other.kind && format == other.format && layout == other.layout;
+    }
 };
+
+using SheetCells = std::map<CellAddress, Cell>;
 
 class SheetAxisSizes {
 public:
@@ -92,6 +121,7 @@ public:
     bool Set(size_t index, int size);
     double FileSizeAt(size_t index) const;
     void SetFileSize(size_t index, double size);
+    void ClearFileSize(size_t index) { overrides_.erase(index); }
     double DefaultFileSize() const { return default_size_; }
     void SetDefaultFileSize(double size);
     const std::map<size_t, double>& Overrides() const { return overrides_; }
@@ -131,6 +161,12 @@ public:
     bool UnmergeCells(const CellRange& range);
     bool LoadMergedRange(const CellRange& range);
     void LoadCell(CellAddress address, Cell cell);
+    SheetCells CopyAxisCells(SheetAxisRange range) const;
+    void ReplaceCells(const CellRange& range, const SheetCells& cells);
+    void ReplaceAxisCells(SheetAxisRange range, const SheetCells& cells);
+    void ShiftAxis(SheetAxisRange range, SheetAxisEdit edit);
+    bool RestoreAxisSnapshot(const Sheet& expected, const Sheet& replacement,
+        const std::vector<SheetEditScope>& edits);
     static constexpr size_t kMaxRows = 1'048'576;
     static constexpr size_t kMaxColumns = 16'384;
     static constexpr int kMaxRowHeight = 27;
@@ -150,6 +186,8 @@ public:
 
 private:
     friend class SpreadsheetSession;
+    void UpdateCellExtents();
+    SheetCells CellsIn(const CellRange& range) const;
     uint64_t id_ = 0;
     std::map<CellAddress, Cell> cells_;
     std::vector<CellRange> locked_ranges_;
@@ -187,6 +225,8 @@ public:
     const Sheet& At(size_t index) const { return sheets_.at(index); }
     size_t SheetCount() const { return sheets_.size(); }
     std::optional<size_t> FindSheet(uint64_t id) const;
+    bool CanReplaceCells(uint64_t sheet, const CellRange& range) const;
+    bool CanEditAxis(uint64_t sheet, SheetAxisRange range, SheetAxisEdit edit) const;
     bool HasPivotOutput(uint64_t sheet, const CellRange& range) const;
     bool SheetUsedByPivot(uint64_t sheet) const;
     bool PreservesOriginalXlsx() const;
@@ -219,6 +259,7 @@ struct SpreadsheetViewOptions {
 class CsvCodec {
 public:
     static Sheet Decode(std::string_view input);
+    static Sheet DecodeClipboardTsv(std::string_view input);
 };
 
 } // namespace textlt

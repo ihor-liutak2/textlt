@@ -368,6 +368,8 @@ add_executable(textlt
   src/theme.cpp
   src/file_manager.cpp
   src/sheet/spreadsheet_session.cpp
+  src/sheet/spreadsheet_axes.cpp
+  src/app_spreadsheet_axes.cpp
   src/sheet/cell_fill_series.cpp
   src/sheet/cell_number_format.cpp
   src/sheet/xlsx_codec.cpp
@@ -1025,6 +1027,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_axis_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_axis_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_axis_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_pivot_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)

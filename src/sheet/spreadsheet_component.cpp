@@ -115,6 +115,7 @@ void SpreadsheetComponent::BeginEdit() {
         document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell) ||
         (document_->spreadsheet->PreservesOriginalXlsx() &&
             document_->spreadsheet->HasOriginalFormula(active_sheet_id_, cell))) return;
+    axis_selection_.reset();
     viewport_.anchor = viewport_.selected;
     viewport_.follow_selection = true;
     draft_ = SelectedCellText();
@@ -177,7 +178,7 @@ bool SpreadsheetComponent::OnEvent(Event event) {
     else if (event == Event::PageUp) MoveSelection(-static_cast<int>(viewport_.visible_rows), 0);
     else if (event == Event::PageDown) MoveSelection(static_cast<int>(viewport_.visible_rows), 0);
     else if (event == Event::Return) BeginEdit();
-    else if (event == Event::Escape && HasCellRange()) MoveSelection(0, 0);
+    else if (event == Event::Escape && (axis_selection_ || HasCellRange())) MoveSelection(0, 0);
     else if (event == Event::Delete && !document_->read_only) {
         ClearSelectedCell();
     } else if (event.is_character() && !document_->read_only) {

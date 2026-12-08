@@ -380,7 +380,11 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
             if (!app_.find_panel_focus_) {
                 app_.FocusEditor();
                 if (auto sheet = app_.ActiveSpreadsheet()) {
-                    sheet->PasteText(*text);
+                    if (const auto headers = sheet->AxisSelection()) {
+                        app_.PasteSpreadsheetAxis(sheet->BoundDocument(), sheet->ActiveSheetId(), *headers, *text);
+                    } else {
+                        sheet->PasteText(*text);
+                    }
                 } else {
                     auto editor = std::static_pointer_cast<EditorComponent>(app_.text_editor_);
                     app_.active_action_ = ClipboardController::PasteIntoEditor(*editor, *text).message;
@@ -496,7 +500,17 @@ bool AppEventDispatcher::HandleEditorEvent(const ftxui::Event& event) {
         return false;
     }
 
-    if (auto sheet = app_.ActiveSpreadsheet()) return sheet->OnEvent(event);
+    if (auto sheet = app_.ActiveSpreadsheet()) {
+        if (const auto headers = sheet->AxisSelection()) {
+            const auto document = sheet->BoundDocument();
+            const auto id = sheet->ActiveSheetId();
+            if (event == ftxui::Event::Delete) {
+                app_.EditSpreadsheetAxis(document, id, *headers, SheetAxisEdit::Replace);
+                return true;
+            }
+        }
+        return sheet->OnEvent(event);
+    }
 
     if (app_.RunTextShortcut(event)) {
         return true;

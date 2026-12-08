@@ -37,6 +37,16 @@ bool SpreadsheetComponent::HasCellRange() const {
 }
 
 void SpreadsheetComponent::MoveSelection(int rows, int columns, bool extend) {
+    if (extend && axis_selection_) {
+        auto header = *axis_selection_;
+        const int delta = header.axis == SheetAxis::Row ? rows : columns;
+        if (delta) {
+            header.first = std::min(Shift(header.Position(viewport_.selected), delta), header.Limit() - 1);
+            SelectAxisHeader(header, true, false);
+            return;
+        }
+    }
+    axis_selection_.reset();
     auto& address = viewport_.selected;
     if (const auto* merged = CurrentSheet().MergedRangeAt(address)) {
         if (rows != 0) address.row = rows < 0 ? merged->First().row : merged->Last().row;
@@ -58,7 +68,7 @@ NumberFormat SpreadsheetComponent::SelectedCellFormat() {
 }
 
 bool SpreadsheetComponent::CanEditSelection() {
-    if (!document_ || document_->read_only) return false;
+    if (!document_ || document_->read_only || axis_selection_) return false;
     const auto selection = Selection();
     const auto& workbook = *document_->spreadsheet;
     return !CurrentSheet().HasLockedCells(selection) &&

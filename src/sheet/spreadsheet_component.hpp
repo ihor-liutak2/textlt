@@ -44,6 +44,11 @@ public:
     void CommitEdit();
     void PasteText(std::string text);
     bool SelectContextCellAt(int x, int y);
+    std::optional<SheetAxisRange> AxisHeaderAt(int x, int y) const;
+    void SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection);
+    std::optional<SheetAxisRange> AxisSelection() const { return axis_selection_; }
+    void UpdateAfterAxisEdit();
+    void SetPendingAxisCut(std::optional<SheetAxisRange> cut) { pending_axis_cut_ = cut; }
     std::optional<size_t> SheetTabAt(int x, int y) const;
     void SelectSheet(size_t index);
     bool HasCellRange() const;
@@ -131,6 +136,7 @@ private:
     ftxui::Element RenderGrid();
     ftxui::Element RenderSheetTabs();
     static std::string ColumnLabel(size_t column);
+    static std::string AxisAddress(SheetAxisRange axis);
     static std::string CellLabel(CellAddress address);
     static std::string DisplayText(std::string_view value, int width);
     static std::vector<std::string> CellLines(std::string_view value, int width, int height, bool wrap);
@@ -159,6 +165,9 @@ private:
     std::string fill_alphabet_;
     std::shared_ptr<DocumentSession> document_;
     Viewport viewport_;
+    std::optional<SheetAxisRange> axis_selection_;
+    std::optional<SheetAxisRange> pending_axis_cut_;
+    size_t axis_anchor_ = 0;
     ftxui::Component input_;
     std::string draft_;
     std::string original_;

@@ -263,6 +263,15 @@ private:
     std::shared_ptr<SpreadsheetComponent> ActiveSpreadsheet() const;
     void FocusActiveDocumentPane();
     void CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
+    void OpenSpreadsheetAxisMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
+        SheetAxisRange range);
+    void CopySpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t sheet,
+        SheetAxisRange range, bool cut);
+    void PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t sheet,
+        SheetAxisRange header, std::optional<std::string> supplied = {});
+    void EditSpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t sheet,
+        SheetAxisRange range, SheetAxisEdit edit);
+    void UndoSpreadsheetAxis(bool redo);
     void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         size_t index);
     void OpenPivotTable();
@@ -637,6 +646,29 @@ private:
         Sheet sheet;
         bool date1904;
     };
+    struct AxisClipboard {
+        SheetAxisRange range;
+        SheetCells cells;
+        std::weak_ptr<DocumentSession> origin;
+        uint64_t sheet;
+        bool date1904;
+        bool cut;
+        std::optional<std::string> published;
+    };
+    struct AxisChange {
+        std::weak_ptr<DocumentSession> document;
+        Sheet before;
+        Sheet after;
+        std::vector<SheetEditScope> edits;
+        bool date1904;
+    };
+    using AxisTransaction = std::vector<AxisChange>;
+    void CommitAxisTransaction(AxisTransaction transaction);
+    bool ApplyAxisTransaction(const AxisTransaction& transaction, bool undo);
+    std::optional<AxisClipboard> axis_clipboard_;
+    uint64_t axis_clipboard_generation_ = 0;
+    std::vector<AxisTransaction> axis_undo_;
+    std::vector<AxisTransaction> axis_redo_;
     std::optional<CopiedSheet> copied_sheet_;
     std::function<void()> pending_spreadsheet_change_;
     std::string spreadsheet_confirmation_title_;

@@ -86,11 +86,17 @@ private:
         view.visible_rows = VisibleCount(rows);
         view.visible_columns = VisibleCount(columns);
 
+        const auto primary_axis = component.axis_selection_;
+        const auto selected_axis = [&](SheetAxis axis, size_t position) {
+            return primary_axis && primary_axis->axis == axis && position >= primary_axis->first &&
+                position < primary_axis->first + primary_axis->count;
+        };
         const int gutter_width = std::min(kRowLabelWidth, BoxWidth(grid));
         AddCell(grid.x_min, grid.y_min, gutter_width, "", true, false, true, component.options_.vertical_gridlines);
         for (const auto& column : columns) {
             AddCell(column.first, grid.y_min, column.last - column.first + 1,
-                ColumnLabel(column.index), true, component.compact_grid_ && column.index == view.selected.column,
+                ColumnLabel(column.index), true, selected_axis(SheetAxis::Column, column.index) ||
+                    (!primary_axis && component.compact_grid_ && column.index == view.selected.column),
                 column.complete, component.options_.vertical_gridlines);
         }
         if (row_gap && grid.y_min < grid.y_max) AddRule(grid, grid.y_min + 1, gutter_width, std::nullopt);
@@ -101,7 +107,8 @@ private:
                 : VerticalBorder(row.index, columns.front().index, CellSide::Left);
             for (int y = row.first; y <= row.last; ++y) {
                 AddCell(grid.x_min, y, gutter_width, y == row.first ? std::to_string(row.index + 1) : "",
-                    true, component.compact_grid_ && row.index == view.selected.row, true, left);
+                    true, selected_axis(SheetAxis::Row, row.index) ||
+                        (!primary_axis && component.compact_grid_ && row.index == view.selected.row), true, left);
             }
             for (const auto& column : columns) {
                 const CellAddress address{row.index, column.index};
@@ -132,7 +139,8 @@ private:
                     formatted->insert(formatted->front() == '$' ? 1 : 0, static_cast<size_t>(padding), ' ');
                 }
                 const std::string_view value = formatted ? *formatted : cell.text;
-                const bool selected = selection.Contains(address);
+                const bool selected = primary_axis ? selected_axis(primary_axis->axis, primary_axis->Position(address))
+                    : selection.Contains(address);
                 const bool active_in_range = !selection.IsSingleCell() && address == view.selected;
                 if (!cell.layout.wrap && row_height(row.index) == 1) {
                     auto label = DisplayText(value, text_width);
@@ -154,7 +162,7 @@ private:
             if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width, row.index);
         }
         for (const auto& merged : sheet.MergedRanges()) AddMergedCell(merged, selection);
-        if (!component.editing_ && !fill && !component.document_->read_only) AddFillHandle(selection);
+        if (!primary_axis && !component.editing_ && !fill && !component.document_->read_only) AddFillHandle(selection);
 
         view.scroll_rows = std::min(Sheet::kMaxRows, std::max({view.scroll_rows, sheet.RowCount(),
             sheet.row_heights.Extent(), view.selected.row + 1, view.first_row + view.visible_rows,

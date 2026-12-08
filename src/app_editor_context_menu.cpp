@@ -27,7 +27,8 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
         if (document_pane_kinds_[pane] == 1) {
             const auto& sheet = spreadsheet_panes_[pane];
             const auto tab = sheet->SheetTabAt(x, y);
-            if (!tab && !sheet->SelectContextCellAt(x, y)) continue;
+            const auto header = tab ? std::nullopt : sheet->AxisHeaderAt(x, y);
+            if (!tab && !header && !sheet->SelectContextCellAt(x, y)) continue;
             SetActiveEditorPane(pane);
             if (find_panel_focus_) {
                 find_panel_focus_ = false;
@@ -35,6 +36,11 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
             }
             if (tab) {
                 OpenSpreadsheetTabContextMenu(x, y, sheet, *tab);
+                return true;
+            }
+            if (header) {
+                sheet->SelectAxisHeader(*header, false, true);
+                OpenSpreadsheetAxisMenu(x, y, sheet, *sheet->AxisSelection());
                 return true;
             }
             using State = SpreadsheetComponent::SelectionState;
@@ -315,19 +321,31 @@ bool TextltApp::HandleSpreadsheetConfirmationEvent(ftxui::Event event) {
 void TextltApp::CopySpreadsheetCell(bool cut) {
     const auto sheet = ActiveSpreadsheet();
     const auto document = ActiveSessionPtr();
-    if (!sheet || !document || sheet->HasCellRange() || (cut && !sheet->CanEditSelection())) return;
+    if (!sheet || !document) return;
+    if (const auto headers = sheet->AxisSelection()) {
+        CopySpreadsheetAxis(document, sheet->ActiveSheetId(), *headers, cut);
+        return;
+    }
+    if (sheet->HasCellRange() || (cut && !sheet->CanEditSelection())) return;
     CommitSpreadsheetEdits(document.get());
     if (!clipboard_controller_.WriteText(sheet->SelectedCellText())) {
         NotifyError(ClipboardController::kWriteFailed);
         return;
     }
+    axis_clipboard_.reset();
+    ++axis_clipboard_generation_;
     if (cut) sheet->ClearSelectedCell();
 }
 
 void TextltApp::PasteSpreadsheetCell() {
     const auto sheet = ActiveSpreadsheet();
     const auto document = ActiveSessionPtr();
-    if (!sheet || !document || sheet->HasCellRange() || !sheet->CanEditSelection()) return;
+    if (!sheet || !document) return;
+    if (const auto headers = sheet->AxisSelection()) {
+        PasteSpreadsheetAxis(document, sheet->ActiveSheetId(), *headers);
+        return;
+    }
+    if (sheet->HasCellRange() || !sheet->CanEditSelection()) return;
     CommitSpreadsheetEdits(document.get());
     clipboard_controller_.ReadText([this, paste = sheet->CellPasteTarget()](std::optional<std::string> text) {
         if (text && !text->empty()) {

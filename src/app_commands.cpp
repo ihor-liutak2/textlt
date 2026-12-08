@@ -446,6 +446,28 @@ bool TextltApp::RunCommand(const std::string& command_id) {
         }
     }
 
+    if (workspace_mode_ == WorkspaceMode::Documents) {
+        if (const auto sheet = ActiveSpreadsheet()) {
+            if (command_id == "edit.undo" || command_id == "edit.redo") {
+                CloseDropdown();
+                UndoSpreadsheetAxis(command_id == "edit.redo");
+                return true;
+            }
+            if (sheet->AxisSelection()) {
+                if (command_id == "edit.copy" || command_id == "edit.cut") {
+                    CloseDropdown();
+                    CopySpreadsheetCell(command_id == "edit.cut");
+                    return true;
+                }
+                if (command_id == "edit.paste") {
+                    CloseDropdown();
+                    PasteSpreadsheetCell();
+                    return true;
+                }
+            }
+        }
+    }
+
     if (workspace_mode_ == WorkspaceMode::Documents && ActiveSpreadsheet() &&
         command_id != "edit.paste" &&
         (command_id.rfind("edit.", 0) == 0 || command_id.rfind("editor.", 0) == 0 ||

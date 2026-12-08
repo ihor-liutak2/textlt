@@ -481,7 +481,17 @@ void SpreadsheetSession::MarkSaved() {
     for (auto& sheet : sheets_) sheet.dirty = false;
 }
 
-Sheet CsvCodec::Decode(std::string_view input) {
+namespace {
+
+enum class DelimitedFormat { Csv, ClipboardTsv, LiteralTsv };
+
+class DelimitedSyntaxError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+Sheet DecodeDelimited(std::string_view input, DelimitedFormat format) {
+    const char delimiter = format == DelimitedFormat::Csv ? ',' : '\t';
     Sheet result;
     if (input.substr(0, kBom.size()) == kBom) input.remove_prefix(kBom.size());
 
@@ -502,7 +512,7 @@ Sheet CsvCodec::Decode(std::string_view input) {
         address.column = 0;
     };
     auto fail = [&](const char* reason) {
-        throw std::runtime_error("Invalid CSV in record " +
+        throw DelimitedSyntaxError("Invalid CSV in record " +
             std::to_string(address.row + 1) + ", field " +
             std::to_string(address.column + 1) + ": " + reason);
     };
@@ -518,14 +528,15 @@ Sheet CsvCodec::Decode(std::string_view input) {
             } else {
                 state = State::Closed;
             }
-        } else if (character == ',') {
+        } else if (character == delimiter) {
             finish_field();
         } else if (character == '\r' || character == '\n') {
             if (character == '\r' && index + 1 < input.size() && input[index + 1] == '\n') ++index;
             finish_row();
         } else if (state == State::Closed) {
             fail("unexpected character after closing quote");
-        } else if (character == '"') {
+        } else if (character == '"' && format != DelimitedFormat::LiteralTsv &&
+            (state == State::Start || format == DelimitedFormat::Csv)) {
             if (state != State::Start) fail("unexpected quote in unquoted field");
             state = State::Quoted;
         } else {
@@ -536,6 +547,23 @@ Sheet CsvCodec::Decode(std::string_view input) {
     if (state == State::Quoted) fail("unterminated quoted field");
     if (state != State::Start || address.column != 0) finish_row();
     return result;
+}
+
+} // namespace
+
+Sheet CsvCodec::Decode(std::string_view input) {
+    return DecodeDelimited(input, DelimitedFormat::Csv);
+}
+
+Sheet CsvCodec::DecodeClipboardTsv(std::string_view input) {
+    if (input.find_first_of("\t\r\n") != std::string_view::npos) {
+        try {
+            return DecodeDelimited(input, DelimitedFormat::ClipboardTsv);
+        } catch (const DelimitedSyntaxError&) {
+            // Clipboard text can include literal quotes at the start of a field.
+        }
+    }
+    return DecodeDelimited(input, DelimitedFormat::LiteralTsv);
 }
 
 } // namespace textlt

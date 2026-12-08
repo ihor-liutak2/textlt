@@ -130,6 +130,13 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
         return true;
     }
 
+    if (mouse.shift) {
+        if (const auto header = AxisHeaderAt(mouse.x, mouse.y)) {
+            SelectAxisHeader(*header, true, false);
+            return true;
+        }
+    }
+
     if (SelectGridPosition(mouse.x, mouse.y, false) &&
         mouse.x >= grid_box_.x_min + kRowLabelWidth && mouse.y > grid_box_.y_min) {
         selection_drag_ = CaptureMouse(event);
@@ -184,6 +191,7 @@ bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
     if (!column_header && row == grid_rows_.end()) return false;
 
     CommitEdit();
+    axis_selection_.reset();
     auto address = viewport_.selected;
     if (row != grid_rows_.end()) address.row = row->index;
     if (column != grid_columns_.end()) address.column = column->index;
@@ -192,6 +200,38 @@ bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
     viewport_.follow_selection = true;
     CurrentSheet().cursor = viewport_.selected;
     return true;
+}
+
+std::optional<SheetAxisRange> SpreadsheetComponent::AxisHeaderAt(int x, int y) const {
+    if (!document_ || !grid_box_.Contain(x, y)) return {};
+    const bool in_gutter = x < grid_box_.x_min + kRowLabelWidth;
+    if ((y == grid_box_.y_min) == in_gutter) return {};
+    const auto& spans = in_gutter ? grid_rows_ : grid_columns_;
+    const int position = in_gutter ? y : x;
+    for (const auto& span : spans) {
+        if (span.Contains(position)) return SheetAxisRange{in_gutter ? SheetAxis::Row : SheetAxis::Column, span.index};
+    }
+    return {};
+}
+
+void SpreadsheetComponent::SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection) {
+    CommitEdit();
+    const bool same_axis = axis_selection_ && header.axis == axis_selection_->axis;
+    if (same_axis && keep_selection && header.first >= axis_selection_->first &&
+        header.first < axis_selection_->first + axis_selection_->count) return;
+    if (!extend) axis_anchor_ = header.first;
+    else if (!same_axis) axis_anchor_ = header.Position(viewport_.selected);
+    const auto first = std::min(axis_anchor_, header.first);
+    axis_selection_ = SheetAxisRange{header.axis, first, std::max(axis_anchor_, header.first) - first + 1};
+    viewport_.selected = header.Offset(viewport_.selected, header.first);
+    viewport_.anchor = viewport_.selected;
+    viewport_.follow_selection = true;
+    CurrentSheet().cursor = viewport_.selected;
+}
+
+void SpreadsheetComponent::UpdateAfterAxisEdit() {
+    viewport_.follow_selection = true;
+    reveal_active_sheet_ = true;
 }
 
 bool SpreadsheetComponent::SelectContextCellAt(int x, int y) {

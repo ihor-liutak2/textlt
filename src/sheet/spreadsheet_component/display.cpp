@@ -107,7 +107,15 @@ int SpreadsheetComponent::RowHeight(size_t row) {
     return height;
 }
 
+std::string SpreadsheetComponent::AxisAddress(SheetAxisRange axis) {
+    const auto label = [&](size_t index) {
+        return axis.axis == SheetAxis::Row ? std::to_string(index + 1) : ColumnLabel(index);
+    };
+    return label(axis.first) + ":" + label(axis.first + axis.count - 1);
+}
+
 std::string SpreadsheetComponent::AddressLabel() const {
+    if (axis_selection_) return AxisAddress(*axis_selection_);
     const auto selection = Selection();
     const auto first = CellLabel(selection.First());
     return selection.IsSingleCell() ? first : first + ":" + CellLabel(selection.Last());
@@ -134,6 +142,8 @@ Element SpreadsheetComponent::OnRender() {
             lock == SelectionState::Off ? emptyElement()
                 : text(lock == SelectionState::On ? "[Locked] " : "[Partially locked] "),
             pivot_label,
+            pending_axis_cut_ ? text(" Cut " + AxisAddress(*pending_axis_cut_) + " ") | color(theme_.modal_accent)
+                : emptyElement(),
             text(compact_grid_ ? "  " : "│ ") | color(theme_.gutter),
             cell_value | xflex | reflect(input_box_),
         }) | size(HEIGHT, EQUAL, 1),
