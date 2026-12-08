@@ -1,0 +1,16 @@
+diff --git a/cmake/FetchPugixml.cmake b/cmake/FetchPugixml.cmake
+--- a/cmake/FetchPugixml.cmake
++++ b/cmake/FetchPugixml.cmake
+@@ -4,6 +4,12 @@
+ # We enable PUGIXML_COMPACT for WASM size and PUGIXML_NO_EXCEPTIONS to
+ # match the project-wide -fno-exceptions policy.
+ 
++# Reuse the parent project's pugixml without changing its build options.
++if(TARGET pugixml AND TARGET pugixml::pugixml)
++  add_library(formulon::pugixml ALIAS pugixml)
++  return()
++endif()
++
+ include(FetchContent)
+ 
+ # Upstream reads these as CMake options in its own CMakeLists and folds them

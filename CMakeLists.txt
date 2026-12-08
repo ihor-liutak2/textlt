@@ -8,6 +8,11 @@ endif()
 
 project(textlt VERSION 1.1.2 LANGUAGES C CXX)
 
+option(TEXTLT_ENABLE_SHEET_FORMULAS "Link the Formulon spreadsheet library" OFF)
+if(TEXTLT_ENABLE_SHEET_FORMULAS AND CMAKE_VERSION VERSION_LESS 4.2.3)
+  message(FATAL_ERROR "Building TextLT with Formulon requires CMake 4.2.3 or newer.")
+endif()
+
 include(GNUInstallDirs)
 
 enable_testing()
@@ -410,6 +415,36 @@ target_link_libraries(textlt PRIVATE
   lua55
   Threads::Threads
 )
+
+if(TEXTLT_ENABLE_SHEET_FORMULAS)
+  set(FM_BUILD_TESTING OFF)
+  set(FM_BUILD_CLI OFF)
+  FetchContent_Declare(formulon
+    GIT_REPOSITORY https://github.com/libraz/formulon.git
+    GIT_TAG e49de9e5fcd9308af6d1f4849fc33f14a6c1db4e # v0.19.0
+    PATCH_COMMAND ${CMAKE_COMMAND}
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pugixml.patch
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
+  )
+  # Formulon forces static linkage for its dependencies. Keep the parent
+  # project's shared-library preference across reconfiguration.
+  block(SCOPE_FOR VARIABLES)
+    get_property(textlt_shared_libs CACHE BUILD_SHARED_LIBS PROPERTY VALUE)
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_MakeAvailable(formulon)
+    if(DEFINED textlt_shared_libs)
+      set(BUILD_SHARED_LIBS "${textlt_shared_libs}" CACHE BOOL "Build shared libraries" FORCE)
+    else()
+      unset(BUILD_SHARED_LIBS CACHE)
+    endif()
+  endblock()
+
+  add_library(textlt_sheet_formulas STATIC src/sheet/formulon_check.cpp)
+  target_link_libraries(textlt_sheet_formulas PRIVATE formulon_static)
+  target_link_libraries(textlt PRIVATE textlt_sheet_formulas)
+  set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS TEXTLT_ENABLE_SHEET_FORMULAS)
+  add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
+endif()
 
 install(TARGETS textlt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS textlt-piper-server RUNTIME DESTINATION ${CMAKE_INSTALL_DATADIR}/textlt/piper/bin)

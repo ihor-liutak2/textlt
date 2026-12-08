@@ -691,6 +691,18 @@ Run from the build directory:
 ./build/textlt path/to/file.cpp
 ```
 
+#### Check the optional Formulon integration
+
+With CMake 4.2.3 or newer, build TextLT with Formulon and run the formula locale
+check. The check reports the linked version and converts formula text between
+English and German without opening a workbook.
+
+```bash
+cmake -S . -B build/formulon -DCMAKE_BUILD_TYPE=Release -DTEXTLT_ENABLE_SHEET_FORMULAS=ON
+cmake --build build/formulon --config Release --target textlt
+ctest --test-dir build/formulon -C Release -R '^textlt_formulon_check$' --output-on-failure
+```
+
 #### Rebuild and Test Local Changes
 
 From the repository root, configure the project, rebuild it, and run the local
