@@ -90,7 +90,9 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
             const auto target = document.lock();
             if (!target || target->read_only || !target->spreadsheet) return false;
             const auto sheet_index = target->spreadsheet->FindSheet(sheet_id);
-            if (!sheet_index || target->spreadsheet->HasPivotOutput(sheet_id, destination)) return false;
+            const auto& workbook = *target->spreadsheet;
+            if (!sheet_index || workbook.HasPivotOutput(sheet_id, destination) ||
+                (workbook.PreservesOriginalXlsx() && workbook.HasOriginalFormula(sheet_id, destination))) return false;
             auto& target_sheet = target->spreadsheet->At(*sheet_index);
             if (target_sheet.TextAt(seeds.First()) != first || target_sheet.MergedRangeAt(seeds.First()) ||
                 (second && (target_sheet.TextAt(seeds.Last()) != *second || target_sheet.MergedRangeAt(seeds.Last())))) {

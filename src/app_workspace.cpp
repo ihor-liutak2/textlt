@@ -12,6 +12,7 @@
 #include "ftxui/component/event.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/dom/node.hpp"
+#include "sheet/xlsx_codec.hpp"
 
 namespace textlt {
 
@@ -137,6 +138,7 @@ void TextltApp::ApplyPivotTable(PivotTable pivot, const PivotResult& result, std
         }
     }
     MaterializePivot(workbook, pivot, result, existing);
+    XlsxCodec::ValidatePreservedWorkbook(workbook);
     const auto destination = *workbook.FindSheet(pivot.output_sheet);
     *document->spreadsheet = std::move(workbook);
     document->is_dirty = true;

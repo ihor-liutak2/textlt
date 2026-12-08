@@ -60,8 +60,14 @@ NumberFormat SpreadsheetComponent::SelectedCellFormat() {
 bool SpreadsheetComponent::CanEditSelection() {
     if (!document_ || document_->read_only) return false;
     const auto selection = Selection();
+    const auto& workbook = *document_->spreadsheet;
     return !CurrentSheet().HasLockedCells(selection) &&
-        !document_->spreadsheet->HasPivotOutput(active_sheet_id_, selection);
+        !workbook.HasPivotOutput(active_sheet_id_, selection) &&
+        !(workbook.PreservesOriginalXlsx() && workbook.HasOriginalFormula(active_sheet_id_, selection));
+}
+
+bool SpreadsheetComponent::CanChangeSheetLayout() const {
+    return document_ && !document_->read_only && document_->spreadsheet->CanChangeSheetLayout(active_sheet_id_);
 }
 
 SpreadsheetComponent::SelectionState SpreadsheetComponent::SelectionWrap() {
@@ -102,7 +108,7 @@ void SpreadsheetComponent::SetSelectionWrap(bool wrap) {
 }
 
 void SpreadsheetComponent::SetSelectionLocked(bool locked) {
-    if (!document_ || document_->read_only) return;
+    if (!CanChangeSheetLayout()) return;
     CommitEdit();
     if (CurrentSheet().SetRangeLocked(Selection(), locked)) MarkChanged();
 }
@@ -118,11 +124,11 @@ void SpreadsheetComponent::ToggleSelectionBorder(CellSide side) {
 }
 
 bool SpreadsheetComponent::CanMergeSelection() {
-    return CanEditSelection() && CurrentSheet().CanMerge(Selection());
+    return CanChangeSheetLayout() && CanEditSelection() && CurrentSheet().CanMerge(Selection());
 }
 
 bool SpreadsheetComponent::CanUnmergeSelection() {
-    if (!CanEditSelection()) return false;
+    if (!CanChangeSheetLayout() || !CanEditSelection()) return false;
     const auto range = Selection();
     const auto& merged = CurrentSheet().MergedRanges();
     return std::any_of(merged.begin(), merged.end(), [&](const CellRange& part) { return range.Contains(part); });
@@ -137,7 +143,8 @@ std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
         const auto target = document.lock();
         if (!target || target->read_only || !target->spreadsheet) return;
         const auto index = target->spreadsheet->FindSheet(sheet_id);
-        if (index && !target->spreadsheet->HasPivotOutput(sheet_id, range) &&
+        if (index && target->spreadsheet->CanChangeSheetLayout(sheet_id) &&
+            !target->spreadsheet->HasPivotOutput(sheet_id, range) &&
             target->spreadsheet->At(*index).MergeCells(range, discard)) target->is_dirty = true;
     };
 }
@@ -164,6 +171,8 @@ void SpreadsheetComponent::ApplyCellFormat(NumberFormat format) {
 void SpreadsheetComponent::ClearSelectedCell() {
     const CellRange cell(viewport_.selected, viewport_.selected);
     if (document_ && !document_->read_only && !document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell) &&
+        !(document_->spreadsheet->PreservesOriginalXlsx() &&
+            document_->spreadsheet->HasOriginalFormula(active_sheet_id_, cell)) &&
         CurrentSheet().SetCell(viewport_.selected, {})) {
         document_->is_dirty = true;
         document_->spreadsheet->MarkPivotSourceChanged(active_sheet_id_, cell);
@@ -178,7 +187,10 @@ std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
         if (!session || session->read_only || !session->spreadsheet) return;
         auto& workbook = *session->spreadsheet;
         const auto index = workbook.FindSheet(sheet_id);
-        if (index && !workbook.HasPivotOutput(sheet_id, {address, address}) && workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
+        const CellRange cell(address, address);
+        if (index && !workbook.HasPivotOutput(sheet_id, cell) &&
+            !(workbook.PreservesOriginalXlsx() && workbook.HasOriginalFormula(sheet_id, cell)) &&
+            workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
             session->is_dirty = true;
             workbook.MarkPivotSourceChanged(sheet_id, {address, address});
         }

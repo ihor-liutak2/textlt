@@ -1,4 +1,5 @@
 #include "sheet/spreadsheet_session.hpp"
+#include "sheet/xlsx_original.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -385,6 +386,45 @@ bool SpreadsheetSession::SheetUsedByPivot(uint64_t sheet) const {
     });
 }
 
+const XlsxOriginal::Worksheet* XlsxOriginal::FindSheet(uint64_t id) const {
+    const auto found = std::find_if(worksheets.begin(), worksheets.end(),
+        [id](const auto& original) { return original.sheet.Id() == id; });
+    return found == worksheets.end() ? nullptr : &*found;
+}
+
+bool SpreadsheetSession::PreservesOriginalXlsx() const {
+    return original_xlsx && (original_xlsx->contains_pivots || !pivots.empty());
+}
+
+bool SpreadsheetSession::CanChangeSheetLayout(uint64_t sheet) const {
+    return !PreservesOriginalXlsx() || !original_xlsx->FindSheet(sheet);
+}
+
+bool SpreadsheetSession::CanInsertSheetAt(size_t index) const {
+    return !PreservesOriginalXlsx() || index >= original_xlsx->worksheets.size();
+}
+
+bool SpreadsheetSession::CanMoveSheet(size_t from, size_t to) const {
+    return from < sheets_.size() && to < sheets_.size() &&
+        CanInsertSheetAt(from) && CanInsertSheetAt(to);
+}
+
+bool SpreadsheetSession::CanDeleteSheet(size_t index) const {
+    return index < sheets_.size() && sheets_.size() > 1 &&
+        CanChangeSheetLayout(sheets_[index].Id()) && !SheetUsedByPivot(sheets_[index].Id());
+}
+
+bool SpreadsheetSession::HasOriginalFormula(uint64_t sheet, const CellRange& range) const {
+    const auto* original = original_xlsx ? original_xlsx->FindSheet(sheet) : nullptr;
+    if (!original) return false;
+    const auto& formulas = original->formulas;
+    auto cell = formulas.lower_bound({range.First().row, range.First().column});
+    for (; cell != formulas.end() && cell->row <= range.Last().row; ++cell) {
+        if (range.Contains(*cell)) return true;
+    }
+    return false;
+}
+
 void SpreadsheetSession::MarkPivotSourceChanged(uint64_t sheet, const CellRange& range) {
     for (auto& pivot : pivots) {
         if (pivot.editable && pivot.source_sheet == sheet && pivot.source.Intersection(range)) {
@@ -417,6 +457,7 @@ size_t SpreadsheetSession::InsertSheet(size_t index, Sheet sheet) {
         } while (name_in_use(sheet.name));
     }
     index = std::min(index, sheets_.size());
+    if (!CanInsertSheetAt(index)) throw std::runtime_error("Add new sheets after the original sheets in this Excel pivot workbook.");
     sheet.id_ = NextSheetId();
     sheet.dirty = true;
     sheets_.insert(sheets_.begin() + index, std::move(sheet));
@@ -424,15 +465,14 @@ size_t SpreadsheetSession::InsertSheet(size_t index, Sheet sheet) {
 }
 
 void SpreadsheetSession::MoveSheet(size_t from, size_t to) {
-    if (from >= sheets_.size() || to >= sheets_.size() || from == to) return;
+    if (!CanMoveSheet(from, to) || from == to) return;
     const auto first = sheets_.begin() + std::min(from, to);
     const auto last = sheets_.begin() + std::max(from, to) + 1;
     std::rotate(first, from < to ? first + 1 : last - 1, last);
 }
 
 bool SpreadsheetSession::DeleteSheet(size_t index) {
-    if (index >= sheets_.size() || sheets_.size() == 1) return false;
-    if (SheetUsedByPivot(sheets_[index].Id())) return false;
+    if (!CanDeleteSheet(index)) return false;
     sheets_.erase(sheets_.begin() + index);
     return true;
 }

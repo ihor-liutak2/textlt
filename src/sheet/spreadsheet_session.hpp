@@ -189,6 +189,12 @@ public:
     std::optional<size_t> FindSheet(uint64_t id) const;
     bool HasPivotOutput(uint64_t sheet, const CellRange& range) const;
     bool SheetUsedByPivot(uint64_t sheet) const;
+    bool PreservesOriginalXlsx() const;
+    bool CanChangeSheetLayout(uint64_t sheet) const;
+    bool CanInsertSheetAt(size_t index) const;
+    bool CanMoveSheet(size_t from, size_t to) const;
+    bool CanDeleteSheet(size_t index) const;
+    bool HasOriginalFormula(uint64_t sheet, const CellRange& range) const;
     void MarkPivotSourceChanged(uint64_t sheet, const CellRange& range);
     size_t AddSheet();
     size_t InsertSheet(size_t index);

@@ -54,6 +54,7 @@ public:
     bool CanRefreshPivot() const;
     void UseCompactGrid();
     bool CanEditSelection();
+    bool CanChangeSheetLayout() const;
     const std::string& SelectedCellText();
     NumberFormat SelectedCellFormat();
     SelectionState SelectionWrap();

@@ -44,7 +44,7 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
     const int row_gutter_end = grid_box_.x_min + kRowLabelWidth - 1;
     const bool row = mouse.x <= row_gutter_end &&
         (!compact_grid_ || options_.horizontal_gridlines || mouse.x == row_gutter_end);
-    if (document_->read_only || (!column && !row)) return false;
+    if (!CanChangeSheetLayout() || (!column && !row)) return false;
 
     const auto& spans = column ? grid_columns_ : grid_rows_;
     const auto span = std::find_if(spans.begin(), spans.end(), [&](const GridSpan& span) {

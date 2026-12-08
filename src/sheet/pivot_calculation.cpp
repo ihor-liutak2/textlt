@@ -32,6 +32,25 @@ std::optional<CellAddress> ParseCell(std::string_view input) {
     return CellAddress{row - 1, column - 1};
 }
 
+struct PivotItemKey {
+    Cell::Kind kind;
+    std::optional<double> number;
+    std::string_view text;
+
+    bool operator<(const PivotItemKey& other) const {
+        return std::tie(kind, number, text) < std::tie(other.kind, other.number, other.text);
+    }
+
+    bool operator==(const PivotItemKey& other) const {
+        return std::tie(kind, number, text) == std::tie(other.kind, other.number, other.text);
+    }
+};
+
+PivotItemKey ItemKey(const Cell& cell) {
+    const auto number = cell.kind == Cell::Kind::Number ? ParseSpreadsheetNumber(cell.text) : std::nullopt;
+    return {cell.kind, number, number ? std::string_view{} : std::string_view(cell.text)};
+}
+
 struct Aggregate {
     size_t count = 0;
     size_t numbers = 0;
@@ -133,20 +152,21 @@ std::vector<std::string> PivotHeaders(const Sheet& sheet, const CellRange& sourc
 }
 
 std::vector<Cell> PivotFilterItems(const Sheet& sheet, const CellRange& source, size_t field) {
-    std::set<std::pair<Cell::Kind, std::string>> seen;
+    std::set<PivotItemKey> seen;
     std::vector<Cell> result;
     if (field > source.Last().column - source.First().column || source.Area() > 500'000) return result;
     const auto column = source.First().column + field;
     for (size_t row = source.First().row + 1; row <= source.Last().row; ++row) {
         const auto& cell = sheet.CellAt({row, column});
-        if (seen.emplace(cell.kind, cell.text).second) result.push_back(cell);
+        if (seen.insert(ItemKey(cell)).second) result.push_back(cell);
     }
     return result;
 }
 
 std::optional<size_t> FindPivotFilterItem(const std::vector<Cell>& items, const Cell& filter) {
+    const auto key = ItemKey(filter);
     const auto found = std::find_if(items.begin(), items.end(), [&](const Cell& cell) {
-        return cell.kind == filter.kind && cell.text == filter.text;
+        return ItemKey(cell) == key;
     });
     if (found == items.end()) return {};
     return static_cast<size_t>(std::distance(items.begin(), found));
@@ -179,8 +199,7 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
         }
     }
     result.items.resize(width);
-    using ItemKey = std::pair<Cell::Kind, std::string>;
-    std::vector<std::map<ItemKey, size_t>> lookup(width);
+    std::vector<std::map<PivotItemKey, size_t>> lookup(width);
     std::map<size_t, size_t> row_indices;
     std::map<size_t, size_t> column_indices;
     std::map<std::pair<size_t, size_t>, Aggregate> groups;
@@ -190,10 +209,10 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
     for (size_t row = source.First().row + 1; row <= source.Last().row; ++row) {
         auto& record = result.records.emplace_back();
         for (size_t field = 0; field < width; ++field) {
-            auto cell = sheet.CellAt({row, source.First().column + field});
+            const auto& cell = sheet.CellAt({row, source.First().column + field});
             // Numeric strings stay text in Excel and in the pivot cache.
-            auto [item, added] = lookup[field].try_emplace(ItemKey{cell.kind, cell.text}, result.items[field].size());
-            if (added) result.items[field].push_back(std::move(cell));
+            auto [item, added] = lookup[field].try_emplace(ItemKey(cell), result.items[field].size());
+            if (added) result.items[field].push_back(cell);
             record.push_back(item->second);
         }
         if (fields.filter && fields.filter_item && record[*fields.filter] != *fields.filter_item) continue;
@@ -208,8 +227,11 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
         grand.Add(cell);
     }
     if (result.row_items.empty()) throw std::runtime_error("No source rows match the filter.");
-    const auto output_width = 1 + result.column_items.size() + (fields.columns ? 1 : 0);
-    const auto output_height = 2 + result.row_items.size() + (fields.filter ? 2 : 0);
+    const bool total_column = fields.columns && fields.row_grand_totals;
+    const bool total_row = fields.rows && fields.column_grand_totals;
+    const auto output_width = 1 + result.column_items.size() + total_column;
+    const auto output_height = 1 + static_cast<bool>(fields.columns) + result.row_items.size() +
+        total_row + (fields.filter ? 2 : 0);
     if (output_width > Sheet::kMaxColumns || output_width * output_height > max_output_cells) {
         throw std::runtime_error("The pivot results exceed 100,000 cells or Excel's column limit.");
     }
@@ -230,7 +252,7 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
     for (const auto col : result.column_items) {
         labels.push_back(fields.columns ? Label(result.items[*fields.columns][col]) : Cell{value_label});
     }
-    if (fields.columns) labels.push_back({"Grand Total"});
+    if (total_column) labels.push_back({"Grand Total"});
     for (const auto row : result.row_items) {
         auto& cells = result.cells.emplace_back();
         cells.push_back(fields.rows ? Label(result.items[*fields.rows][row]) : Cell{"Total"});
@@ -238,13 +260,13 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
             const auto found = groups.find({row, col});
             cells.push_back(found == groups.end() ? Cell{} : found->second.Value(fields.summary));
         }
-        if (fields.columns) cells.push_back(row_totals.at(row).Value(fields.summary));
+        if (total_column) cells.push_back(row_totals.at(row).Value(fields.summary));
     }
-    if (fields.rows) {
+    if (total_row) {
         auto& totals = result.cells.emplace_back();
         totals.push_back({"Grand Total"});
         for (const auto col : result.column_items) totals.push_back(column_totals.at(col).Value(fields.summary));
-        if (fields.columns) totals.push_back(grand.Value(fields.summary));
+        if (total_column) totals.push_back(grand.Value(fields.summary));
     }
     return result;
 }
@@ -275,6 +297,9 @@ void MaterializePivot(SpreadsheetSession& book, PivotTable& pivot, const PivotRe
         const auto& other = book.pivots[index];
         if ((!replacing || *replacing != index) && other.output_sheet == pivot.output_sheet &&
             other.output.Intersection(output)) throw std::runtime_error("The output overlaps another pivot.");
+    }
+    if (book.HasOriginalFormula(pivot.output_sheet, output)) {
+        throw std::runtime_error("The output overlaps an Excel formula.");
     }
     if (!output.AllOf([&](CellAddress address) { return is_old(address) || sheet.TextAt(address).empty(); })) {
         throw std::runtime_error("Choose a destination with empty cells for the pivot.");

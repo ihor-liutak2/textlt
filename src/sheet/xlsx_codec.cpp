@@ -1,4 +1,5 @@
 #include "sheet/xlsx_codec.hpp"
+#include "sheet/xlsx_original.hpp"
 #include "sheet/pivot_calculation.hpp"
 
 #include <archive.h>
@@ -26,17 +27,6 @@
 #endif
 
 namespace textlt {
-
-struct XlsxOriginal {
-    struct Worksheet {
-        std::string part;
-        Sheet sheet;
-    };
-    std::string workbook;
-    std::map<std::string, std::string> parts;
-    std::vector<Worksheet> worksheets;
-    bool contains_pivots = false;
-};
 
 namespace {
 
@@ -754,6 +744,8 @@ void ReadPivots(SpreadsheetSession& book, const XlsxOriginal& original) {
             PivotTable pivot;
             pivot.part = link.part;
             pivot.name = DecodeText(root.attribute("name").value());
+            pivot.fields.row_grand_totals = root.attribute("rowGrandTotals").as_bool(true);
+            pivot.fields.column_grand_totals = root.attribute("colGrandTotals").as_bool(true);
             pivot.output_sheet = original_sheet.sheet.Id();
             const auto location = Child(root, "location");
             const auto output = ParsePivotRange(location.attribute("ref").value());
@@ -960,21 +952,25 @@ void WritePivotCache(Parts& parts, pugi::xml_node content, const std::string& de
     AppendContentType(content, records, "pivotCacheRecords");
 }
 
-void AxisItems(pugi::xml_node root, const char* tag, const std::vector<size_t>& items, bool present) {
-    auto nodes = Counted(root, tag, present ? items.size() + 1 : 1);
+void AxisItems(pugi::xml_node root, const char* tag, const std::vector<size_t>& items,
+    bool present, bool show_grand_total) {
+    auto nodes = Counted(root, tag, present ? items.size() + show_grand_total : 1);
     if (present) {
         for (const auto item : items) {
             nodes.append_child("i").append_child("x").append_attribute("v") = static_cast<unsigned>(item);
         }
-        auto grand = nodes.append_child("i");
-        grand.append_attribute("t") = "grand";
-        grand.append_child("x");
+        if (show_grand_total) {
+            auto grand = nodes.append_child("i");
+            grand.append_attribute("t") = "grand";
+            grand.append_child("x");
+        }
     } else {
         nodes.append_child("i");
     }
 }
 
-std::string WritePivotDefinition(const PivotTable& pivot, const PivotResult& result, unsigned cache_id) {
+std::string WritePivotDefinition(const PivotTable& pivot, const PivotResult& result, unsigned cache_id,
+    pugi::xml_node previous) {
     pugi::xml_document doc;
     auto root = NewRoot(doc, "pivotTableDefinition", kSheetNamespace);
     root.append_attribute("name") = pivot.name.c_str();
@@ -989,6 +985,8 @@ std::string WritePivotDefinition(const PivotTable& pivot, const PivotResult& res
     start.row += result.filter_rows;
     location.append_attribute("ref") = FormatRangeReference({start, pivot.output.Last()}).c_str();
     const auto& fields = pivot.fields;
+    if (!fields.row_grand_totals) root.append_attribute("rowGrandTotals") = false;
+    if (!fields.column_grand_totals) root.append_attribute("colGrandTotals") = false;
     location.append_attribute("firstHeaderRow") = 1;
     location.append_attribute("firstDataRow") = fields.columns ? 2 : 1;
     location.append_attribute("firstDataCol") = 1;
@@ -1015,11 +1013,11 @@ std::string WritePivotDefinition(const PivotTable& pivot, const PivotResult& res
     if (fields.rows) {
         Counted(root, "rowFields", 1).append_child("field").append_attribute("x") = static_cast<unsigned>(*fields.rows);
     }
-    AxisItems(root, "rowItems", result.row_items, fields.rows.has_value());
+    AxisItems(root, "rowItems", result.row_items, fields.rows.has_value(), fields.column_grand_totals);
     if (fields.columns) {
         Counted(root, "colFields", 1).append_child("field").append_attribute("x") = static_cast<unsigned>(*fields.columns);
     }
-    AxisItems(root, "colItems", result.column_items, fields.columns.has_value());
+    AxisItems(root, "colItems", result.column_items, fields.columns.has_value(), fields.row_grand_totals);
     if (fields.filter) {
         auto page = Counted(root, "pageFields", 1).append_child("pageField");
         page.append_attribute("fld") = static_cast<unsigned>(*fields.filter);
@@ -1031,18 +1029,111 @@ std::string WritePivotDefinition(const PivotTable& pivot, const PivotResult& res
     data.append_attribute("name") = EncodeText(std::string(PivotSummaryLabel(fields.summary)) + " of " + header).c_str();
     data.append_attribute("fld") = static_cast<unsigned>(fields.values);
     data.append_attribute("subtotal") = PivotSummaryXml(fields.summary);
-    auto style = root.append_child("pivotTableStyleInfo");
-    style.append_attribute("name") = "PivotStyleLight16";
-    style.append_attribute("showRowHeaders") = true;
-    style.append_attribute("showColHeaders") = true;
+    if (const auto existing_style = Child(previous, "pivotTableStyleInfo")) {
+        auto style = root.append_child("pivotTableStyleInfo");
+        for (const auto attribute : existing_style.attributes()) {
+            if (std::string_view(attribute.name()).find(':') == std::string_view::npos) {
+                style.append_attribute(attribute.name()) = attribute.value();
+            }
+        }
+    } else if (!previous) {
+        auto style = root.append_child("pivotTableStyleInfo");
+        style.append_attribute("name") = "PivotStyleLight16";
+        style.append_attribute("showRowHeaders") = true;
+        style.append_attribute("showColHeaders") = true;
+    }
     return SerializePart(doc);
 }
 
-void WritePivots(Parts& parts, pugi::xml_node workbook_node, pugi::xml_node links,
+void RemovePart(Parts& parts, pugi::xml_node content, const std::string& path) {
+    for (auto item = content.first_child(); item;) {
+        auto next = item.next_sibling();
+        const std::string_view name = item.attribute("PartName").value();
+        if (!name.empty() && ResolveTarget({}, name) == path) content.remove_child(item);
+        item = next;
+    }
+    parts.erase(RelationshipsPath(path));
+    parts.erase(path);
+}
+
+void PruneReplacedPivotCaches(Parts& parts, const std::string& workbook_part, pugi::xml_node caches,
+    pugi::xml_node links, pugi::xml_node content, std::set<unsigned> replaced) {
+    if (replaced.empty()) return;
+    std::set<std::string> scanned_tables;
+    const auto keep_table_cache = [&](const std::string& path) {
+        if (!parts.count(path) || !scanned_tables.insert(path).second) return;
+        pugi::xml_document doc;
+        const auto table = ParsePart(parts, path, "pivotTableDefinition", doc);
+        if (const auto id = table.attribute("cacheId")) replaced.erase(id.as_uint());
+    };
+    for (const auto item : content.children()) {
+        const std::string_view type = item.attribute("ContentType").value();
+        if (type != "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml") continue;
+        const std::string_view part_name = item.attribute("PartName").value();
+        if (!part_name.empty()) keep_table_cache(ResolveTarget({}, part_name));
+    }
+    if (replaced.empty()) return;
+
+    // Cache relationships can be shared by sheets and workbook extensions.
+    const auto workbook_rels = RelationshipsPath(workbook_part);
+    std::map<std::string, size_t> references;
+    for (const auto& part : parts) {
+        const auto& path = part.first;
+        const auto rel_path = std::filesystem::u8path(path);
+        const auto filename = rel_path.filename().generic_u8string();
+        if (path == workbook_rels || filename.size() < 5 ||
+            filename.compare(filename.size() - 5, 5, ".rels") != 0 ||
+            rel_path.parent_path().filename() != "_rels") continue;
+        const auto source = rel_path.parent_path().parent_path() /
+            std::filesystem::u8path(filename.substr(0, filename.size() - 5));
+        for (const auto& [id, link] : ReadRelationships(parts, path, source)) {
+            if (link.type == "pivotTable") keep_table_cache(link.part);
+            else if (link.type == "pivotCacheDefinition" || link.type == "pivotCacheRecords") {
+                ++references[link.part];
+            }
+        }
+    }
+
+    std::set<std::string> retired_records;
+    for (auto entry = caches.first_child(); entry;) {
+        auto next = entry.next_sibling();
+        if (replaced.count(entry.attribute("cacheId").as_uint())) {
+            const auto id = std::string(RelationshipId(entry));
+            auto link = links.find_child_by_attribute("Id", id.c_str());
+            if (link) {
+                const auto target = ResolveTarget(std::filesystem::u8path(workbook_part), link.attribute("Target").value());
+                const auto other_link = std::any_of(links.begin(), links.end(), [&](pugi::xml_node other) {
+                    const std::string_view type = other.attribute("Type").value();
+                    return other != link && type.substr(type.rfind('/') + 1) == "pivotCacheDefinition" &&
+                        std::string_view(other.attribute("TargetMode").value()) != "External" &&
+                        ResolveTarget(std::filesystem::u8path(workbook_part), other.attribute("Target").value()) == target;
+                });
+                if (!references[target] && !other_link) {
+                    for (const auto& [id, outgoing] : PartRelationships(parts, target)) {
+                        if (outgoing.type == "pivotCacheRecords") {
+                            --references[outgoing.part];
+                            retired_records.insert(outgoing.part);
+                        }
+                    }
+                    RemovePart(parts, content, target);
+                    links.remove_child(link);
+                    caches.remove_child(entry);
+                }
+            }
+        }
+        entry = next;
+    }
+    for (const auto& part : retired_records) {
+        if (!references[part]) RemovePart(parts, content, part);
+    }
+}
+
+void WritePivots(Parts& parts, const std::string& workbook_part, pugi::xml_node workbook_node, pugi::xml_node links,
     pugi::xml_node content, const SpreadsheetSession& workbook,
     const std::map<uint64_t, std::string>& sheet_parts) {
     auto caches = Child(workbook_node, "pivotCaches");
     unsigned cache_id = 0;
+    std::set<unsigned> replaced;
     for (const auto node : caches.children()) cache_id = std::max(cache_id, node.attribute("cacheId").as_uint());
     for (const auto& pivot : workbook.pivots) {
         if (!pivot.modified) continue;
@@ -1074,8 +1165,11 @@ void WritePivots(Parts& parts, pugi::xml_node workbook_node, pugi::xml_node link
         cache.append_attribute("r:id") = AddPartLink(links, "pivotCacheDefinition", definition).c_str();
         WritePivotCache(parts, content, definition, records, pivot, source, result);
 
+        pugi::xml_document previous;
         if (!pivot.part.empty()) {
             table = pivot.part;
+            const auto old = ParsePart(parts, table, "pivotTableDefinition", previous);
+            if (const auto id = old.attribute("cacheId")) replaced.insert(id.as_uint());
         } else {
             AppendContentType(content, table, "pivotTable");
             const auto rel_path = RelationshipsPath(sheet_part->second);
@@ -1084,7 +1178,7 @@ void WritePivots(Parts& parts, pugi::xml_node workbook_node, pugi::xml_node link
             AddPartLink(sheet_links, "pivotTable", table);
             parts[rel_path] = SerializePart(sheet_rels);
         }
-        parts[table] = WritePivotDefinition(pivot, result, cache_id);
+        parts[table] = WritePivotDefinition(pivot, result, cache_id, previous.document_element());
         const auto rel_path = RelationshipsPath(table);
         pugi::xml_document table_rels;
         auto table_links = RelationshipsRoot(parts, rel_path, table_rels);
@@ -1098,6 +1192,7 @@ void WritePivots(Parts& parts, pugi::xml_node workbook_node, pugi::xml_node link
         if (!found) AddPartLink(table_links, "pivotCacheDefinition", definition);
         parts[rel_path] = SerializePart(table_rels);
     }
+    PruneReplacedPivotCaches(parts, workbook_part, caches, links, content, std::move(replaced));
 }
 
 bool SameCell(const Cell& first, const Cell& second) {
@@ -1115,13 +1210,6 @@ bool SameRanges(const std::vector<CellRange>& first, const std::vector<CellRange
 void PatchSheet(Parts& parts, const XlsxOriginal::Worksheet& original, const Sheet& current,
     const StyleIndices& styles) {
     const auto& previous = original.sheet;
-    if (!SameRanges(previous.MergedRanges(), current.MergedRanges()) ||
-        !SameRanges(previous.LockedRanges(), current.LockedRanges()) ||
-        previous.column_widths.Overrides() != current.column_widths.Overrides() ||
-        previous.row_heights.Overrides() != current.row_heights.Overrides()) {
-        throw std::runtime_error("This Excel pivot workbook cannot safely save sheet layout changes.");
-    }
-
     std::map<CellAddress, Cell> changed;
     for (const auto& [address, cell] : current.Cells()) {
         if (!SameCell(cell, previous.CellAt(address))) changed.emplace(address, cell);
@@ -1138,15 +1226,17 @@ void PatchSheet(Parts& parts, const XlsxOriginal::Worksheet& original, const She
     std::map<size_t, pugi::xml_node> rows;
     std::map<CellAddress, pugi::xml_node> cells;
     size_t row_index = 0;
-    for (const auto row : data.children()) {
+    for (auto row : data.children()) {
         if (LocalName(row.name()) != "row") continue;
         if (const auto number = row.attribute("r")) row_index = ParseIndex(number.value()) - 1;
+        else row.append_attribute("r") = static_cast<unsigned>(row_index + 1);
         rows.emplace(row_index, row);
         size_t column_index = 0;
-        for (const auto node : row.children()) {
+        for (auto node : row.children()) {
             if (LocalName(node.name()) != "c") continue;
             const auto ref = node.attribute("r");
             const auto address = ref ? ParseAddress(ref.value()) : CellAddress{row_index, column_index};
+            if (!ref) node.append_attribute("r") = FormatAddress(address).c_str();
             cells.emplace(address, node);
             column_index = address.column + 1;
         }
@@ -1336,32 +1426,17 @@ void SavePreservedWorkbook(archive* zip, const SpreadsheetSession& workbook) {
     auto book_sheets = Child(book, "sheets");
     const auto styles = PreserveStyles(parts, original.workbook, links, content, workbook);
 
-    std::vector<uint64_t> original_order;
-    std::map<uint64_t, const XlsxOriginal::Worksheet*> originals;
-    for (const auto& sheet : original.worksheets) {
-        originals.emplace(sheet.sheet.Id(), &sheet);
-        original_order.push_back(sheet.sheet.Id());
-    }
-    std::vector<uint64_t> current_order;
     unsigned max_sheet_id = 0;
     for (const auto node : book_sheets.children()) {
         max_sheet_id = std::max(max_sheet_id, node.attribute("sheetId").as_uint());
     }
     for (size_t index = 0; index < workbook.SheetCount(); ++index) {
         const auto& sheet = workbook.At(index);
-        const auto found = originals.find(sheet.Id());
-        if (found != originals.end()) {
-            const auto& worksheet = *found->second;
-            if (sheet.name != worksheet.sheet.name) {
-                throw std::runtime_error("This Excel pivot workbook cannot safely save worksheet renames.");
-            }
-            current_order.push_back(sheet.Id());
+        if (index < original.worksheets.size()) {
+            const auto& worksheet = original.worksheets[index];
             sheet_parts.emplace(sheet.Id(), worksheet.part);
             PatchSheet(parts, worksheet, sheet, styles);
             continue;
-        }
-        if (current_order.size() != original_order.size()) {
-            throw std::runtime_error("Add new sheets after the original sheets in this Excel pivot workbook.");
         }
         std::string part;
         do {
@@ -1384,10 +1459,7 @@ void SavePreservedWorkbook(archive* zip, const SpreadsheetSession& workbook) {
         parts[part] = SerializePart(doc);
         sheet_parts.emplace(sheet.Id(), part);
     }
-    if (current_order != original_order) {
-        throw std::runtime_error("This Excel pivot workbook cannot safely save worksheet deletion or reordering.");
-    }
-    if (!workbook.pivots.empty()) WritePivots(parts, book, links, content, workbook, sheet_parts);
+    if (!workbook.pivots.empty()) WritePivots(parts, original.workbook, book, links, content, workbook, sheet_parts);
     const auto save_changed = [&](const std::string& path, const pugi::xml_document& document,
         const std::string& baseline) {
         auto updated = SerializePart(document);
@@ -1455,9 +1527,12 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
     }
 
     std::vector<Sheet> sheets;
+    std::vector<std::set<CellAddress>> formulas;
     sheets.reserve(worksheets.size());
+    formulas.reserve(worksheets.size());
     for (const auto& [name, part] : worksheets) {
         Sheet sheet;
+        auto& sheet_formulas = formulas.emplace_back();
         sheet.name = name;
         pugi::xml_document doc;
         const auto worksheet = ParsePart(parts, part, "worksheet", doc);
@@ -1489,6 +1564,7 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
                 if (LocalName(node.name()) != "c") continue;
                 const auto ref = node.attribute("r");
                 const auto address = ref ? ParseAddress(ref.value()) : CellAddress{rowIndex, columnIndex};
+                if (Child(node, "f")) sheet_formulas.insert(address);
                 auto cell = ReadCell(node, strings);
                 const auto style = node.attribute("s").as_uint();
                 if (style < formats.size()) {
@@ -1517,13 +1593,43 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
     original->workbook = workbookPart;
     original->parts = ReadParts(file.get(), {}, true);
     for (size_t index = 0; index < worksheets.size(); ++index) {
-        original->worksheets.push_back({worksheets[index].second, result.At(index)});
+        original->worksheets.push_back({worksheets[index].second, result.At(index), std::move(formulas[index])});
     }
     original->contains_pivots = static_cast<bool>(Child(workbook, "pivotCaches"));
     ReadPivots(result, *original);
     original->contains_pivots = original->contains_pivots || !result.pivots.empty();
     result.original_xlsx = std::move(original);
     return result;
+}
+
+void XlsxCodec::ValidatePreservedWorkbook(const SpreadsheetSession& workbook) {
+    if (!workbook.PreservesOriginalXlsx()) return;
+    const auto& originals = workbook.original_xlsx->worksheets;
+    if (workbook.SheetCount() < originals.size()) {
+        throw std::runtime_error("This Excel pivot workbook cannot safely save worksheet deletion.");
+    }
+    for (size_t index = 0; index < originals.size(); ++index) {
+        const auto& original = originals[index];
+        const auto& previous = original.sheet;
+        const auto& current = workbook.At(index);
+        if (current.Id() != previous.Id() || current.name != previous.name) {
+            throw std::runtime_error("Keep the original worksheets in their original order with their original names.");
+        }
+        if (!SameRanges(previous.MergedRanges(), current.MergedRanges()) ||
+            !SameRanges(previous.LockedRanges(), current.LockedRanges()) ||
+            previous.column_widths.Overrides() != current.column_widths.Overrides() ||
+            previous.row_heights.Overrides() != current.row_heights.Overrides()) {
+            throw std::runtime_error("This Excel pivot workbook cannot safely save sheet layout changes.");
+        }
+
+        for (const auto address : original.formulas) {
+            const auto& former = previous.CellAt(address);
+            const auto& newer = current.CellAt(address);
+            if (former.text != newer.text || former.kind != newer.kind) {
+                throw std::runtime_error("Use Excel to change a formula in this pivot workbook.");
+            }
+        }
+    }
 }
 
 void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::path& path) {
@@ -1539,6 +1645,7 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
         MaterializePivot(*recovered, pivot, result, index);
     }
     const auto& workbook = recovered ? *recovered : input;
+    ValidatePreservedWorkbook(workbook);
     std::unique_ptr<archive, decltype(&archive_write_free)> zip(archive_write_new(), &archive_write_free);
     if (!zip) throw std::runtime_error("Unable to create XLSX writer.");
     CheckArchive(archive_write_set_format_zip(zip.get()), zip.get(), "Unable to initialize XLSX writer");
@@ -1549,7 +1656,7 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
 #endif
     CheckArchive(result, zip.get(), "Unable to create XLSX");
 
-    if (workbook.original_xlsx && (workbook.original_xlsx->contains_pivots || !workbook.pivots.empty())) {
+    if (workbook.PreservesOriginalXlsx()) {
         SavePreservedWorkbook(zip.get(), workbook);
         CheckArchive(archive_write_close(zip.get()), zip.get(), "Unable to finish XLSX");
         return;
@@ -1613,7 +1720,7 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
     }
 
     Parts pivot_parts;
-    WritePivots(pivot_parts, book, links, content, workbook, sheet_parts);
+    WritePivots(pivot_parts, kWorkbookPath, book, links, content, workbook, sheet_parts);
     for (const auto& [part, bytes] : pivot_parts) WritePart(zip.get(), part, bytes);
     WritePart(zip.get(), "[Content_Types].xml", contentXml);
     WritePart(zip.get(), kWorkbookPath, workbookXml);

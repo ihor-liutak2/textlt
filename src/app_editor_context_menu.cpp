@@ -37,7 +37,6 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
                 OpenSpreadsheetTabContextMenu(x, y, sheet, *tab);
                 return true;
             }
-            const auto document = ActiveSessionPtr();
             using State = SpreadsheetComponent::SelectionState;
             const bool editable = sheet->CanEditSelection();
             const bool range = sheet->HasCellRange();
@@ -66,7 +65,7 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
                 {},
             });
             const auto lock = sheet->SelectionLock();
-            const bool can_change_lock = document && !document->read_only;
+            const bool can_change_lock = sheet->CanChangeSheetLayout();
             if (lock != State::On) {
                 items.push_back({"sheet.lock_selection", range ? "Lock Range" : "Lock Cell", can_change_lock});
             }
@@ -141,14 +140,13 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
     editor_context_menu_.Open(x, y, {
         {"copy", "Copy Sheet"},
         {"paste", different_dates ? "Paste Sheet (different date system)" : "Paste Sheet After",
-            editable && copied_sheet_.has_value() && !different_dates},
-        {"insert", "Insert Sheet Before", editable},
+            editable && copied_sheet_.has_value() && !different_dates && workbook.CanInsertSheetAt(index + 1)},
+        {"insert", "Insert Sheet Before", editable && workbook.CanInsertSheetAt(index)},
         {},
-        {"left", "Move Sheet Left", editable && index > 0},
-        {"right", "Move Sheet Right", editable && index + 1 < workbook.SheetCount()},
+        {"left", "Move Sheet Left", editable && index > 0 && workbook.CanMoveSheet(index, index - 1)},
+        {"right", "Move Sheet Right", editable && workbook.CanMoveSheet(index, index + 1)},
         {},
-        {"delete", "Delete Sheet...", editable && workbook.SheetCount() > 1 &&
-            !workbook.SheetUsedByPivot(workbook.At(index).Id())},
+        {"delete", "Delete Sheet...", editable && workbook.CanDeleteSheet(index)},
     }, [this, pane, target = std::weak_ptr<DocumentSession>(document), sheet_id = workbook.At(index).Id()]
         (const std::string& command) {
         const auto document = target.lock();
@@ -170,7 +168,7 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
             }
         };
         if (command == "delete") {
-            if (workbook.SheetCount() == 1) return;
+            if (!workbook.CanDeleteSheet(*index)) return;
             ConfirmSpreadsheetChange("Delete Sheet", "Delete \"" + workbook.At(*index).name +
                 "\" and all its cells?", "Delete", [this, target, sheet_id, refresh] {
                 const auto document = target.lock();
@@ -185,13 +183,14 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
         }
 
         std::optional<size_t> inserted;
-        if (command == "insert") {
+        if (command == "insert" && workbook.CanInsertSheetAt(*index)) {
             inserted = workbook.InsertSheet(*index);
-        } else if (command == "paste" && copied_sheet_ && copied_sheet_->date1904 == workbook.date1904) {
+        } else if (command == "paste" && copied_sheet_ && copied_sheet_->date1904 == workbook.date1904 &&
+            workbook.CanInsertSheetAt(*index + 1)) {
             inserted = workbook.InsertSheet(*index + 1, copied_sheet_->sheet);
-        } else if (command == "left" && *index > 0) {
+        } else if (command == "left" && *index > 0 && workbook.CanMoveSheet(*index, *index - 1)) {
             workbook.MoveSheet(*index, *index - 1);
-        } else if (command == "right" && *index + 1 < workbook.SheetCount()) {
+        } else if (command == "right" && workbook.CanMoveSheet(*index, *index + 1)) {
             workbook.MoveSheet(*index, *index + 1);
         } else {
             return;

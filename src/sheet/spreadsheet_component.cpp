@@ -112,7 +112,9 @@ void SpreadsheetComponent::MarkChanged() {
 void SpreadsheetComponent::BeginEdit() {
     const CellRange cell(viewport_.selected, viewport_.selected);
     if (document_->read_only || editing_ || !CurrentSheet().CanEditCell(viewport_.selected) ||
-        document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell)) return;
+        document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell) ||
+        (document_->spreadsheet->PreservesOriginalXlsx() &&
+            document_->spreadsheet->HasOriginalFormula(active_sheet_id_, cell))) return;
     viewport_.anchor = viewport_.selected;
     viewport_.follow_selection = true;
     draft_ = SelectedCellText();
@@ -129,6 +131,8 @@ void SpreadsheetComponent::CommitEdit() {
     const auto index = workbook.FindSheet(active_sheet_id_);
     if (index && !document_->read_only && draft_ != original_ &&
         !workbook.HasPivotOutput(active_sheet_id_, {draft_address_, draft_address_}) &&
+        !(workbook.PreservesOriginalXlsx() &&
+            workbook.HasOriginalFormula(active_sheet_id_, {draft_address_, draft_address_})) &&
         workbook.At(*index).SetCell(draft_address_, std::move(draft_), workbook.date1904)) {
         document_->is_dirty = true;
         workbook.MarkPivotSourceChanged(active_sheet_id_, {draft_address_, draft_address_});

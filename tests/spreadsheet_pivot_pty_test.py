@@ -6,8 +6,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from editor_context_menu_pty_test import ESC, Terminal
-from spreadsheet_pty_test import OFFICE_RELS, SHEET_NS, write_excel_style_fixture
+from editor_context_menu_pty_test import ESC, Terminal, mouse
+from spreadsheet_pty_test import OFFICE_RELS, PACKAGE_RELS, SHEET_NS, write_excel_style_fixture
 
 
 def tag(name):
@@ -20,10 +20,10 @@ def write_source(path):
         parts = {name: book.read(name) for name in book.namelist()}
     rows = [
         ("Region", "Quarter", "Units"),
-        ("North", "Q1", 12),
-        ("South", "Q1", 7),
-        ("North", "Q2", 8),
-        ("South", "Q2", 13),
+        ("North", "1", 12),
+        ("South", "1.0", 7),
+        ("North", "2", 8),
+        ("South", "2.00", 13),
     ]
     sheet = ET.Element(tag("worksheet"))
     data = ET.SubElement(sheet, tag("sheetData"))
@@ -31,11 +31,15 @@ def write_source(path):
         row = ET.SubElement(data, tag("row"), {"r": str(index)})
         for column, value in zip("ABC", values):
             cell = ET.SubElement(row, tag("c"), {"r": column + str(index)})
-            if isinstance(value, int):
+            if index > 1 and column in "BC":
                 ET.SubElement(cell, tag("v")).text = str(value)
             else:
                 cell.set("t", "inlineStr")
                 ET.SubElement(ET.SubElement(cell, tag("is")), tag("t")).text = value
+    row = ET.SubElement(data, tag("row"), {"r": "8"})
+    for value in ("erase me", "keep me"):
+        cell = ET.SubElement(row, tag("c"), {"t": "inlineStr"})
+        ET.SubElement(ET.SubElement(cell, tag("is")), tag("t")).text = value
     parts["xl/worksheets/short.xml"] = ET.tostring(sheet)
     with ZipFile(path, "w", ZIP_DEFLATED) as book:
         for name, content in parts.items():
@@ -59,7 +63,7 @@ def choose(term, label, item):
     raise AssertionError((label, item, term.rows))
 
 
-def assert_pivot(path, expected_total, summary="sum"):
+def assert_pivot(path, expected_total, summary="sum", totals=True, style="PivotStyleLight16", caches=1):
     with ZipFile(path) as book:
         assert book.testzip() is None
         read = lambda name: ET.fromstring(book.read(name))
@@ -74,6 +78,10 @@ def assert_pivot(path, expected_total, summary="sum"):
         sheet_rel = str(Path(sheet_path).parent / "_rels" / (Path(sheet_path).name + ".rels"))
         table_part = read(sheet_rel)[0].get("Target").lstrip("/")
         table = read(table_part)
+        assert len(workbook.find(tag("pivotCaches"))) == caches
+        cache_parts = [name for name in book.namelist()
+                       if re.search(r"/pivotCache/(pivotCacheDefinition|pivotCacheRecords)", name)]
+        assert len(cache_parts) == caches * 2
         cache = next(cache for cache in workbook.find(tag("pivotCaches"))
                      if cache.get("cacheId") == table.get("cacheId"))
         assert table.find(tag("dataFields"))[0].get("fld") == "2"
@@ -84,7 +92,16 @@ def assert_pivot(path, expected_total, summary="sum"):
         assert read(cache_part).find(".//" + tag("worksheetSource")).attrib == {"ref": "A1:C5", "sheet": "Data"}
         values = {cell.get("r"): cell.findtext(tag("v")) for cell in read(sheet_path).iter(tag("c"))}
         total_cell = table.find(tag("location")).get("ref").split(":")[-1]
-        assert values[total_cell] == str(expected_total), values
+        assert table.find(tag("pivotTableStyleInfo")).get("name") == style
+        if totals:
+            assert total_cell.startswith("D") and values[total_cell] == str(expected_total), values
+        else:
+            for name in ("rowGrandTotals", "colGrandTotals"):
+                assert table.get(name) in ("false", "0")
+            for name in ("rowItems", "colItems"):
+                assert all(item.get("t") != "grand" for item in table.find(tag(name)))
+            assert total_cell.startswith("C") and not any(cell.startswith("D") for cell in values), values
+        assert len(read(cache_part).find(tag("cacheFields"))[1].find(tag("sharedItems"))) == 2
         assert read("xl/worksheets/input.xml").find(".//" + tag("f")).text == "21*2"
         return {name: book.read(name) for name in book.namelist() if re.search(r"/pivot(?:Cache|Tables)/", name)}
 
@@ -117,7 +134,19 @@ def main(binary):
             saved_parts = assert_pivot(path, 40)
 
         with Terminal(binary, root, path, env) as term:
+            term.click_at(term.position("Sheet 4┊"), button=2)
+            term.click("Delete Sheet...")
+            assert all("and all its cells?" not in row for row in term.rows)
+            term.send(ESC)
+            term.wait_for("Sheet 4┊")
             term.click("Data┊")
+            # A header drag must leave an original worksheet's dimensions unchanged.
+            column_c, header_row = term.position(" C ")
+            edge = (column_c - 2, header_row)
+            wider = (edge[0] + 5, edge[1])
+            term.send(mouse(0, edge) + mouse(32, wider) + mouse(0, wider, "m"))
+            term.click("erase me")
+            term.send(ESC + "[3~")
             term.click("North")
             term.send("changed\r")
             term.send("\x13")
@@ -127,8 +156,11 @@ def main(binary):
             term.send("\x13")
             assert assert_pivot(path, 40) == saved_parts
             with ZipFile(path) as book:
-                data = book.read("xl/worksheets/short.xml")
-                assert b"changed" in data and b"more" in data
+                data = ET.fromstring(book.read("xl/worksheets/short.xml"))
+                assert data.find(".//" + tag("cols")) is None
+                row = data.find(".//" + tag("row") + "[@r='8']")
+                assert [(cell.get("r"), cell.findtext(".//" + tag("t"))) for cell in row] == [("B8", "keep me")]
+                assert b"changed" in ET.tostring(data) and b"more" in ET.tostring(data)
             term.click("Pivot┊")
             term.click(" Sheet ")
             term.click("Refresh Pivot Table")
@@ -146,6 +178,48 @@ def main(binary):
             term.wait_for("Pivot*┊")
             term.send("\x13")
             assert_pivot(path, 4, summary="count")
+
+        with ZipFile(path) as book:
+            parts = {name: book.read(name) for name in book.namelist()}
+        table_path = next(name for name in parts if re.search(r"/pivotTables/pivotTable[0-9]+\.xml$", name))
+        table = ET.fromstring(parts[table_path])
+        cache_id = table.get("cacheId")
+        shared_path = "xl/pivotTables/shared.xml"
+        shared = ET.fromstring(parts[table_path])
+        shared.set("name", "SharedCachePivot")
+        shared.find(tag("location")).set("ref", "N1:Q6")
+        parts[shared_path] = ET.tostring(shared)
+        rel_path = Path(table_path).parent / "_rels" / (Path(table_path).name + ".rels")
+        parts["xl/pivotTables/_rels/shared.xml.rels"] = parts[rel_path.as_posix()]
+        parts["xl/worksheets/_rels/other.xml.rels"] = (
+            f'<Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="rId1" '
+            f'Type="{OFFICE_RELS}/pivotTable" Target="/{shared_path}"/></Relationships>'
+        ).encode()
+        content = ET.fromstring(parts["[Content_Types].xml"])
+        content_tag = content.tag.split("}")[0] + "}Override"
+        ET.SubElement(content, content_tag, {"PartName": "/" + shared_path,
+            "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"})
+        parts["[Content_Types].xml"] = ET.tostring(content)
+
+        table.set("rowGrandTotals", "0")
+        table.set("colGrandTotals", "0")
+        table.find(tag("pivotTableStyleInfo")).set("name", "PivotStyleDark3")
+        parts[table_path] = ET.tostring(table)
+        with ZipFile(path, "w", ZIP_DEFLATED) as book:
+            for name, content in parts.items():
+                book.writestr(name, content)
+
+        with Terminal(binary, root, path, env) as term:
+            term.click("Pivot┊")
+            term.click(" Sheet ")
+            term.click("Refresh Pivot Table")
+            term.wait_for("Pivot*┊")
+            term.send("\x13")
+            assert_pivot(path, None, summary="count", totals=False, style="PivotStyleDark3", caches=2)
+            with ZipFile(path) as book:
+                assert book.read(shared_path) == parts[shared_path]
+                workbook = ET.fromstring(book.read("xl/workbook.xml"))
+                assert any(cache.get("cacheId") == cache_id for cache in workbook.find(tag("pivotCaches")))
 
 
 if __name__ == "__main__":

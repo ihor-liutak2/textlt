@@ -15,6 +15,7 @@ namespace textlt {
 class XlsxCodec {
 public:
     static SpreadsheetSession Read(const std::filesystem::path& path);
+    static void ValidatePreservedWorkbook(const SpreadsheetSession& workbook);
     static void Write(const SpreadsheetSession& workbook, const std::filesystem::path& path);
 };
 

@@ -169,8 +169,14 @@ private:
     }
 
     PivotFields Fields() const {
-        return {FromChoice(row_), FromChoice(column_), static_cast<size_t>(value_), FromChoice(filter_),
+        PivotFields fields{FromChoice(row_), FromChoice(column_), static_cast<size_t>(value_), FromChoice(filter_),
             FromChoice(filter_item_), static_cast<PivotSummary>(summary_)};
+        if (replacing) {
+            const auto& existing = book_->pivots.at(*replacing).fields;
+            fields.row_grand_totals = existing.row_grand_totals;
+            fields.column_grand_totals = existing.column_grand_totals;
+        }
+        return fields;
     }
 
     void UpdatePreview() {

@@ -128,6 +128,8 @@ Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
         if (pivot.fields.columns) item["columns"] = *pivot.fields.columns;
         if (pivot.fields.filter) item["filter"] = *pivot.fields.filter;
         if (pivot.fields.filter_item) item["filter_item"] = *pivot.fields.filter_item;
+        if (!pivot.fields.row_grand_totals) item["row_grand_totals"] = false;
+        if (!pivot.fields.column_grand_totals) item["column_grand_totals"] = false;
         pivots.push_back(std::move(item));
     }
     return Json{{"sheets", std::move(sheets)}, {"pivots", std::move(pivots)}, {"date1904", workbook.date1904}};
@@ -207,7 +209,8 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
         pivot.source = *source_range;
         pivot.output = *output_range;
         pivot.fields = {item_index("rows"), item_index("columns"), JsonSize(item, "values", 0),
-            item_index("filter"), item_index("filter_item"), static_cast<PivotSummary>(summary)};
+            item_index("filter"), item_index("filter_item"), static_cast<PivotSummary>(summary),
+            JsonBool(item, "row_grand_totals", true), JsonBool(item, "column_grand_totals", true)};
         workbook.pivots.push_back(std::move(pivot));
     }
     return workbook;
