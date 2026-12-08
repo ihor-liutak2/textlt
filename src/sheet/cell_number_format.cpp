@@ -93,6 +93,24 @@ std::optional<double> ReadTime(std::string_view text) {
     return (*hour * 3600 + *minute * 60 + *seconds) / kSecondsPerDay;
 }
 
+std::optional<double> ReadTimeWithOffset(std::string_view text) {
+    if (!text.empty() && text.back() == 'Z') {
+        text.remove_suffix(1);
+        return ReadTime(text);
+    }
+    if (text.size() < 6) return ReadTime(text);
+    const size_t offset = text.size() - 6;
+    const auto zone = text.substr(offset);
+    if ((zone.front() != '+' && zone.front() != '-') || zone[3] != ':') return ReadTime(text);
+    const auto hours = Integer(zone.substr(1, 2));
+    const auto minutes = Integer(zone.substr(4, 2));
+    const auto local = ReadTime(text.substr(0, offset));
+    if (!local || !hours || !minutes || *hours < 0 || *hours > 14 || *minutes < 0 || *minutes > 59 ||
+        (*hours == 14 && *minutes != 0)) return std::nullopt;
+    const int seconds = (*hours * 60 + *minutes) * 60;
+    return *local + (zone.front() == '+' ? -seconds : seconds) / static_cast<double>(kSecondsPerDay);
+}
+
 std::optional<double> ReadDate(std::string_view text, bool date1904) {
     if (text.size() < 10 || text[4] != '-' || text[7] != '-') return std::nullopt;
     const auto year = Integer(text.substr(0, 4));
@@ -102,7 +120,7 @@ std::optional<double> ReadDate(std::string_view text, bool date1904) {
         return std::nullopt;
     }
     const auto time = text.size() == 10 ? std::optional<double>(0) :
-        (text[10] == 'T' || text[10] == ' ' ? ReadTime(text.substr(11)) : std::nullopt);
+        (text[10] == 'T' || text[10] == ' ' ? ReadTimeWithOffset(text.substr(11)) : std::nullopt);
     if (!time) return std::nullopt;
     if (!date1904 && *year == 1900 && *month == 2 && *day == 29) return 60 + *time;
     const int days = DaysFromDate({*year, *month, *day});
@@ -451,6 +469,12 @@ std::optional<std::string> ParseCellNumber(std::string_view input, const NumberF
     return value ? std::optional<std::string>(Decimal(*value, -1)) : std::nullopt;
 }
 
+std::optional<double> CellNumericValue(const Cell& cell, bool date1904) {
+    if (cell.kind == Cell::Kind::Number) return ParseSpreadsheetNumber(cell.text);
+    if (cell.kind == Cell::Kind::Date) return ReadDate(cell.text, date1904);
+    return std::nullopt;
+}
+
 std::optional<std::string> DisplayCellValue(const Cell& cell, bool date1904) {
     if (cell.format.IsGeneral() || cell.text.empty()) return std::nullopt;
     const auto code = cell.format.code.empty() ? BuiltinCode(cell.format.builtin) : std::string_view(cell.format.code);
@@ -463,8 +487,7 @@ std::optional<std::string> DisplayCellValue(const Cell& cell, bool date1904) {
         }
         return std::nullopt;
     }
-    const auto numeric = cell.kind == Cell::Kind::Number ? ParseSpreadsheetNumber(cell.text)
-        : cell.kind == Cell::Kind::Date ? ReadDate(cell.text, date1904) : std::nullopt;
+    const auto numeric = CellNumericValue(cell, date1904);
     if (numeric) {
         if (auto formatted = RenderNumber(*numeric, code, date1904)) return *formatted;
     }

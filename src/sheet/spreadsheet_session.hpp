@@ -65,6 +65,26 @@ private:
 enum class SheetAxis { Row, Column };
 enum class SheetAxisEdit { Replace, Insert, Delete };
 
+struct SheetSortKey {
+    size_t field = 0;
+    bool descending = false;
+};
+
+struct SheetSortOptions {
+    SheetAxis records = SheetAxis::Row;
+    bool has_headers = false;
+    bool case_sensitive = false;
+    std::vector<SheetSortKey> keys;
+};
+
+struct SheetSortOrder {
+    CellRange range;
+    SheetAxis records;
+    uint64_t axis_revision;
+    // Each sorted position maps to its original position, relative to the range.
+    std::vector<size_t> original_positions;
+};
+
 struct SheetAxisRange {
     SheetAxis axis;
     size_t first;
@@ -162,6 +182,8 @@ public:
     bool LoadMergedRange(const CellRange& range);
     void LoadCell(CellAddress address, Cell cell);
     SheetCells CopyAxisCells(SheetAxisRange range) const;
+    std::optional<SheetSortOrder> GetSortOrder(const CellRange& data, const SheetSortOptions& options, bool date1904) const;
+    bool ApplySortOrder(const SheetSortOrder& order, bool undo);
     void ReplaceCells(const CellRange& range, const SheetCells& cells);
     void ReplaceAxisCells(SheetAxisRange range, const SheetCells& cells);
     void ShiftAxis(SheetAxisRange range, SheetAxisEdit edit);
@@ -189,6 +211,7 @@ private:
     void UpdateCellExtents();
     SheetCells CellsIn(const CellRange& range) const;
     uint64_t id_ = 0;
+    uint64_t axis_revision_ = 0;
     std::map<CellAddress, Cell> cells_;
     std::vector<CellRange> locked_ranges_;
     std::vector<CellRange> merged_ranges_;

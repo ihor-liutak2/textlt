@@ -22,6 +22,7 @@ struct NumberFormat {
 };
 
 std::optional<double> ParseSpreadsheetNumber(std::string_view text);
+std::optional<double> CellNumericValue(const Cell& cell, bool date1904);
 std::string FormatSpreadsheetNumber(double value);
 NumberFormatCategory FormatCategory(const NumberFormat& format);
 NumberFormat PresetFormat(NumberFormatCategory category);

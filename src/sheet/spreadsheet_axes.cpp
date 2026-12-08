@@ -1,6 +1,7 @@
 #include "sheet/spreadsheet_session.hpp"
 
 #include <algorithm>
+#include <atomic>
 
 namespace textlt {
 
@@ -90,6 +91,8 @@ void Sheet::ShiftAxis(SheetAxisRange range, SheetAxisEdit edit) {
         if (position >= range.first && !removed(position)) sizes.SetFileSize(shifted(position), value);
     }
     UpdateCellExtents();
+    static std::atomic<uint64_t> next_axis_revision{1};
+    axis_revision_ = next_axis_revision.fetch_add(1, std::memory_order_relaxed);
     dirty = true;
 }
 
@@ -114,6 +117,7 @@ bool Sheet::RestoreAxisSnapshot(const Sheet& expected, const Sheet& replacement,
             continue;
         }
         const auto range = std::get<SheetAxisShift>(edit).range;
+        if (axis_revision_ != expected.axis_revision_) return false;
         const auto affected = SheetAxisRange{range.axis, range.first, range.Limit() - range.first}.Cells();
         if (CellsIn(affected) != expected.CellsIn(affected)) return false;
         const auto sizes = [&](const Sheet& sheet) -> const SheetAxisSizes& {
@@ -154,6 +158,7 @@ bool Sheet::RestoreAxisSnapshot(const Sheet& expected, const Sheet& replacement,
             if (merged.Intersection(bounds)) merged_ranges_.push_back(merged);
         }
         ReplaceCells(bounds, replacement.CellsIn(bounds));
+        axis_revision_ = replacement.axis_revision_;
     }
     return true;
 }

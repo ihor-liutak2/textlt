@@ -55,6 +55,7 @@ public:
     std::shared_ptr<DocumentSession> BoundDocument() const { return document_; }
     uint64_t ActiveSheetId() const { return active_sheet_id_; }
     CellRange SelectedRange() const { return Selection(); }
+    CellAddress SelectedAddress() const { return viewport_.selected; }
     std::optional<size_t> SelectedPivot() const;
     bool CanRefreshPivot() const;
     void UseCompactGrid();

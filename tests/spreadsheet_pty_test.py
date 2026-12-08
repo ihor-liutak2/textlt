@@ -861,6 +861,160 @@ def run_fill(binary):
         assert all(address not in cells for address in ("B7", "C7", "B8", "C8"))
 
 
+def run_sort(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-sort-") as directory:
+        root = Path(directory)
+        csv_path = root / "sort.csv"
+        xlsx_path = root / "sort.xlsx"
+        csv_path.write_text("Group,Amount,Record,Outside\nbeta,2,Two,keep1\nalpha,10,Ten,keep2\n"
+                            "Alpha,3,Three,keep3\n,8,Blank,keep4\n", encoding="utf-8")
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, csv_path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
+            term.wait_for("Sheet 1")
+            a1, a2, c5 = (term.position(label) for label in ("Group", "beta", "Blank"))
+
+            def command(label):
+                term.click_at(term.position(" Sheet "))
+                term.click_at(term.wait_for(label))
+
+            def records():
+                return sorted((term.position(label)[1], label) for label in ("Two", "Ten", "Three", "Blank"))
+
+            b = term.position("Amount")[0]
+            b2, b5 = (b, a2[1]), (b, c5[1])
+            term.drag(b5, b2)
+            choose_cell_action(term, b2, "Format Cell...")
+            term.wait_for("Range B2:B5")
+            term.click(" Number")
+            term.click("Apply")
+
+            term.drag(c5, a2)
+            term.position("A2:C5")
+            command("Sort Ascending")
+            assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
+            term.click_at((b, term.position("Ten")[1]))
+            term.send("11\r")
+            term.send("\x1a")
+            assert [label for _, label in records()] == ["Two", "Ten", "Three", "Blank"], term.rows
+            assert "11.00" in term.rows[term.position("Ten")[1] - 1], term.rows
+            term.send("\x19")
+            assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
+            assert "11.00" in term.rows[term.position("Ten")[1] - 1], term.rows
+            term.drag(c5, a2)
+            command("Sort Descending")
+            assert [label for _, label in records()] == ["Two", "Ten", "Three", "Blank"], term.rows
+
+            term.drag(c5, a1)
+            command("Custom Sort...")
+            term.wait_for("Range A1:C5")
+            term.click("Keep first row or column as headers")
+            term.click("Add Level")
+            term.send("B")
+            term.click("  Sort  ")
+            assert [label for _, label in records()] == ["Three", "Ten", "Two", "Blank"], term.rows
+
+            command("Custom Sort...")
+            term.wait_for("Range A1:C5")
+            term.click("Left to right")
+            term.click("Keep first row or column as headers")
+            x, y = term.position("Sort by")
+            term.click_at((x + 12, y))
+            term.send(f"{ESC}[F\x7f2")
+            term.click("Descending")
+            term.click("  Sort  ")
+            assert term.position("Record")[0] < term.position("Amount")[0], term.rows
+            term.send("\x1a")
+            assert term.position("Amount")[0] < term.position("Record")[0], term.rows
+            term.send("\x13")
+            term.click_at(term.wait_for("sort.xlsx"))
+            term.send("\r")
+            term.wait_for("sort.xlsx | XLSX")
+
+        cells = read_xlsx(xlsx_path)["Sheet 1"]
+        assert [cells[f"C{row}"][1] for row in range(1, 6)] == ["Record", "Three", "Ten", "Two", "Blank"]
+        assert [cells[f"B{row}"] for row in range(2, 6)] == [("n", value) for value in ("3", "11", "2", "8")]
+        assert [cells[f"D{row}"][1] for row in range(1, 6)] == ["Outside", "keep1", "keep2", "keep3", "keep4"]
+
+
+def run_sort_regressions(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-sort-edge-cases-") as directory:
+        root = Path(directory)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        csv_path = root / "scores.csv"
+        csv_path.write_text(",Score\nBob,20\nAlice,10\n", encoding="utf-8")
+        with Terminal(binary, root, csv_path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
+            term.click_at(term.wait_for(" 20 "))
+            term.click(" Sheet ")
+            term.click("Sort Ascending")
+            term.wait_for("Select the full range of cells you want to sort.")
+            bob, alice = term.position("Bob"), term.position("Alice")
+            upper, lower = bob[1] - 1, alice[1] - 1
+            assert " 20 " in term.rows[upper], term.rows
+            assert " 10 " in term.rows[lower], term.rows
+
+            term.drag(term.position(" 10 "), bob)
+            term.click(" Sheet ")
+            term.click("Sort Ascending")
+            assert "Alice" in term.rows[upper] and " 10 " in term.rows[upper], term.rows
+            assert "Bob" in term.rows[lower] and " 20 " in term.rows[lower], term.rows
+
+            term.click_at(bob)
+            choose_cell_action(term, bob, "Lock Cell")
+            term.send("\x1a")
+            term.wait_for("The sort cannot be replayed")
+            assert "Alice" in term.rows[upper], term.rows
+            choose_cell_action(term, bob, "Unlock Cell")
+            term.send("\x1a")
+            assert "Bob" in term.rows[upper] and "Alice" in term.rows[lower], term.rows
+
+            term.send("\x19")
+            ax, _ = term.position(" A ")
+            term.click_at((ax - 3, bob[1]), button=2)
+            term.click_at(term.wait_for("Insert Row Above"))
+            assert "Alice" in term.rows[lower], term.rows
+            term.send("\x1a")
+            assert "Alice" in term.rows[upper], term.rows
+            term.send("\x1a")
+            assert "Bob" in term.rows[upper] and "Alice" in term.rows[lower], term.rows
+
+        fixture, dates = root / "fixture.xlsx", root / "dates.xlsx"
+        write_excel_style_fixture(fixture)
+        date_values = (
+            ("2026-01-01", "last"),
+            ("2026-01-01T00:15:00+01:00", "before-last"),
+            ("2024-12-31T23:30:00-01:00", "after-first"),
+            ("2025-01-01T00:00:00Z", "first-utc"),
+        )
+        rows = "".join(
+            f'<row r="{row}"><c r="A{row}" t="d"><v>{date}</v></c>'
+            f'<c r="B{row}" t="inlineStr"><is><t>{label}</t></is></c></row>'
+            for row, (date, label) in enumerate(date_values, 1)
+        )
+        part = "xl/worksheets/input.xml"
+        with ZipFile(fixture) as source, ZipFile(dates, "w", ZIP_DEFLATED) as output:
+            for name in source.namelist():
+                output.writestr(name, f'<worksheet xmlns="{SHEET_NS}"><sheetData>{rows}</sheetData></worksheet>'
+                                if name == part else source.read(name))
+
+        with Terminal(binary, root, dates, env) as term:
+            ax, _ = term.wait_for(" A ")
+            _, first_row = term.wait_for(" last ")
+            term.drag(term.position("first-utc"), (ax, first_row))
+            term.position("A1:B4")
+            term.click(" Sheet ")
+            term.click("Sort Ascending")
+            ordered = [term.position(label)[1] for label in ("first-utc", "after-first", "before-last", " last ")]
+            assert ordered == sorted(set(ordered)), term.rows
+
+
 if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
     if sys.argv[2:] == ["ranges"]:
@@ -870,5 +1024,8 @@ if __name__ == "__main__":
         run_fill(binary)
     elif sys.argv[2:] == ["tabs"]:
         run_tabs(binary)
+    elif sys.argv[2:] == ["sort"]:
+        run_sort(binary)
+        run_sort_regressions(binary)
     else:
         run(binary)

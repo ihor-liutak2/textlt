@@ -241,6 +241,9 @@ void TextltApp::InitializeCommands() {
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
     add("sheet.pivot_table", "Pivot Table...", "Sheet", "", [this] { OpenPivotTable(); });
     add("sheet.refresh_pivot", "Refresh Pivot Table", "Sheet", "", [this] { RefreshPivotTable(); });
+    add("sheet.sort_ascending", "Sort Ascending", "Sheet", "", [this] { SortSpreadsheet(false); });
+    add("sheet.sort_descending", "Sort Descending", "Sheet", "", [this] { SortSpreadsheet(true); });
+    add("sheet.custom_sort", "Custom Sort...", "Sheet", "", [this] { SortSpreadsheet(std::nullopt); });
     add("sheet.view_settings", "Spreadsheet View Settings", "Options", "",
         [this] { OpenSpreadsheetViewSettings(); });
     add("sheet.format_cell", "Format Cell...", "Spreadsheet", "", [this] { OpenSpreadsheetCellFormat(); });

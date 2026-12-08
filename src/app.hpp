@@ -44,6 +44,7 @@
 #include "modals/modal_view_layout.hpp"
 #include "sheet/spreadsheet_component.hpp"
 #include "modals/modal_pivot_table.hpp"
+#include "modals/modal_sheet_sort.hpp"
 #include "sheet/spreadsheet_cell_format.hpp"
 #include "sheet/spreadsheet_view_settings.hpp"
 #include "modals/modal_distraction_options.hpp"
@@ -136,6 +137,7 @@ private:
         SpreadsheetCellFormat,
         SpreadsheetConfirmation,
         PivotTable,
+        SheetSort,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -275,6 +277,10 @@ private:
     void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         size_t index);
     void OpenPivotTable();
+    void SortSpreadsheet(std::optional<bool> descending);
+    void CloseSpreadsheetSort();
+    void ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& document, uint64_t id,
+        const CellRange& range, const SheetSortOptions& options);
     void ClosePivotTable();
     void RefreshPivotTable();
     void ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
@@ -583,6 +589,7 @@ private:
     SpreadsheetViewSettingsModal spreadsheet_view_settings_;
     SpreadsheetCellFormatModal spreadsheet_cell_format_;
     PivotTableModal pivot_table_modal_;
+    SheetSortModal sheet_sort_modal_;
     std::shared_ptr<DocumentSession> pivot_document_;
     DistractionOptionsModal distraction_options_modal_;
     QuickAiModal quick_ai_modal_;
@@ -655,12 +662,16 @@ private:
         bool cut;
         std::optional<std::string> published;
     };
-    struct AxisChange {
-        std::weak_ptr<DocumentSession> document;
+    struct AxisSnapshot {
         Sheet before;
         Sheet after;
         std::vector<SheetEditScope> edits;
+    };
+    struct AxisChange {
+        std::weak_ptr<DocumentSession> document;
+        uint64_t sheet;
         bool date1904;
+        std::variant<AxisSnapshot, SheetSortOrder> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
     void CommitAxisTransaction(AxisTransaction transaction);

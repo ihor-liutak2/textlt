@@ -302,6 +302,9 @@ ftxui::Element TextltApp::Render() {
     if (pivot_table_modal_.IsOpen()) {
         layers.push_back(pivot_table_modal_.View()->Render() | clear_under | center);
     }
+    if (sheet_sort_modal_.IsOpen()) {
+        layers.push_back(sheet_sort_modal_.View()->Render() | clear_under | center);
+    }
     if (spreadsheet_view_settings_.IsOpen()) {
         layers.push_back(spreadsheet_view_settings_.View()->Render() | clear_under | center);
     }
@@ -422,6 +425,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::Tts: return tts_modal_.IsOpen();
         case UiLayer::ViewLayout: return view_layout_modal_.IsOpen();
         case UiLayer::PivotTable: return pivot_table_modal_.IsOpen();
+        case UiLayer::SheetSort: return sheet_sort_modal_.IsOpen();
         case UiLayer::SpreadsheetViewSettings: return spreadsheet_view_settings_.IsOpen();
         case UiLayer::SpreadsheetCellFormat: return spreadsheet_cell_format_.IsOpen();
         case UiLayer::SpreadsheetConfirmation: return static_cast<bool>(pending_spreadsheet_change_);

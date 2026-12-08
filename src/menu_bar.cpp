@@ -489,6 +489,10 @@ void MenuBarComponent::SetSheetMenuVisible(bool visible) {
         {" Pivot Table... ", "sheet.pivot_table", false, false, " Pivot Table... "},
         {" Refresh Pivot Table ", "sheet.refresh_pivot", false, false, " Refresh Pivot Table "},
         {" Spreadsheet View Settings... ", "sheet.view_settings", false, false, " Spreadsheet View Settings... "},
+        {" ───────────────────────── ", "", true},
+        {" Sort Ascending ", "sheet.sort_ascending", false, false, " Sort Ascending "},
+        {" Sort Descending ", "sheet.sort_descending", false, false, " Sort Descending "},
+        {" Custom Sort... ", "sheet.custom_sort", false, false, " Custom Sort... "},
     }, sheet_menu_visible_, visible);
 }
 
@@ -532,6 +536,7 @@ void MenuBarComponent::SetContextualMenu(const std::string& label,
         const auto insertion = tools < 0 ? static_cast<std::ptrdiff_t>(menu_entries_.size()) : tools;
         menu_entries_.insert(menu_entries_.begin() + insertion, label);
         dropdown_items_.insert(dropdown_items_.begin() + insertion, items);
+        for (auto& item : dropdown_items_[insertion]) item.label = ComposeLabel(item);
     } else if (!visible && index >= 0) {
         menu_entries_.erase(menu_entries_.begin() + index);
         dropdown_items_.erase(dropdown_items_.begin() + index);
