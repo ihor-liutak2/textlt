@@ -47,6 +47,12 @@ public:
     std::optional<size_t> SheetTabAt(int x, int y) const;
     void SelectSheet(size_t index);
     bool HasCellRange() const;
+    std::shared_ptr<DocumentSession> BoundDocument() const { return document_; }
+    uint64_t ActiveSheetId() const { return active_sheet_id_; }
+    CellRange SelectedRange() const { return Selection(); }
+    std::optional<size_t> SelectedPivot() const;
+    bool CanRefreshPivot() const;
+    void UseCompactGrid();
     bool CanEditSelection();
     const std::string& SelectedCellText();
     NumberFormat SelectedCellFormat();
@@ -157,6 +163,7 @@ private:
     std::string original_;
     int cursor_ = 0;
     bool editing_ = false;
+    bool compact_grid_ = false;
     SpreadsheetViewOptions options_;
     size_t active_sheet_ = 0;
     uint64_t active_sheet_id_ = 0;

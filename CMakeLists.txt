@@ -371,6 +371,8 @@ add_executable(textlt
   src/sheet/cell_fill_series.cpp
   src/sheet/cell_number_format.cpp
   src/sheet/xlsx_codec.cpp
+  src/sheet/pivot_calculation.cpp
+  src/modals/modal_pivot_table.cpp
   src/sheet/spreadsheet_component.cpp
   src/sheet/spreadsheet_component/display.cpp
   src/sheet/spreadsheet_component/fill.cpp
@@ -1023,6 +1025,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_pivot_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_ranges_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> ranges)

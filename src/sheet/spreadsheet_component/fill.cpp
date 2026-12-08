@@ -90,7 +90,7 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
             const auto target = document.lock();
             if (!target || target->read_only || !target->spreadsheet) return false;
             const auto sheet_index = target->spreadsheet->FindSheet(sheet_id);
-            if (!sheet_index) return false;
+            if (!sheet_index || target->spreadsheet->HasPivotOutput(sheet_id, destination)) return false;
             auto& target_sheet = target->spreadsheet->At(*sheet_index);
             if (target_sheet.TextAt(seeds.First()) != first || target_sheet.MergedRangeAt(seeds.First()) ||
                 (second && (target_sheet.TextAt(seeds.Last()) != *second || target_sheet.MergedRangeAt(seeds.Last())))) {
@@ -111,7 +111,10 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
             if (!valid) return false;
             const auto changed = target_sheet.ApplyFill(std::move(values), series.numeric);
             if (!changed) return false;
-            if (*changed) target->is_dirty = true;
+            if (*changed) {
+                target->is_dirty = true;
+                target->spreadsheet->MarkPivotSourceChanged(sheet_id, destination);
+            }
             return true;
         };
         for (auto& series : drag.choices) {

@@ -158,6 +158,9 @@ ftxui::Element TextltApp::Render() {
     };
 
     if (!distraction_mode) {
+        const auto sheet = workspace_mode_ == WorkspaceMode::Documents ? ActiveSpreadsheet() : nullptr;
+        menu_bar_->SetSheetMenuVisible(static_cast<bool>(sheet));
+        menu_bar_->SetPivotRefreshVisible(sheet && sheet->CanRefreshPivot());
         base_rows.push_back(menu_bar_->Render());
     } else {
         menu_bar_->ClearHitboxes();
@@ -296,6 +299,9 @@ ftxui::Element TextltApp::Render() {
     if (view_layout_modal_.IsOpen()) {
         layers.push_back(view_layout_modal_.View()->Render() | clear_under | center);
     }
+    if (pivot_table_modal_.IsOpen()) {
+        layers.push_back(pivot_table_modal_.View()->Render() | clear_under | center);
+    }
     if (spreadsheet_view_settings_.IsOpen()) {
         layers.push_back(spreadsheet_view_settings_.View()->Render() | clear_under | center);
     }
@@ -415,6 +421,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::IrcSettings: return irc_settings_modal_.IsOpen();
         case UiLayer::Tts: return tts_modal_.IsOpen();
         case UiLayer::ViewLayout: return view_layout_modal_.IsOpen();
+        case UiLayer::PivotTable: return pivot_table_modal_.IsOpen();
         case UiLayer::SpreadsheetViewSettings: return spreadsheet_view_settings_.IsOpen();
         case UiLayer::SpreadsheetCellFormat: return spreadsheet_cell_format_.IsOpen();
         case UiLayer::SpreadsheetConfirmation: return static_cast<bool>(pending_spreadsheet_change_);

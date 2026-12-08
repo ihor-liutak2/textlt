@@ -467,6 +467,11 @@ TextltApp::TextltApp()
               if (auto sheet = ActiveSpreadsheet()) sheet->ApplyCellFormat(std::move(format));
           },
           [this] { CloseSpreadsheetCellFormat(); }),
+      pivot_table_modal_(current_theme_,
+          [this](PivotTable pivot, const PivotResult& result, std::optional<size_t> existing, std::string name) {
+              ApplyPivotTable(std::move(pivot), result, existing, std::move(name));
+          },
+          [this] { ClosePivotTable(); }),
       distraction_options_modal_(
           &current_theme_,
           [this] { return distraction_controller_.Settings(); },
@@ -918,6 +923,7 @@ TextltApp::TextltApp()
         spreadsheet_view_settings_.View(),
         spreadsheet_cell_format_.View(),
         ftxui::Renderer([this] { return RenderSpreadsheetConfirmation(); }),
+        pivot_table_modal_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

@@ -13,6 +13,16 @@
 #include "sheet/spreadsheet_session.hpp"
 
 namespace textlt {
+
+std::optional<double> ParseSpreadsheetNumber(std::string_view text) {
+    if (text.empty()) return std::nullopt;
+    std::istringstream input{std::string(text)};
+    input.imbue(std::locale::classic());
+    double value;
+    if (!(input >> value) || !input.eof() || !std::isfinite(value)) return std::nullopt;
+    return value;
+}
+
 namespace {
 
 using Category = NumberFormatCategory;
@@ -24,15 +34,6 @@ std::string_view Trim(std::string_view text) {
     const auto first = text.find_first_not_of(" \t");
     if (first == text.npos) return {};
     return text.substr(first, text.find_last_not_of(" \t") - first + 1);
-}
-
-std::optional<double> Number(std::string_view text) {
-    if (text.empty()) return std::nullopt;
-    std::istringstream input{std::string(text)};
-    input.imbue(std::locale::classic());
-    double value;
-    if (!(input >> value) || !input.eof() || !std::isfinite(value)) return std::nullopt;
-    return value;
 }
 
 std::string Decimal(double number, int places, bool scientific = false) {
@@ -86,7 +87,7 @@ std::optional<double> ReadTime(std::string_view text) {
     text.remove_prefix(first + 1);
     const auto second = text.find(':');
     const auto minute = Integer(text.substr(0, second));
-    const auto seconds = second == text.npos ? std::optional<double>(0) : Number(text.substr(second + 1));
+    const auto seconds = second == text.npos ? std::optional<double>(0) : ParseSpreadsheetNumber(text.substr(second + 1));
     if (!hour || !minute || !seconds || *hour < 0 || *hour >= 24 || *minute < 0 || *minute >= 60 ||
         *seconds < 0 || *seconds >= 60) return std::nullopt;
     return (*hour * 3600 + *minute * 60 + *seconds) / kSecondsPerDay;
@@ -402,6 +403,10 @@ std::optional<std::string> RenderNumber(double value, std::string_view code, boo
 
 } // namespace
 
+std::string FormatSpreadsheetNumber(double value) {
+    return Decimal(value, -1);
+}
+
 bool NumberFormat::operator<(const NumberFormat& other) const {
     return std::tie(builtin, code) < std::tie(other.builtin, other.code);
 }
@@ -432,16 +437,16 @@ std::optional<std::string> ParseCellNumber(std::string_view input, const NumberF
     if (!format.code.empty()) category = PatternCategory(Sections(format.code).front().tokens);
     if (category == Category::Text) return std::nullopt;
     auto text = Trim(input);
-    if (auto number = Number(text)) return std::string(text);
+    if (auto number = ParseSpreadsheetNumber(text)) return std::string(text);
     std::optional<double> value;
     if (category == Category::Date) value = ReadDate(text, date1904);
     else if (category == Category::Time) value = ReadTime(text);
     else if (category == Category::Fraction) value = ReadFraction(text);
     else if (category == Category::Percentage && !text.empty() && text.back() == '%') {
-        if (auto number = Number(Trim(text.substr(0, text.size() - 1)))) value = *number / 100;
+        if (auto number = ParseSpreadsheetNumber(Trim(text.substr(0, text.size() - 1)))) value = *number / 100;
     } else if ((category == Category::Currency || category == Category::Accounting) &&
         !text.empty() && text.front() == '$') {
-        value = Number(Trim(text.substr(1)));
+        value = ParseSpreadsheetNumber(Trim(text.substr(1)));
     }
     return value ? std::optional<std::string>(Decimal(*value, -1)) : std::nullopt;
 }
@@ -458,7 +463,7 @@ std::optional<std::string> DisplayCellValue(const Cell& cell, bool date1904) {
         }
         return std::nullopt;
     }
-    const auto numeric = cell.kind == Cell::Kind::Number ? Number(cell.text)
+    const auto numeric = cell.kind == Cell::Kind::Number ? ParseSpreadsheetNumber(cell.text)
         : cell.kind == Cell::Kind::Date ? ReadDate(cell.text, date1904) : std::nullopt;
     if (numeric) {
         if (auto formatted = RenderNumber(*numeric, code, date1904)) return *formatted;

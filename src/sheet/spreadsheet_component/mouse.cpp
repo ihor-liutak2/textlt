@@ -16,7 +16,8 @@ using spreadsheet_grid::ScrollbarUnits;
 using spreadsheet_grid::Shift;
 
 int SpreadsheetComponent::RowResizeEdge(const GridSpan& row) const {
-    return row.last + static_cast<int>(row.last < grid_box_.y_max);
+    return row.last + static_cast<int>((!compact_grid_ || options_.horizontal_gridlines) &&
+        row.last < grid_box_.y_max);
 }
 
 bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
@@ -40,7 +41,9 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
     if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed ||
         !grid_box_.Contain(mouse.x, mouse.y)) return false;
     const bool column = mouse.y == grid_box_.y_min;
-    const bool row = mouse.x < grid_box_.x_min + kRowLabelWidth;
+    const int row_gutter_end = grid_box_.x_min + kRowLabelWidth - 1;
+    const bool row = mouse.x <= row_gutter_end &&
+        (!compact_grid_ || options_.horizontal_gridlines || mouse.x == row_gutter_end);
     if (document_->read_only || (!column && !row)) return false;
 
     const auto& spans = column ? grid_columns_ : grid_rows_;

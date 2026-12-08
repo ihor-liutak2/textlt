@@ -13,6 +13,7 @@
 #include "editor/document_session.hpp"
 #include "json_utils.hpp"
 #include "path_utils.hpp"
+#include "sheet/pivot_calculation.hpp"
 #include "windows_environment_path.hpp"
 
 namespace textlt {
@@ -114,13 +115,30 @@ Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
         if (!sheet.MergedRanges().empty()) item["merged_ranges"] = RangesDraftToJson(sheet.MergedRanges());
         sheets.push_back(std::move(item));
     }
-    return sheets;
+    if (workbook.pivots.empty() && !workbook.date1904) return sheets;
+    Json pivots = Json::array();
+    for (const auto& pivot : workbook.pivots) {
+        const auto source = workbook.FindSheet(pivot.source_sheet);
+        const auto output = workbook.FindSheet(pivot.output_sheet);
+        if (!source || !output) continue;
+        Json item = {{"name", pivot.name}, {"source", *source}, {"output", *output},
+            {"source_range", PivotRangeLabel(pivot.source)}, {"output_range", PivotRangeLabel(pivot.output)},
+            {"values", pivot.fields.values}, {"summary", static_cast<unsigned>(pivot.fields.summary)}};
+        if (pivot.fields.rows) item["rows"] = *pivot.fields.rows;
+        if (pivot.fields.columns) item["columns"] = *pivot.fields.columns;
+        if (pivot.fields.filter) item["filter"] = *pivot.fields.filter;
+        if (pivot.fields.filter_item) item["filter_item"] = *pivot.fields.filter_item;
+        pivots.push_back(std::move(item));
+    }
+    return Json{{"sheets", std::move(sheets)}, {"pivots", std::move(pivots)}, {"date1904", workbook.date1904}};
 }
 
 std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
-    if (!value.is_array()) return std::nullopt;
+    const auto saved_sheets = value.find("sheets");
+    const auto& sheet_values = saved_sheets == value.end() ? value : *saved_sheets;
+    if (!sheet_values.is_array()) return std::nullopt;
     std::vector<Sheet> sheets;
-    for (const auto& item : value) {
+    for (const auto& item : sheet_values) {
         if (!item.is_object()) continue;
         Sheet sheet;
         sheet.name = JsonString(item, "name", sheet.name);
@@ -164,7 +182,35 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
         sheets.push_back(std::move(sheet));
     }
     if (sheets.empty()) return std::nullopt;
-    return SpreadsheetSession(std::move(sheets));
+    SpreadsheetSession workbook(std::move(sheets));
+    if (!value.is_object()) return workbook;
+    workbook.date1904 = JsonBool(value, "date1904", false);
+    const auto saved_pivots = value.find("pivots");
+    if (saved_pivots == value.end() || !saved_pivots->is_array()) return workbook;
+    for (const auto& item : *saved_pivots) {
+        if (!item.is_object()) continue;
+        const auto source = JsonSize(item, "source", workbook.SheetCount());
+        const auto output = JsonSize(item, "output", workbook.SheetCount());
+        const auto source_range = ParsePivotRange(JsonString(item, "source_range"));
+        const auto output_range = ParsePivotRange(JsonString(item, "output_range"));
+        const auto summary = JsonSize(item, "summary", 0);
+        if (!source_range || !output_range || source >= workbook.SheetCount() || output >= workbook.SheetCount() ||
+            summary > static_cast<size_t>(PivotSummary::Max)) continue;
+        const auto item_index = [&](const char* key) -> std::optional<size_t> {
+            const auto value = JsonSize(item, key, std::numeric_limits<size_t>::max());
+            return value == std::numeric_limits<size_t>::max() ? std::nullopt : std::optional<size_t>(value);
+        };
+        PivotTable pivot;
+        pivot.name = JsonString(item, "name");
+        pivot.source_sheet = workbook.At(source).Id();
+        pivot.output_sheet = workbook.At(output).Id();
+        pivot.source = *source_range;
+        pivot.output = *output_range;
+        pivot.fields = {item_index("rows"), item_index("columns"), JsonSize(item, "values", 0),
+            item_index("filter"), item_index("filter_item"), static_cast<PivotSummary>(summary)};
+        workbook.pivots.push_back(std::move(pivot));
+    }
+    return workbook;
 }
 
 } // namespace

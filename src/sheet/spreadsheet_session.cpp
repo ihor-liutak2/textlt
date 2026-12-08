@@ -373,6 +373,26 @@ std::optional<size_t> SpreadsheetSession::FindSheet(uint64_t id) const {
     return static_cast<size_t>(found - sheets_.begin());
 }
 
+bool SpreadsheetSession::HasPivotOutput(uint64_t sheet, const CellRange& range) const {
+    return std::any_of(pivots.begin(), pivots.end(), [&](const auto& pivot) {
+        return pivot.output_sheet == sheet && pivot.output.Intersection(range);
+    });
+}
+
+bool SpreadsheetSession::SheetUsedByPivot(uint64_t sheet) const {
+    return std::any_of(pivots.begin(), pivots.end(), [sheet](const auto& pivot) {
+        return pivot.source_sheet == sheet || pivot.output_sheet == sheet;
+    });
+}
+
+void SpreadsheetSession::MarkPivotSourceChanged(uint64_t sheet, const CellRange& range) {
+    for (auto& pivot : pivots) {
+        if (pivot.editable && pivot.source_sheet == sheet && pivot.source.Intersection(range)) {
+            pivot.needs_refresh = true;
+        }
+    }
+}
+
 size_t SpreadsheetSession::AddSheet() {
     return InsertSheet(sheets_.size());
 }
@@ -412,6 +432,7 @@ void SpreadsheetSession::MoveSheet(size_t from, size_t to) {
 
 bool SpreadsheetSession::DeleteSheet(size_t index) {
     if (index >= sheets_.size() || sheets_.size() == 1) return false;
+    if (SheetUsedByPivot(sheets_[index].Id())) return false;
     sheets_.erase(sheets_.begin() + index);
     return true;
 }

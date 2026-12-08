@@ -129,6 +129,7 @@ bool AppEventDispatcher::HandleBodyEvent(ftxui::Event event) {
         !app_.help_dialog_.IsOpen() &&
         !app_.keyboard_shortcuts_modal_.IsOpen() &&
         !app_.custom_processor_builder_modal_.IsOpen() &&
+        !app_.pivot_table_modal_.IsOpen() &&
         !app_.recent_files_modal_.IsOpen() &&
         !app_.search_files_modal_.IsOpen() &&
         !app_.files_modal_.IsOpen() &&

@@ -484,6 +484,20 @@ void MenuBarComponent::SetFileMenuLabels(bool is_favorite, bool comparing) {
     RefreshCurrentDropdownEntries();
 }
 
+void MenuBarComponent::SetSheetMenuVisible(bool visible) {
+    SetContextualMenu("Sheet", {
+        {" Pivot Table... ", "sheet.pivot_table", false, false, " Pivot Table... "},
+        {" Refresh Pivot Table ", "sheet.refresh_pivot", false, false, " Refresh Pivot Table "},
+        {" Spreadsheet View Settings... ", "sheet.view_settings", false, false, " Spreadsheet View Settings... "},
+    }, sheet_menu_visible_, visible);
+}
+
+void MenuBarComponent::SetPivotRefreshVisible(bool visible) {
+    if (pivot_refresh_visible_ == visible) return;
+    pivot_refresh_visible_ = visible;
+    RefreshCurrentDropdownEntries();
+}
+
 void MenuBarComponent::SetNotesMenuVisible(bool visible) {
     SetContextualMenu("Notes", notes_dropdown_items_, notes_menu_visible_, visible);
 }
@@ -503,6 +517,7 @@ void MenuBarComponent::SetTextViewActive(bool active) {
 }
 
 bool MenuBarComponent::IsItemVisible(const DropdownItem& item) const {
+    if (item.command_id == "sheet.refresh_pivot") return pivot_refresh_visible_;
     return !item.text_view_only || text_view_active_;
 }
 

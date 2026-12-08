@@ -49,7 +49,37 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
     first_sheet_tab_ = 0;
     sheet_tabs_box_ = {};
     sheet_tab_boxes_.clear();
-    if (document_) SelectSheet(0);
+    if (document_) {
+        const bool compact = document_->IsMemoryOnly() || !document_->spreadsheet->pivots.empty();
+        if (compact) {
+            UseCompactGrid();
+        } else if (compact_grid_) {
+            compact_grid_ = false;
+            options_ = {};
+        }
+        SelectSheet(0);
+    }
+}
+
+std::optional<size_t> SpreadsheetComponent::SelectedPivot() const {
+    if (!document_) return {};
+    const auto& pivots = document_->spreadsheet->pivots;
+    for (size_t index = 0; index < pivots.size(); ++index) {
+        const auto& pivot = pivots[index];
+        if (pivot.output_sheet == active_sheet_id_ && pivot.output.Contains(viewport_.selected)) return index;
+    }
+    return {};
+}
+
+bool SpreadsheetComponent::CanRefreshPivot() const {
+    const auto index = SelectedPivot();
+    return index && !document_->read_only && document_->spreadsheet->pivots[*index].editable;
+}
+
+void SpreadsheetComponent::UseCompactGrid() {
+    if (compact_grid_) return;
+    compact_grid_ = true;
+    options_ = {false, false, false};
 }
 
 bool SpreadsheetComponent::Edits(const DocumentSession* document) const {
@@ -80,7 +110,9 @@ void SpreadsheetComponent::MarkChanged() {
 }
 
 void SpreadsheetComponent::BeginEdit() {
-    if (document_->read_only || editing_ || !CurrentSheet().CanEditCell(viewport_.selected)) return;
+    const CellRange cell(viewport_.selected, viewport_.selected);
+    if (document_->read_only || editing_ || !CurrentSheet().CanEditCell(viewport_.selected) ||
+        document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell)) return;
     viewport_.anchor = viewport_.selected;
     viewport_.follow_selection = true;
     draft_ = SelectedCellText();
@@ -96,8 +128,10 @@ void SpreadsheetComponent::CommitEdit() {
     auto& workbook = *document_->spreadsheet;
     const auto index = workbook.FindSheet(active_sheet_id_);
     if (index && !document_->read_only && draft_ != original_ &&
+        !workbook.HasPivotOutput(active_sheet_id_, {draft_address_, draft_address_}) &&
         workbook.At(*index).SetCell(draft_address_, std::move(draft_), workbook.date1904)) {
         document_->is_dirty = true;
+        workbook.MarkPivotSourceChanged(active_sheet_id_, {draft_address_, draft_address_});
         if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
             reveal_active_sheet_ = true;
         }

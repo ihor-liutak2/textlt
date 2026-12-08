@@ -43,6 +43,7 @@
 #include "modals/modal_tts.hpp"
 #include "modals/modal_view_layout.hpp"
 #include "sheet/spreadsheet_component.hpp"
+#include "modals/modal_pivot_table.hpp"
 #include "sheet/spreadsheet_cell_format.hpp"
 #include "sheet/spreadsheet_view_settings.hpp"
 #include "modals/modal_distraction_options.hpp"
@@ -134,6 +135,7 @@ private:
         SpreadsheetViewSettings,
         SpreadsheetCellFormat,
         SpreadsheetConfirmation,
+        PivotTable,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -263,6 +265,11 @@ private:
     void CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
     void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         size_t index);
+    void OpenPivotTable();
+    void ClosePivotTable();
+    void RefreshPivotTable();
+    void ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
+        std::string new_sheet);
     void OpenSpreadsheetViewSettings();
     void CloseSpreadsheetViewSettings();
     void OpenSpreadsheetCellFormat();
@@ -566,6 +573,8 @@ private:
     ViewLayoutModal view_layout_modal_;
     SpreadsheetViewSettingsModal spreadsheet_view_settings_;
     SpreadsheetCellFormatModal spreadsheet_cell_format_;
+    PivotTableModal pivot_table_modal_;
+    std::shared_ptr<DocumentSession> pivot_document_;
     DistractionOptionsModal distraction_options_modal_;
     QuickAiModal quick_ai_modal_;
     AiSettingsModal ai_settings_modal_;

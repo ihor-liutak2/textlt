@@ -21,6 +21,8 @@ struct NumberFormat {
     bool IsGeneral() const { return builtin == 0 && code.empty(); }
 };
 
+std::optional<double> ParseSpreadsheetNumber(std::string_view text);
+std::string FormatSpreadsheetNumber(double value);
 NumberFormatCategory FormatCategory(const NumberFormat& format);
 NumberFormat PresetFormat(NumberFormatCategory category);
 std::optional<std::string> ParseCellNumber(std::string_view text, const NumberFormat& format, bool date1904);

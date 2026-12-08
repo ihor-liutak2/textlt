@@ -169,9 +169,21 @@ int main() {
     menu_bar.RefreshShortcutLabels();
     const int file_index = MenuBarTestAccess::MenuIndex(menu_bar, "File");
     Expect(file_index >= 0, "The File menu should be present.");
-    Expect(menu_bar.CommandIdAt(file_index, 1) == "file.open" &&
-            menu_bar.CommandIdAt(file_index, 2) == "file.save_as",
+    Expect(menu_bar.CommandIdAt(file_index, 1) == "file.new_sheet" &&
+            menu_bar.CommandIdAt(file_index, 2) == "file.open" &&
+            menu_bar.CommandIdAt(file_index, 3) == "file.save_as",
         "File should use a single Open item before Save As.");
+
+    Expect(MenuBarTestAccess::MenuIndex(menu_bar, "Sheet") == -1, "Sheet should be hidden by default.");
+    menu_bar.SetSheetMenuVisible(true);
+    const auto sheet_index = MenuBarTestAccess::MenuIndex(menu_bar, "Sheet");
+    Expect(sheet_index >= 0 && menu_bar.CommandIdAt(sheet_index, 0) == "sheet.pivot_table",
+        "Sheet should offer pivot creation.");
+    Expect(menu_bar.CommandIdAt(sheet_index, 1) == "sheet.view_settings",
+        "Refresh should appear only inside a compatible pivot.");
+    menu_bar.SetPivotRefreshVisible(true);
+    Expect(menu_bar.CommandIdAt(sheet_index, 1) == "sheet.refresh_pivot", "Sheet should offer pivot refresh.");
+    menu_bar.SetSheetMenuVisible(false);
 
     const int edit_index = MenuBarTestAccess::MenuIndex(menu_bar, "Edit");
     Expect(edit_index >= 0, "The Edit menu should be present.");

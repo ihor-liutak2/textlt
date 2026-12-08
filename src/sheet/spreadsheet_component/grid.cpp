@@ -18,7 +18,6 @@ using spreadsheet_grid::ScrollbarUnits;
 
 namespace {
 
-constexpr int kRowGap = 1;
 
 } // namespace
 
@@ -59,14 +58,15 @@ private:
             });
             if (candidate != fill->choices.end()) preview = &*candidate;
         }
+        const int row_gap = component.compact_grid_ && !component.options_.horizontal_gridlines ? 0 : 1;
         const int height = box.y_max - box.y_min + 1;
         const int pane_width = BoxWidth(box);
-        const bool show_vertical = pane_width > kRowLabelWidth + 2 && height > 1 + kRowGap;
-        const bool show_horizontal = pane_width > kRowLabelWidth + 2 && height > 2 + kRowGap;
+        const bool show_vertical = pane_width > kRowLabelWidth + 2 && height > 1 + row_gap;
+        const bool show_horizontal = pane_width > kRowLabelWidth + 2 && height > 2 + row_gap;
         const Box grid{box.x_min, box.x_max - static_cast<int>(show_vertical), box.y_min,
             box.y_max - static_cast<int>(show_horizontal)};
         component.grid_box_ = grid;
-        const int row_start = grid.y_min + 1 + kRowGap;
+        const int row_start = grid.y_min + 1 + row_gap;
         const int column_start = grid.x_min + kRowLabelWidth;
         const int row_space = grid.y_max - row_start + 1;
         const int column_space = grid.x_max - column_start + 1;
@@ -79,7 +79,7 @@ private:
         };
         const auto column_width = [&](size_t column) { return sheet.column_widths.At(column); };
         const auto focus = fill ? fill->end : view.selected;
-        LayoutAxis(rows, row_start, row_space, row_height, kRowGap, Sheet::kMaxRows,
+        LayoutAxis(rows, row_start, row_space, row_height, row_gap, Sheet::kMaxRows,
             view.first_row, view.follow_selection ? focus.row : view.first_row);
         LayoutAxis(columns, column_start, column_space, column_width, 0, Sheet::kMaxColumns,
             view.first_column, view.follow_selection ? focus.column : view.first_column);
@@ -90,9 +90,10 @@ private:
         AddCell(grid.x_min, grid.y_min, gutter_width, "", true, false, true, component.options_.vertical_gridlines);
         for (const auto& column : columns) {
             AddCell(column.first, grid.y_min, column.last - column.first + 1,
-                ColumnLabel(column.index), true, false, column.complete, component.options_.vertical_gridlines);
+                ColumnLabel(column.index), true, component.compact_grid_ && column.index == view.selected.column,
+                column.complete, component.options_.vertical_gridlines);
         }
-        if (grid.y_min < grid.y_max) AddRule(grid, grid.y_min + 1, gutter_width, std::nullopt);
+        if (row_gap && grid.y_min < grid.y_max) AddRule(grid, grid.y_min + 1, gutter_width, std::nullopt);
 
         for (const auto& row : rows) {
             const int resize_edge = component.RowResizeEdge(row);
@@ -100,7 +101,7 @@ private:
                 : VerticalBorder(row.index, columns.front().index, CellSide::Left);
             for (int y = row.first; y <= row.last; ++y) {
                 AddCell(grid.x_min, y, gutter_width, y == row.first ? std::to_string(row.index + 1) : "",
-                    true, false, true, left);
+                    true, component.compact_grid_ && row.index == view.selected.row, true, left);
             }
             for (const auto& column : columns) {
                 const CellAddress address{row.index, column.index};
@@ -134,7 +135,11 @@ private:
                 const bool selected = selection.Contains(address);
                 const bool active_in_range = !selection.IsSingleCell() && address == view.selected;
                 if (!cell.layout.wrap && row_height(row.index) == 1) {
-                    AddCell(column.first, row.first, width, DisplayText(value, text_width), false, selected,
+                    auto label = DisplayText(value, text_width);
+                    if (component.compact_grid_ && cell.kind == Cell::Kind::Number) {
+                        label.insert(0, std::max(0, text_width - string_width(label)), ' ');
+                    }
+                    AddCell(column.first, row.first, width, label, false, selected,
                         column.complete, right, active_in_range);
                     continue;
                 }
@@ -159,7 +164,7 @@ private:
             2 * view.visible_columns}));
         if (show_vertical) {
             const Box track{box.x_max, box.x_max, grid.y_min + 1, grid.y_max};
-            const auto last_page = FitStart(0, view.scroll_rows - 1, row_space, row_height, kRowGap);
+            const auto last_page = FitStart(0, view.scroll_rows - 1, row_space, row_height, row_gap);
             component.vertical_scrollbar_ = {track, ScrollbarMetrics(track.y_max - track.y_min + 1,
                 ScrollbarUnits(view.visible_rows), ScrollbarUnits(last_page + view.visible_rows),
                 ScrollbarUnits(view.first_row))};

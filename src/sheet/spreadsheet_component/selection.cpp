@@ -58,7 +58,10 @@ NumberFormat SpreadsheetComponent::SelectedCellFormat() {
 }
 
 bool SpreadsheetComponent::CanEditSelection() {
-    return document_ && !document_->read_only && !CurrentSheet().HasLockedCells(Selection());
+    if (!document_ || document_->read_only) return false;
+    const auto selection = Selection();
+    return !CurrentSheet().HasLockedCells(selection) &&
+        !document_->spreadsheet->HasPivotOutput(active_sheet_id_, selection);
 }
 
 SpreadsheetComponent::SelectionState SpreadsheetComponent::SelectionWrap() {
@@ -115,7 +118,7 @@ void SpreadsheetComponent::ToggleSelectionBorder(CellSide side) {
 }
 
 bool SpreadsheetComponent::CanMergeSelection() {
-    return document_ && !document_->read_only && CurrentSheet().CanMerge(Selection());
+    return CanEditSelection() && CurrentSheet().CanMerge(Selection());
 }
 
 bool SpreadsheetComponent::CanUnmergeSelection() {
@@ -134,7 +137,8 @@ std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
         const auto target = document.lock();
         if (!target || target->read_only || !target->spreadsheet) return;
         const auto index = target->spreadsheet->FindSheet(sheet_id);
-        if (index && target->spreadsheet->At(*index).MergeCells(range, discard)) target->is_dirty = true;
+        if (index && !target->spreadsheet->HasPivotOutput(sheet_id, range) &&
+            target->spreadsheet->At(*index).MergeCells(range, discard)) target->is_dirty = true;
     };
 }
 
@@ -151,12 +155,18 @@ void SpreadsheetComponent::ApplyCellFormat(NumberFormat format) {
     const bool date1904 = document_->spreadsheet->date1904;
     bool changed = false;
     Selection().ForEach([&](CellAddress cell) { changed |= sheet.SetCellFormat(cell, format, date1904); });
-    if (changed) MarkChanged();
+    if (changed) {
+        MarkChanged();
+        document_->spreadsheet->MarkPivotSourceChanged(active_sheet_id_, Selection());
+    }
 }
 
 void SpreadsheetComponent::ClearSelectedCell() {
-    if (document_ && !document_->read_only && CurrentSheet().SetCell(viewport_.selected, {})) {
+    const CellRange cell(viewport_.selected, viewport_.selected);
+    if (document_ && !document_->read_only && !document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell) &&
+        CurrentSheet().SetCell(viewport_.selected, {})) {
         document_->is_dirty = true;
+        document_->spreadsheet->MarkPivotSourceChanged(active_sheet_id_, cell);
         reveal_active_sheet_ = true;
     }
 }
@@ -168,8 +178,9 @@ std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
         if (!session || session->read_only || !session->spreadsheet) return;
         auto& workbook = *session->spreadsheet;
         const auto index = workbook.FindSheet(sheet_id);
-        if (index && workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
+        if (index && !workbook.HasPivotOutput(sheet_id, {address, address}) && workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
             session->is_dirty = true;
+            workbook.MarkPivotSourceChanged(sheet_id, {address, address});
         }
     };
 }

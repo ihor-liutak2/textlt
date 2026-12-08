@@ -122,12 +122,19 @@ Element SpreadsheetComponent::OnRender() {
         }
     }
     const auto lock = SelectionLock();
+    const auto pivot = SelectedPivot();
+    auto pivot_label = emptyElement();
+    if (pivot) {
+        const bool stale = document_->spreadsheet->pivots[*pivot].needs_refresh;
+        pivot_label = text(stale ? " Pivot table · Refresh needed  " : " Pivot table  ") | color(theme_.gutter);
+    }
     return vbox({
         hbox({
             text(" " + AddressLabel() + " ") | bold,
             lock == SelectionState::Off ? emptyElement()
                 : text(lock == SelectionState::On ? "[Locked] " : "[Partially locked] "),
-            text("│ ") | color(theme_.gutter),
+            pivot_label,
+            text(compact_grid_ ? "  " : "│ ") | color(theme_.gutter),
             cell_value | xflex | reflect(input_box_),
         }) | size(HEIGHT, EQUAL, 1),
         RenderGrid() | flex,

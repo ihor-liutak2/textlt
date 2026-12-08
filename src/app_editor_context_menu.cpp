@@ -147,7 +147,8 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
         {"left", "Move Sheet Left", editable && index > 0},
         {"right", "Move Sheet Right", editable && index + 1 < workbook.SheetCount()},
         {},
-        {"delete", "Delete Sheet...", editable && workbook.SheetCount() > 1},
+        {"delete", "Delete Sheet...", editable && workbook.SheetCount() > 1 &&
+            !workbook.SheetUsedByPivot(workbook.At(index).Id())},
     }, [this, pane, target = std::weak_ptr<DocumentSession>(document), sheet_id = workbook.At(index).Id()]
         (const std::string& command) {
         const auto document = target.lock();

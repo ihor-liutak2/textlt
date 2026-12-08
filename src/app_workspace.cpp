@@ -1,5 +1,9 @@
 #include "app.hpp"
 
+#include <cctype>
+#include <stdexcept>
+#include "ftxui/screen/string.hpp"
+
 #include <algorithm>
 #include <filesystem>
 #include <string>
@@ -65,6 +69,105 @@ void TextltApp::FocusActiveDocumentPane() {
         sheet->TakeFocus();
     } else if (text_editor_) {
         text_editor_->TakeFocus();
+    }
+}
+
+void TextltApp::OpenPivotTable() {
+    if (workspace_mode_ != WorkspaceMode::Documents) return;
+    const auto component = ActiveSpreadsheet();
+    if (!component) return;
+    CloseDropdown();
+    const auto document = component->BoundDocument();
+    if (document->read_only) {
+        NotifyWarning("This workbook is read-only.");
+        return;
+    }
+    component->CommitEdit();
+    const auto editing = component->SelectedPivot();
+    if (editing && !document->spreadsheet->pivots[*editing].editable) {
+        NotifyWarning("This pivot can be edited and refreshed in Excel.");
+        return;
+    }
+    pivot_document_ = document;
+    SetActiveLayer(UiLayer::PivotTable);
+    pivot_table_modal_.Open(*document->spreadsheet, component->ActiveSheetId(),
+        component->SelectedRange(), editing);
+}
+
+void TextltApp::ClosePivotTable() {
+    pivot_table_modal_.Close();
+    pivot_document_.reset();
+    FocusEditor();
+}
+
+void TextltApp::ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
+    std::string new_sheet) {
+    const auto component = ActiveSpreadsheet();
+    const auto document = component ? component->BoundDocument() : nullptr;
+    if (!document || document->read_only ||
+        (pivot_table_modal_.IsOpen() && pivot_document_ != document)) {
+        throw std::runtime_error("The active workbook is unavailable.");
+    }
+    auto workbook = *document->spreadsheet;
+    if (!existing) {
+        for (size_t number = workbook.pivots.size() + 1;; ++number) {
+            pivot.name = "PivotTable" + std::to_string(number);
+            if (std::none_of(workbook.pivots.begin(), workbook.pivots.end(),
+                [&](const auto& table) { return table.name == pivot.name; })) break;
+        }
+        if (!pivot.output_sheet) {
+            if (new_sheet.empty() || ftxui::Utf8ToGlyphs(new_sheet).size() > 31 ||
+                new_sheet.find_first_of("[]:*?/\\") != std::string::npos ||
+                new_sheet.front() == '\'' || new_sheet.back() == '\'') {
+                throw std::runtime_error("Enter a valid Excel worksheet name of 1–31 characters.");
+            }
+            const auto fold = [](std::string value) {
+                for (auto& ch : value) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                return value;
+            };
+            for (size_t index = 0; index < workbook.SheetCount(); ++index) {
+                if (fold(workbook.At(index).name) == fold(new_sheet)) {
+                    throw std::runtime_error("That worksheet name is already in use.");
+                }
+            }
+            const auto index = workbook.AddSheet();
+            auto& sheet = workbook.At(index);
+            sheet.name = std::move(new_sheet);
+            pivot.output_sheet = sheet.Id();
+        }
+    }
+    MaterializePivot(workbook, pivot, result, existing);
+    const auto destination = *workbook.FindSheet(pivot.output_sheet);
+    *document->spreadsheet = std::move(workbook);
+    document->is_dirty = true;
+    component->UseCompactGrid();
+    component->SelectSheet(destination);
+    if (pivot_table_modal_.IsOpen()) ClosePivotTable();
+    active_action_ = existing ? "Pivot table updated" : "Pivot table created";
+}
+
+void TextltApp::RefreshPivotTable() {
+    if (workspace_mode_ != WorkspaceMode::Documents) return;
+    const auto component = ActiveSpreadsheet();
+    if (!component || !component->CanRefreshPivot()) return;
+    CloseDropdown();
+    component->CommitEdit();
+    const auto index = component->SelectedPivot();
+    const auto& workbook = *component->BoundDocument()->spreadsheet;
+    auto pivot = workbook.pivots[*index];
+    try {
+        const auto source = workbook.FindSheet(pivot.source_sheet);
+        if (!source) throw std::runtime_error("The source worksheet is missing.");
+        const auto& source_sheet = workbook.At(*source);
+        if (pivot.fields.filter && pivot.filter_value) {
+            const auto items = PivotFilterItems(source_sheet, pivot.source, *pivot.fields.filter);
+            pivot.fields.filter_item = FindPivotFilterItem(items, *pivot.filter_value);
+            if (!pivot.fields.filter_item) throw std::runtime_error("The selected pivot filter value is missing.");
+        }
+        const auto result = CalculatePivot(source_sheet, pivot.source, pivot.fields);
+        ApplyPivotTable(pivot, result, index, {});
+    } catch (const std::exception& failure) {
+        NotifyWarning(failure.what());
     }
 }
 

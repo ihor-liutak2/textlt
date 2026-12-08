@@ -239,6 +239,8 @@ void TextltApp::InitializeCommands() {
     add("theme.open", "Theme", "Options", "", [this] { CommandThemeOpen(); });
     add("theme.colors", "Theme Color Settings", "Help", "", [this] { OpenThemeColorsModal(); });
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
+    add("sheet.pivot_table", "Pivot Table...", "Sheet", "", [this] { OpenPivotTable(); });
+    add("sheet.refresh_pivot", "Refresh Pivot Table", "Sheet", "", [this] { RefreshPivotTable(); });
     add("sheet.view_settings", "Spreadsheet View Settings", "Options", "",
         [this] { OpenSpreadsheetViewSettings(); });
     add("sheet.format_cell", "Format Cell...", "Spreadsheet", "", [this] { OpenSpreadsheetCellFormat(); });

@@ -31,6 +31,8 @@ public:
     void SetTheme(const Theme* theme) { theme_ = theme; }
     void SetShortcutProvider(ShortcutProvider provider);
     void RefreshShortcutLabels();
+    void SetSheetMenuVisible(bool visible);
+    void SetPivotRefreshVisible(bool visible);
     void SetNotesMenuVisible(bool visible);
     void SetActionsMenuVisible(bool visible);
     void SetConnectMenuVisible(bool visible);
@@ -95,6 +97,8 @@ private:
     bool notes_menu_visible_ = true;
     bool actions_menu_visible_ = true;
     bool connect_menu_visible_ = true;
+    bool sheet_menu_visible_ = false;
+    bool pivot_refresh_visible_ = false;
     bool text_view_active_ = true;
     bool notes_trash_selected_ = false;
 

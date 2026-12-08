@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "sheet/cell_number_format.hpp"
+#include "sheet/pivot_table.hpp"
 
 namespace textlt {
 
@@ -156,6 +158,25 @@ private:
     size_t column_count_ = 0;
 };
 
+struct PivotResult;
+
+struct PivotTable {
+    std::string name;
+    uint64_t source_sheet = 0;
+    CellRange source{{}, {}};
+    uint64_t output_sheet = 0;
+    CellRange output{{}, {}};
+    PivotFields fields;
+    bool editable = true;
+    bool modified = true;
+    bool needs_refresh = false;
+    std::optional<Cell> filter_value;
+    std::string part;
+    std::shared_ptr<const PivotResult> cache;
+};
+
+struct XlsxOriginal;
+
 class SpreadsheetSession {
 public:
     SpreadsheetSession();
@@ -166,6 +187,9 @@ public:
     const Sheet& At(size_t index) const { return sheets_.at(index); }
     size_t SheetCount() const { return sheets_.size(); }
     std::optional<size_t> FindSheet(uint64_t id) const;
+    bool HasPivotOutput(uint64_t sheet, const CellRange& range) const;
+    bool SheetUsedByPivot(uint64_t sheet) const;
+    void MarkPivotSourceChanged(uint64_t sheet, const CellRange& range);
     size_t AddSheet();
     size_t InsertSheet(size_t index);
     size_t InsertSheet(size_t index, Sheet sheet);
@@ -173,6 +197,8 @@ public:
     bool DeleteSheet(size_t index);
     void MarkSaved();
     bool date1904 = false;
+    std::vector<PivotTable> pivots;
+    std::shared_ptr<const XlsxOriginal> original_xlsx;
 
 private:
     std::vector<Sheet> sheets_;
