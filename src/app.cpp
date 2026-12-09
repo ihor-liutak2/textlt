@@ -468,8 +468,12 @@ TextltApp::TextltApp()
           },
           [this] { CloseSpreadsheetCellFormat(); }),
       pivot_table_modal_(current_theme_,
-          [this](PivotTable pivot, const PivotResult& result, std::optional<size_t> existing, std::string name) {
-              ApplyPivotTable(std::move(pivot), result, existing, std::move(name));
+          [this](PivotTable pivot, const PivotResult& result, std::optional<size_t> existing, std::string name,
+              const std::vector<PivotValueField>& extra_values) {
+              ApplyPivotTable(std::move(pivot), result, existing, std::move(name), extra_values);
+          },
+          [this](size_t pivot, const std::vector<PivotSummary>& summaries) {
+              ApplyPivotSummaries(pivot, summaries);
           },
           [this] { ClosePivotTable(); }),
       sheet_sort_modal_(current_theme_, [this] { CloseSpreadsheetSort(); }),

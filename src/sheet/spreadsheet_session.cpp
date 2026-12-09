@@ -362,9 +362,26 @@ SpreadsheetSession::SpreadsheetSession(Sheet sheet) {
     sheets_.push_back(std::move(sheet));
 }
 
-SpreadsheetSession::SpreadsheetSession(std::vector<Sheet> sheets) : sheets_(std::move(sheets)) {
+SpreadsheetSession::SpreadsheetSession(std::vector<Sheet> sheets, const SpreadsheetSession* previous)
+    : sheets_(std::move(sheets)) {
     if (sheets_.empty()) sheets_.emplace_back();
-    for (auto& sheet : sheets_) sheet.id_ = NextSheetId();
+    if (previous && previous->SheetCount() != sheets_.size()) {
+        throw std::runtime_error("The refreshed workbook has a different worksheet list.");
+    }
+    for (size_t index = 0; index < sheets_.size(); ++index) {
+        auto& sheet = sheets_[index];
+        if (!previous) {
+            sheet.id_ = NextSheetId();
+            continue;
+        }
+        const auto& old = previous->At(index);
+        if (sheet.name != old.name) {
+            throw std::runtime_error("The refreshed workbook changed its worksheet names or order.");
+        }
+        sheet.id_ = old.id_;
+        sheet.axis_revision_ = old.axis_revision_;
+        sheet.cursor = old.cursor;
+    }
 }
 
 std::optional<size_t> SpreadsheetSession::FindSheet(uint64_t id) const {

@@ -282,9 +282,10 @@ private:
     void ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& document, uint64_t id,
         const CellRange& range, const SheetSortOptions& options);
     void ClosePivotTable();
+    void ApplyPivotSummaries(size_t pivot, const std::vector<PivotSummary>& summaries);
     void RefreshPivotTable();
     void ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
-        std::string new_sheet);
+        std::string new_sheet, const std::vector<PivotValueField>& extra_values = {});
     void OpenSpreadsheetViewSettings();
     void CloseSpreadsheetViewSettings();
     void OpenSpreadsheetCellFormat();

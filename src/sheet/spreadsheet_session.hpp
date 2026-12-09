@@ -242,7 +242,7 @@ class SpreadsheetSession {
 public:
     SpreadsheetSession();
     explicit SpreadsheetSession(Sheet sheet);
-    explicit SpreadsheetSession(std::vector<Sheet> sheets);
+    explicit SpreadsheetSession(std::vector<Sheet> sheets, const SpreadsheetSession* previous = nullptr);
 
     Sheet& At(size_t index) { return sheets_.at(index); }
     const Sheet& At(size_t index) const { return sheets_.at(index); }

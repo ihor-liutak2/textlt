@@ -2,6 +2,10 @@
 #include "sheet/xlsx_original.hpp"
 #include "sheet/pivot_calculation.hpp"
 
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+#include "sheet/formulon_workbook.hpp"
+#endif
+
 #include <archive.h>
 #include <archive_entry.h>
 #include <pugixml.hpp>
@@ -9,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cerrno>
 #include <cstdio>
 #include <iterator>
 #include <map>
@@ -81,11 +86,18 @@ int RewindWorkbook(std::FILE* file) {
 
 using Parts = std::map<std::string, std::string>;
 
-Parts ReadParts(std::FILE* file, std::set<std::string> wanted, bool all = false) {
+struct XlsxInput {
+    std::FILE* file = nullptr;
+    const std::vector<uint8_t>* bytes = nullptr;
+};
+
+Parts ReadParts(const XlsxInput& input, std::set<std::string> wanted, bool all = false) {
     std::unique_ptr<archive, decltype(&archive_read_free)> zip(archive_read_new(), &archive_read_free);
     if (!zip) throw std::runtime_error("Unable to create XLSX reader.");
     CheckArchive(archive_read_support_format_zip_seekable(zip.get()), zip.get(), "Unable to initialize XLSX reader");
-    CheckArchive(archive_read_open_fd(zip.get(), RewindWorkbook(file), 10240), zip.get(), "Unable to open XLSX");
+    const auto status = input.file ? archive_read_open_fd(zip.get(), RewindWorkbook(input.file), 10240)
+        : archive_read_open_memory(zip.get(), input.bytes->data(), input.bytes->size());
+    CheckArchive(status, zip.get(), "Unable to open XLSX");
     Parts parts;
     archive_entry* entry = nullptr;
     while (all || !wanted.empty()) {
@@ -787,9 +799,7 @@ void ReadPivots(SpreadsheetSession& book, const XlsxOriginal& original) {
                     }
                 }
             }
-            if (!advanced && !unsupported_field && data && one_field(data) && one_field(row) &&
-                one_field(column) && one_field(pages) && cache_link != caches.end() &&
-                parts.count(cache_link->second)) {
+            if (cache_link != caches.end() && parts.count(cache_link->second)) {
                 pugi::xml_document cache_doc;
                 const auto cache = ParsePart(parts, cache_link->second, "pivotCacheDefinition", cache_doc);
                 const auto source_type = Child(cache, "cacheSource");
@@ -800,12 +810,15 @@ void ReadPivots(SpreadsheetSession& book, const XlsxOriginal& original) {
                 for (const auto field : Child(cache, "cacheFields").children()) {
                     if (Child(field, "fieldGroup") || field.attribute("formula")) grouped = true;
                 }
-                if (!grouped && source_range && !source.attribute("name") &&
+                if (source_range && !source.attribute("name") &&
                     std::string_view(source_type.attribute("type").value()) == "worksheet") {
                     for (size_t index = 0; index < book.SheetCount(); ++index) {
                         if (book.At(index).name == source_name) pivot.source_sheet = book.At(index).Id();
                     }
                     pivot.source = *source_range;
+                }
+                if (pivot.source_sheet && !grouped && !advanced && !unsupported_field && data &&
+                    one_field(data) && one_field(row) && one_field(column) && one_field(pages)) {
                     const auto field_index = [](pugi::xml_attribute value) -> std::optional<size_t> {
                         const int index = value.as_int(-1);
                         return index < 0 ? std::nullopt : std::optional<size_t>(index);
@@ -817,14 +830,14 @@ void ReadPivots(SpreadsheetSession& book, const XlsxOriginal& original) {
                     const auto value_field = field_index(value.attribute("fld"));
                     const std::string_view summary = value.attribute("subtotal").as_string("sum");
                     bool summary_supported = false;
-                    for (const auto item : {PivotSummary::Sum, PivotSummary::Count, PivotSummary::Average,
-                            PivotSummary::Min, PivotSummary::Max}) {
+                    for (size_t index = 0; index < PivotSummaryCount(); ++index) {
+                        const auto item = static_cast<PivotSummary>(index);
                         if (summary != PivotSummaryXml(item)) continue;
                         pivot.fields.summary = item;
                         summary_supported = true;
                     }
                     if (value_field) pivot.fields.values = *value_field;
-                    const auto width = source_range->Last().column - source_range->First().column + 1;
+                    const auto width = pivot.source.Last().column - pivot.source.First().column + 1;
                     const auto in_bounds = [width](std::optional<size_t> field) {
                         return !field || *field < width;
                     };
@@ -1471,22 +1484,16 @@ void SavePreservedWorkbook(archive* zip, const SpreadsheetSession& workbook) {
     for (const auto& [part, bytes] : parts) WritePart(zip, part, bytes);
 }
 
-} // namespace
-
-SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
-    // Keep the same file open across ZIP passes so an atomic replacement cannot mix versions.
-    const auto closeFile = [](std::FILE* file) { std::fclose(file); };
-    std::unique_ptr<std::FILE, decltype(closeFile)> file(OpenWorkbook(path), closeFile);
-    if (!file) throw std::runtime_error("Unable to open XLSX.");
+SpreadsheetSession ReadWorkbook(const XlsxInput& input, const SpreadsheetSession* previous = nullptr) {
     const std::string rootRels = "_rels/.rels";
-    const auto package = ReadParts(file.get(), {rootRels});
+    const auto package = ReadParts(input, {rootRels});
     const auto workbookPart = FindPart(ReadRelationships(package, rootRels, {}), "officeDocument");
     if (workbookPart.empty()) Invalid("missing workbook relationship");
 
     const auto workbookPath = std::filesystem::u8path(workbookPart);
     const auto workbookRels = (workbookPath.parent_path() / "_rels" / workbookPath.filename())
         .generic_u8string() + ".rels";
-    const auto metadata = ReadParts(file.get(), {workbookPart, workbookRels});
+    const auto metadata = ReadParts(input, {workbookPart, workbookRels});
     const auto relationships = ReadRelationships(metadata, workbookRels, workbookPath);
 
     pugi::xml_document workbookXml;
@@ -1504,13 +1511,16 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
         wanted.insert(relationship->second.part);
     }
     if (!hasSheets) Invalid("workbook has no sheets");
+    if (previous && previous->SheetCount() != worksheets.size()) {
+        throw std::runtime_error("Formulon changed the worksheet list while refreshing a pivot.");
+    }
     if (worksheets.empty()) return {};
     const bool date1904 = Child(workbook, "workbookPr").attribute("date1904").as_bool();
     const auto stylesPart = FindPart(relationships, "styles");
     if (!stylesPart.empty()) wanted.insert(stylesPart);
     const auto stringPart = FindPart(relationships, "sharedStrings");
     if (!stringPart.empty()) wanted.insert(stringPart);
-    auto parts = ReadParts(file.get(), std::move(wanted));
+    auto parts = ReadParts(input, std::move(wanted));
     std::vector<CellStyle> formats;
     if (!stylesPart.empty()) {
         pugi::xml_document doc;
@@ -1586,12 +1596,12 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
         ReadLockedRanges(worksheet, sheet);
         sheets.push_back(std::move(sheet));
     }
-    SpreadsheetSession result(std::move(sheets));
+    SpreadsheetSession result(std::move(sheets), previous);
     result.date1904 = date1904;
     result.MarkSaved();
     auto original = std::make_shared<XlsxOriginal>();
     original->workbook = workbookPart;
-    original->parts = ReadParts(file.get(), {}, true);
+    original->parts = ReadParts(input, {}, true);
     for (size_t index = 0; index < worksheets.size(); ++index) {
         original->worksheets.push_back({worksheets[index].second, result.At(index), std::move(formulas[index])});
     }
@@ -1600,6 +1610,16 @@ SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
     original->contains_pivots = original->contains_pivots || !result.pivots.empty();
     result.original_xlsx = std::move(original);
     return result;
+}
+
+} // namespace
+
+SpreadsheetSession XlsxCodec::Read(const std::filesystem::path& path) {
+    // Keep the same file open across ZIP passes so an atomic replacement cannot mix versions.
+    const auto closeFile = [](std::FILE* file) { std::fclose(file); };
+    std::unique_ptr<std::FILE, decltype(closeFile)> file(OpenWorkbook(path), closeFile);
+    if (!file) throw std::runtime_error("Unable to open XLSX.");
+    return ReadWorkbook({file.get(), nullptr});
 }
 
 void XlsxCodec::ValidatePreservedWorkbook(const SpreadsheetSession& workbook) {
@@ -1632,7 +1652,7 @@ void XlsxCodec::ValidatePreservedWorkbook(const SpreadsheetSession& workbook) {
     }
 }
 
-void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::path& path) {
+static void WriteWorkbook(archive* zip, const SpreadsheetSession& input) {
     std::optional<SpreadsheetSession> recovered;
     for (size_t index = 0; index < input.pivots.size(); ++index) {
         const auto& saved = input.pivots[index];
@@ -1645,20 +1665,10 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
         MaterializePivot(*recovered, pivot, result, index);
     }
     const auto& workbook = recovered ? *recovered : input;
-    ValidatePreservedWorkbook(workbook);
-    std::unique_ptr<archive, decltype(&archive_write_free)> zip(archive_write_new(), &archive_write_free);
-    if (!zip) throw std::runtime_error("Unable to create XLSX writer.");
-    CheckArchive(archive_write_set_format_zip(zip.get()), zip.get(), "Unable to initialize XLSX writer");
-#ifdef _WIN32
-    const auto result = archive_write_open_filename_w(zip.get(), path.c_str());
-#else
-    const auto result = archive_write_open_filename(zip.get(), path.c_str());
-#endif
-    CheckArchive(result, zip.get(), "Unable to create XLSX");
+    XlsxCodec::ValidatePreservedWorkbook(workbook);
 
     if (workbook.PreservesOriginalXlsx()) {
-        SavePreservedWorkbook(zip.get(), workbook);
-        CheckArchive(archive_write_close(zip.get()), zip.get(), "Unable to finish XLSX");
+        SavePreservedWorkbook(zip, workbook);
         return;
     }
 
@@ -1666,7 +1676,7 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
     auto package = packageXml.append_child("Relationships");
     package.append_attribute("xmlns") = kPackageRelationships;
     AppendRelationship(package, "rId1", "officeDocument", kWorkbookPath);
-    WritePart(zip.get(), "_rels/.rels", packageXml);
+    WritePart(zip, "_rels/.rels", packageXml);
 
     pugi::xml_document contentXml;
     auto content = contentXml.append_child("Types");
@@ -1692,7 +1702,7 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
         AppendContentType(content, kStylesPath, "styles");
         pugi::xml_document styles_doc;
         BuildStyles(styles_doc, styles);
-        WritePart(zip.get(), kStylesPath, styles_doc);
+        WritePart(zip, kStylesPath, styles_doc);
     }
 
     std::map<uint64_t, std::string> sheet_parts;
@@ -1716,16 +1726,157 @@ void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::pa
         WriteSheetData(worksheet, sheet, styles);
         WriteMergedRanges(worksheet, sheet);
         WriteLockedRanges(worksheet, sheet);
-        WritePart(zip.get(), "xl/" + part, doc);
+        WritePart(zip, "xl/" + part, doc);
     }
 
     Parts pivot_parts;
     WritePivots(pivot_parts, kWorkbookPath, book, links, content, workbook, sheet_parts);
-    for (const auto& [part, bytes] : pivot_parts) WritePart(zip.get(), part, bytes);
-    WritePart(zip.get(), "[Content_Types].xml", contentXml);
-    WritePart(zip.get(), kWorkbookPath, workbookXml);
-    WritePart(zip.get(), "xl/_rels/workbook.xml.rels", linksXml);
+    for (const auto& [part, bytes] : pivot_parts) WritePart(zip, part, bytes);
+    WritePart(zip, "[Content_Types].xml", contentXml);
+    WritePart(zip, kWorkbookPath, workbookXml);
+    WritePart(zip, "xl/_rels/workbook.xml.rels", linksXml);
+}
+
+void XlsxCodec::Write(const SpreadsheetSession& input, const std::filesystem::path& path) {
+    std::unique_ptr<archive, decltype(&archive_write_free)> zip(archive_write_new(), &archive_write_free);
+    if (!zip) throw std::runtime_error("Unable to create XLSX writer.");
+    CheckArchive(archive_write_set_format_zip(zip.get()), zip.get(), "Unable to initialize XLSX writer");
+#ifdef _WIN32
+    const auto result = archive_write_open_filename_w(zip.get(), path.c_str());
+#else
+    const auto result = archive_write_open_filename(zip.get(), path.c_str());
+#endif
+    CheckArchive(result, zip.get(), "Unable to create XLSX");
+
+    WriteWorkbook(zip.get(), input);
     CheckArchive(archive_write_close(zip.get()), zip.get(), "Unable to finish XLSX");
 }
+
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+struct NativePivot {
+    FormulonWorkbook book;
+    size_t sheet;
+    size_t index;
+};
+
+static NativePivot OpenFormulonPivot(const SpreadsheetSession& workbook, size_t index) {
+    const auto& pivot = workbook.pivots.at(index);
+    const auto sheet = workbook.FindSheet(pivot.output_sheet);
+    if (!sheet) throw std::runtime_error("The destination worksheet is missing.");
+
+    std::vector<uint8_t> bytes;
+    std::unique_ptr<archive, decltype(&archive_write_free)> zip(archive_write_new(), &archive_write_free);
+    if (!zip) throw std::runtime_error("Unable to stage the workbook for Formulon.");
+    CheckArchive(archive_write_set_format_zip(zip.get()), zip.get(), "Unable to initialize workbook staging");
+    const auto append = [](archive* writer, void* context, const void* data, size_t size) -> la_ssize_t {
+        try {
+            auto& output = *static_cast<std::vector<uint8_t>*>(context);
+            const auto begin = static_cast<const uint8_t*>(data);
+            output.insert(output.end(), begin, begin + size);
+            return static_cast<la_ssize_t>(size);
+        } catch (const std::exception&) {
+            archive_set_error(writer, ENOMEM, "Unable to buffer the workbook");
+            return -1;
+        }
+    };
+    CheckArchive(archive_write_open(zip.get(), &bytes, nullptr, append, nullptr), zip.get(),
+        "Unable to open workbook staging");
+    WriteWorkbook(zip.get(), workbook);
+    CheckArchive(archive_write_close(zip.get()), zip.get(), "Unable to finish workbook staging");
+
+    FormulonWorkbook native(bytes);
+    const auto native_sheet = native.FindSheet(workbook.At(*sheet).name);
+    if (!native_sheet) throw std::runtime_error("Formulon could not read the destination worksheet.");
+    const auto native_pivot = native.FindPivot(*native_sheet, pivot.name);
+    if (!native_pivot) throw std::runtime_error("Formulon could not read the selected pivot.");
+    return {std::move(native), *native_sheet, *native_pivot};
+}
+
+template <typename Change>
+static SpreadsheetSession ChangeFormulonPivot(const SpreadsheetSession& workbook, size_t index, Change change,
+    bool refreshed_source = false) {
+    const auto& pivot = workbook.pivots.at(index);
+    const auto sheet = workbook.FindSheet(pivot.output_sheet);
+    auto native = OpenFormulonPivot(workbook, index);
+    change(native);
+    const auto saved = native.book.SaveXlsx();
+    auto refreshed = ReadWorkbook({nullptr, &saved}, &workbook);
+    const auto stable_pivots = [](const SpreadsheetSession& session) {
+        std::multiset<std::pair<uint64_t, std::string>> names;
+        for (const auto& item : session.pivots) names.emplace(item.output_sheet, item.name);
+        return names;
+    };
+    if (stable_pivots(refreshed) != stable_pivots(workbook)) {
+        throw std::runtime_error("Saving the refreshed workbook would change its list of pivot tables.");
+    }
+    if (refreshed.date1904 != workbook.date1904) {
+        throw std::runtime_error("Saving the refreshed workbook would change its date system.");
+    }
+    for (auto& report : refreshed.pivots) {
+        if (refreshed_source && report.output_sheet == pivot.output_sheet && report.name == pivot.name) continue;
+        const auto original = std::find_if(workbook.pivots.begin(), workbook.pivots.end(), [&](const auto& item) {
+            return item.output_sheet == report.output_sheet && item.name == report.name;
+        });
+        if (original != workbook.pivots.end()) report.needs_refresh = original->needs_refresh;
+    }
+    for (size_t sheet_index = 0; sheet_index < workbook.SheetCount(); ++sheet_index) {
+        const auto& before = workbook.At(sheet_index);
+        auto& after = refreshed.At(sheet_index);
+        if (!SameRanges(before.LockedRanges(), after.LockedRanges())) {
+            throw std::runtime_error("Saving the refreshed workbook would change its locked ranges.");
+        }
+        const auto* original = workbook.original_xlsx ? workbook.original_xlsx->FindSheet(before.Id()) : nullptr;
+        const auto* result = refreshed.original_xlsx->FindSheet(before.Id());
+        if (original && (!result || original->formulas != result->formulas)) {
+            throw std::runtime_error("Saving the refreshed workbook would change its formula cells.");
+        }
+        for (const auto& [address, value] : before.Cells()) {
+            const auto& saved_value = after.CellAt(address);
+            if (value == saved_value) continue;
+            if (original && original->formulas.count(address)) continue;
+            const CellRange cell{address, address};
+            if (workbook.HasPivotOutput(before.Id(), cell)) continue;
+            if (value.text.empty() && refreshed.HasPivotOutput(before.Id(), cell)) continue;
+            const bool same_text = value.text == saved_value.text && value.kind == saved_value.kind;
+            const auto original_number = CellNumericValue(value, workbook.date1904);
+            const bool normalized_number = original_number &&
+                original_number == CellNumericValue(saved_value, workbook.date1904);
+            if (!same_text && !normalized_number) {
+                throw std::runtime_error("Saving the refreshed workbook would change a cell outside the pivot reports.");
+            }
+            // Keep the editor's original value and formatting when the writer
+            // emits an equivalent numeric value, including ISO date cells.
+            after.LoadCell(address, value);
+        }
+        after.dirty = before.dirty || sheet_index == *sheet;
+    }
+    return refreshed;
+}
+
+SpreadsheetSession XlsxCodec::RefreshFormulonPivot(const SpreadsheetSession& workbook, size_t index) {
+    return ChangeFormulonPivot(workbook, index, [](NativePivot& pivot) {
+        pivot.book.RefreshPivot(pivot.sheet, pivot.index);
+    }, true);
+}
+
+SpreadsheetSession XlsxCodec::AddFormulonPivotValues(const SpreadsheetSession& workbook, size_t index,
+    const std::vector<PivotValueField>& fields) {
+    return ChangeFormulonPivot(workbook, index, [&](NativePivot& pivot) {
+        pivot.book.AddPivotValueFields(pivot.sheet, pivot.index, fields);
+    });
+}
+std::vector<PivotValueSetting> XlsxCodec::ReadFormulonPivotValues(const SpreadsheetSession& workbook, size_t index) {
+    const auto pivot = OpenFormulonPivot(workbook, index);
+    return pivot.book.PivotValueSettings(pivot.sheet, pivot.index);
+}
+
+SpreadsheetSession XlsxCodec::UpdateFormulonPivotValues(const SpreadsheetSession& workbook, size_t index,
+    const std::vector<PivotSummary>& summaries) {
+    return ChangeFormulonPivot(workbook, index, [&](NativePivot& pivot) {
+        pivot.book.UpdatePivotValueSummaries(pivot.sheet, pivot.index, summaries);
+    });
+}
+
+#endif
 
 } // namespace textlt

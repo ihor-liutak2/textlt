@@ -693,15 +693,24 @@ Run from the build directory:
 
 #### Check the optional Formulon integration
 
-With CMake 4.2.3 or newer, build TextLT with Formulon and run the formula locale
-check. The check reports the linked version and converts formula text between
-English and German without opening a workbook.
+With CMake 4.2.3 or newer, enable Formulon to calculate pivot summaries in
+TextLT. In the pivot dialog, select **Additional values**, choose a field and
+an aggregation, and select **Add value** for each additional measure.
+**Refresh Pivot Table** uses Formulon for reports with multiple value fields.
+To change an aggregation in a saved report, select a report cell, open
+**Pivot Table…**, and select the value field and its new aggregation.
+The check exercises formula localization, an in-memory XLSX pivot round trip,
+source refresh, and projection into the TextLT grid.
 
 ```bash
 cmake -S . -B build/formulon -DCMAKE_BUILD_TYPE=Release -DTEXTLT_ENABLE_SHEET_FORMULAS=ON
 cmake --build build/formulon --config Release --target textlt
 ctest --test-dir build/formulon -C Release -R '^textlt_formulon_check$' --output-on-failure
 ```
+
+To check a saved XLSX with Formulon, pass its path to
+`textlt --formulon-check file.xlsx`. The command serializes and reopens a
+copy in memory and checks that the pivot tables retain their names and sheets.
 
 #### Rebuild and Test Local Changes
 

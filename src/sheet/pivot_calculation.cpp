@@ -1,5 +1,9 @@
 #include "sheet/pivot_calculation.hpp"
 
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+#include "sheet/formulon_pivot.hpp"
+#endif
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -51,6 +55,7 @@ PivotItemKey ItemKey(const Cell& cell) {
     return {cell.kind, number, number ? std::string_view{} : std::string_view(cell.text)};
 }
 
+#ifndef TEXTLT_ENABLE_SHEET_FORMULAS
 struct Aggregate {
     size_t count = 0;
     size_t numbers = 0;
@@ -83,11 +88,14 @@ struct Aggregate {
             break;
         case PivotSummary::Min: value = min; break;
         case PivotSummary::Max: value = max; break;
+        default: throw std::runtime_error("This pivot summary requires Formulon.");
         }
         if (!std::isfinite(value)) return {"#NUM!", Cell::Kind::Error};
         return {FormatSpreadsheetNumber(value), Cell::Kind::Number};
     }
 };
+
+#endif
 
 Cell Label(const Cell& cell) {
     return cell.text.empty() ? Cell{"(blank)"} : cell;
@@ -95,13 +103,23 @@ Cell Label(const Cell& cell) {
 
 } // namespace
 
+size_t PivotSummaryCount() {
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    return static_cast<size_t>(PivotSummary::End);
+#else
+    return static_cast<size_t>(PivotSummary::Product);
+#endif
+}
+
 const char* PivotSummaryLabel(PivotSummary summary) {
-    constexpr const char* labels[] = {"Sum", "Count", "Average", "Min", "Max"};
+    constexpr const char* labels[] = {"Sum", "Count", "Average", "Min", "Max", "Product",
+        "Count Numbers", "StdDev", "StdDevP", "Var", "VarP"};
     return labels[static_cast<size_t>(summary)];
 }
 
 const char* PivotSummaryXml(PivotSummary summary) {
-    constexpr const char* names[] = {"sum", "count", "average", "min", "max"};
+    constexpr const char* names[] = {"sum", "count", "average", "min", "max", "product",
+        "countNums", "stdDev", "stdDevP", "var", "varP"};
     return names[static_cast<size_t>(summary)];
 }
 
@@ -202,10 +220,12 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
     std::vector<std::map<PivotItemKey, size_t>> lookup(width);
     std::map<size_t, size_t> row_indices;
     std::map<size_t, size_t> column_indices;
+#ifndef TEXTLT_ENABLE_SHEET_FORMULAS
     std::map<std::pair<size_t, size_t>, Aggregate> groups;
     std::map<size_t, Aggregate> row_totals;
     std::map<size_t, Aggregate> column_totals;
     Aggregate grand;
+#endif
     for (size_t row = source.First().row + 1; row <= source.Last().row; ++row) {
         auto& record = result.records.emplace_back();
         for (size_t field = 0; field < width; ++field) {
@@ -220,11 +240,13 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
         const size_t col_item = fields.columns ? record[*fields.columns] : 0;
         if (row_indices.try_emplace(row_item, result.row_items.size()).second) result.row_items.push_back(row_item);
         if (column_indices.try_emplace(col_item, result.column_items.size()).second) result.column_items.push_back(col_item);
+#ifndef TEXTLT_ENABLE_SHEET_FORMULAS
         const auto& cell = result.items[fields.values][record[fields.values]];
         groups[{row_item, col_item}].Add(cell);
         row_totals[row_item].Add(cell);
         column_totals[col_item].Add(cell);
         grand.Add(cell);
+#endif
     }
     if (result.row_items.empty()) throw std::runtime_error("No source rows match the filter.");
     const bool total_column = fields.columns && fields.row_grand_totals;
@@ -253,6 +275,17 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
         labels.push_back(fields.columns ? Label(result.items[*fields.columns][col]) : Cell{value_label});
     }
     if (total_column) labels.push_back({"Grand Total"});
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    for (const auto row : result.row_items) {
+        auto& cells = result.cells.emplace_back(output_width);
+        cells.front() = fields.rows ? Label(result.items[*fields.rows][row]) : Cell{"Total"};
+    }
+    if (total_row) {
+        auto& totals = result.cells.emplace_back(output_width);
+        totals.front() = {"Grand Total"};
+    }
+    CalculateFormulonPivot(fields, result);
+#else
     for (const auto row : result.row_items) {
         auto& cells = result.cells.emplace_back();
         cells.push_back(fields.rows ? Label(result.items[*fields.rows][row]) : Cell{"Total"});
@@ -268,6 +301,7 @@ PivotResult CalculatePivot(const Sheet& sheet, const CellRange& source, const Pi
         for (const auto col : result.column_items) totals.push_back(column_totals.at(col).Value(fields.summary));
         if (total_column) totals.push_back(grand.Value(fields.summary));
     }
+#endif
     return result;
 }
 

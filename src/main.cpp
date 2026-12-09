@@ -35,6 +35,11 @@ int main(int argc, char* argv[]) {
     SetConsoleOutputCP(CP_UTF8);
 #endif
 
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    if (argc == 3 && textlt::Utf8FromPath(argv[1]) == "--formulon-check") {
+        return textlt::CheckFormulonFile(std::filesystem::path(argv[2])) ? 0 : 1;
+    }
+#endif
     bool startup_check = false;
     if (argc == 2) {
         const std::string option = textlt::Utf8FromPath(argv[1]);
@@ -54,7 +59,7 @@ int main(int argc, char* argv[]) {
                 << "       textlt --version\n"
                 << "       textlt --startup-check  (check runtime dependencies and user storage)\n";
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
-            std::cout << "       textlt --formulon-check  (check linked library and formula locales)\n";
+            std::cout << "       textlt --formulon-check [file.xlsx]  (check formula locales or an XLSX pivot round trip)\n";
 #endif
             return 0;
         }

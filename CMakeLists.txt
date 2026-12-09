@@ -439,10 +439,17 @@ if(TEXTLT_ENABLE_SHEET_FORMULAS)
     endif()
   endblock()
 
-  add_library(textlt_sheet_formulas STATIC src/sheet/formulon_check.cpp)
+  add_library(textlt_sheet_formulas STATIC
+    src/sheet/formulon_check.cpp
+    src/sheet/formulon_pivot.cpp
+    src/sheet/formulon_workbook.cpp
+    src/sheet/formulon_xlsx.cpp)
+  target_include_directories(textlt_sheet_formulas PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(textlt_sheet_formulas PRIVATE formulon_static)
   target_link_libraries(textlt PRIVATE textlt_sheet_formulas)
-  set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS TEXTLT_ENABLE_SHEET_FORMULAS)
+  set_property(SOURCE src/main.cpp src/app_workspace.cpp src/sheet/pivot_calculation.cpp
+    src/sheet/spreadsheet_component.cpp src/sheet/xlsx_codec.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS TEXTLT_ENABLE_SHEET_FORMULAS)
   add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
 endif()
 
@@ -1070,7 +1077,7 @@ if(UNIX)
     set_tests_properties(textlt_spreadsheet_axis_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_pivot_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt> ${TEXTLT_ENABLE_SHEET_FORMULAS})
     set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_sort_pty_test
       COMMAND ${Python3_EXECUTABLE} -B

@@ -73,7 +73,12 @@ std::optional<size_t> SpreadsheetComponent::SelectedPivot() const {
 
 bool SpreadsheetComponent::CanRefreshPivot() const {
     const auto index = SelectedPivot();
-    return index && !document_->read_only && document_->spreadsheet->pivots[*index].editable;
+    if (!index || document_->read_only) return false;
+    const auto& workbook = *document_->spreadsheet;
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    if (workbook.PreservesOriginalXlsx()) return true;
+#endif
+    return workbook.pivots[*index].editable;
 }
 
 void SpreadsheetComponent::UseCompactGrid() {

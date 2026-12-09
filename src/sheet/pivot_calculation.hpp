@@ -14,6 +14,7 @@ struct PivotResult {
     size_t filter_rows = 0;
 };
 
+size_t PivotSummaryCount();
 const char* PivotSummaryLabel(PivotSummary summary);
 const char* PivotSummaryXml(PivotSummary summary);
 std::string PivotAddress(CellAddress cell);

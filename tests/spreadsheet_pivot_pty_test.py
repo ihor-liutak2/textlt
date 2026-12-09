@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -12,6 +13,22 @@ from spreadsheet_pty_test import OFFICE_RELS, PACKAGE_RELS, SHEET_NS, write_exce
 
 def tag(name):
     return f"{{{SHEET_NS}}}{name}"
+
+
+def read_sheet(book, name=None):
+    workbook = ET.fromstring(book.read("xl/workbook.xml"))
+    sheets = workbook.find(tag("sheets"))
+    sheet = sheets[0] if name is None else next(node for node in sheets if node.get("name") == name)
+    rel_id = sheet.get(f"{{{OFFICE_RELS}}}id")
+    workbook_links = ET.fromstring(book.read("xl/_rels/workbook.xml.rels"))
+    target = next(node.get("Target") for node in workbook_links if node.get("Id") == rel_id)
+    part = target.lstrip("/") if target.startswith("/") else "xl/" + target
+    return ET.fromstring(book.read(part))
+
+
+def sheet_numbers(sheet):
+    return [float(node.findtext(tag("v"))) for node in sheet.iter(tag("c"))
+            if node.get("t", "n") == "n" and node.findtext(tag("v")) is not None]
 
 
 def write_source(path):
@@ -106,7 +123,7 @@ def assert_pivot(path, expected_total, summary="sum", totals=True, style="PivotS
         return {name: book.read(name) for name in book.namelist() if re.search(r"/pivot(?:Cache|Tables)/", name)}
 
 
-def main(binary):
+def main(binary, check_formulon=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         path = root / "sales.xlsx"
@@ -221,6 +238,81 @@ def main(binary):
                 workbook = ET.fromstring(book.read("xl/workbook.xml"))
                 assert any(cache.get("cacheId") == cache_id for cache in workbook.find(tag("pivotCaches")))
 
+        if check_formulon:
+            result = subprocess.run(
+                [binary, "--formulon-check", str(path)], capture_output=True, text=True, timeout=15
+            )
+            assert result.returncode == 0, result.stderr
+            assert "retained 2 pivot table(s)" in result.stdout, result.stdout
+
+            write_source(path)
+            with Terminal(binary, root, path, env) as term:
+                term.click("Data┊")
+                term.click(" Sheet ")
+                term.click("Pivot Table...")
+                term.wait_for("A1:C5")
+                choose(term, "Rows", "Region")
+                choose(term, "Columns", "Quarter")
+                choose(term, "Values", "Units")
+                term.click("Additional values")
+                choose(term, "Extra field", "Units")
+                choose(term, "Extra calc", "Average")
+                term.click("Add value")
+                term.wait_for("Average of Units")
+                term.click("Apply")
+                term.wait_for("Pivot*┊")
+                term.send("\x13")
+                term.wait_for("Pivot┊")
+
+            with Terminal(binary, root, path, env) as term:
+                term.click("Data┊")
+                column, header = term.wait_for("Units")
+                term.click_at((column, header + 1))
+                term.send("32\r")
+                term.click("Pivot┊")
+                term.click(" Sheet ")
+                term.click("Refresh Pivot Table")
+                term.wait_for("Pivot*┊")
+                term.send("\x13")
+                term.wait_for("Pivot┊")
+
+            with ZipFile(path) as book:
+                numbers = sheet_numbers(read_sheet(book, "Pivot"))
+                assert 60 in numbers and 15 in numbers, numbers
+                reports = [ET.fromstring(book.read(name)) for name in book.namelist()
+                           if re.search(r"/pivotTables/[^/]+\.xml$", name)]
+                assert {node.get("name") for node in reports} == {"PivotTable1"}
+                report = next(node for node in reports if node.get("name") == "PivotTable1")
+                assert len(report.find(tag("dataFields"))) == 2
+                original = read_sheet(book)
+                date_cell = next(node for node in original.iter(tag("c")) if node.get("r") == "H2")
+                assert date_cell.get("t") == "d" and date_cell.findtext(tag("v")) == "2026-12-06"
+                assert "21*2" in {node.text for node in original.iter(tag("f"))}
+
+            with Terminal(binary, root, path, env) as term:
+                term.click("Pivot┊")
+                term.click(" Sheet ")
+                term.click("Pivot Table...")
+                term.wait_for("Edit Pivot Table")
+                choose(term, "Value field", "Average of Units")
+                choose(term, "Summarize", "Max")
+                term.click("Apply")
+                term.wait_for("Pivot*┊")
+                term.send("\x13")
+                term.wait_for("Pivot┊")
+
+            with ZipFile(path) as book:
+                report_path = next(name for name in book.namelist()
+                                   if re.search(r"/pivotTables/[^/]+\.xml$", name))
+                updated = ET.fromstring(book.read(report_path))
+                fields = updated.find(tag("dataFields"))
+                assert [(field.get("name"), field.get("subtotal", "sum")) for field in fields] == [
+                    ("Sum of Units", "sum"), ("Average of Units", "max")]
+                numbers = sheet_numbers(read_sheet(book, "Pivot"))
+                assert 60 in numbers and 32 in numbers and 15 not in numbers, numbers
+                for child in ("rowFields", "colFields", "pivotTableStyleInfo"):
+                    assert ET.tostring(updated.find(tag(child))) == ET.tostring(report.find(tag(child)))
+
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], len(sys.argv) > 2 and sys.argv[2] == "ON")

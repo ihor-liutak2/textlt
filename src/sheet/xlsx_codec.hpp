@@ -16,6 +16,12 @@ class XlsxCodec {
 public:
     static SpreadsheetSession Read(const std::filesystem::path& path);
     static void ValidatePreservedWorkbook(const SpreadsheetSession& workbook);
+    static SpreadsheetSession AddFormulonPivotValues(const SpreadsheetSession& workbook, size_t index,
+        const std::vector<PivotValueField>& fields);
+    static std::vector<PivotValueSetting> ReadFormulonPivotValues(const SpreadsheetSession& workbook, size_t index);
+    static SpreadsheetSession UpdateFormulonPivotValues(const SpreadsheetSession& workbook, size_t index,
+        const std::vector<PivotSummary>& summaries);
+    static SpreadsheetSession RefreshFormulonPivot(const SpreadsheetSession& workbook, size_t index);
     static void Write(const SpreadsheetSession& workbook, const std::filesystem::path& path);
 };
 

@@ -85,14 +85,28 @@ void TextltApp::OpenPivotTable() {
     }
     component->CommitEdit();
     const auto editing = component->SelectedPivot();
+    std::vector<PivotValueSetting> native_values;
     if (editing && !document->spreadsheet->pivots[*editing].editable) {
-        NotifyWarning("This pivot can be edited and refreshed in Excel.");
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+        try {
+            native_values = XlsxCodec::ReadFormulonPivotValues(*document->spreadsheet, *editing);
+        } catch (const std::exception& failure) {
+            NotifyWarning(failure.what());
+            return;
+        }
+        if (native_values.empty()) {
+            NotifyWarning("This pivot has no value fields to edit.");
+            return;
+        }
+#else
+        NotifyWarning("This pivot can be edited in Excel.");
         return;
+#endif
     }
     pivot_document_ = document;
     SetActiveLayer(UiLayer::PivotTable);
     pivot_table_modal_.Open(*document->spreadsheet, component->ActiveSheetId(),
-        component->SelectedRange(), editing);
+        component->SelectedRange(), editing, std::move(native_values));
 }
 
 void TextltApp::ClosePivotTable() {
@@ -102,7 +116,7 @@ void TextltApp::ClosePivotTable() {
 }
 
 void TextltApp::ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
-    std::string new_sheet) {
+    std::string new_sheet, const std::vector<PivotValueField>& extra_values) {
     const auto component = ActiveSpreadsheet();
     const auto document = component ? component->BoundDocument() : nullptr;
     if (!document || document->read_only ||
@@ -138,6 +152,14 @@ void TextltApp::ApplyPivotTable(PivotTable pivot, const PivotResult& result, std
         }
     }
     MaterializePivot(workbook, pivot, result, existing);
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    if (!extra_values.empty()) {
+        workbook = XlsxCodec::AddFormulonPivotValues(workbook,
+            existing.value_or(workbook.pivots.size() - 1), extra_values);
+    }
+#else
+    (void)extra_values;
+#endif
     XlsxCodec::ValidatePreservedWorkbook(workbook);
     const auto destination = *workbook.FindSheet(pivot.output_sheet);
     *document->spreadsheet = std::move(workbook);
@@ -148,6 +170,26 @@ void TextltApp::ApplyPivotTable(PivotTable pivot, const PivotResult& result, std
     active_action_ = existing ? "Pivot table updated" : "Pivot table created";
 }
 
+void TextltApp::ApplyPivotSummaries(size_t pivot, const std::vector<PivotSummary>& summaries) {
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    const auto component = ActiveSpreadsheet();
+    const auto document = component ? component->BoundDocument() : nullptr;
+    if (!document || document->read_only || document != pivot_document_) {
+        throw std::runtime_error("The active workbook is unavailable.");
+    }
+    if (!summaries.empty()) {
+        auto& workbook = *document->spreadsheet;
+        workbook = XlsxCodec::UpdateFormulonPivotValues(workbook, pivot, summaries);
+        document->is_dirty = true;
+        active_action_ = "Pivot table updated";
+    }
+    ClosePivotTable();
+#else
+    (void)pivot;
+    (void)summaries;
+#endif
+}
+
 void TextltApp::RefreshPivotTable() {
     if (workspace_mode_ != WorkspaceMode::Documents) return;
     const auto component = ActiveSpreadsheet();
@@ -155,9 +197,18 @@ void TextltApp::RefreshPivotTable() {
     CloseDropdown();
     component->CommitEdit();
     const auto index = component->SelectedPivot();
-    const auto& workbook = *component->BoundDocument()->spreadsheet;
+    const auto document = component->BoundDocument();
+    auto& workbook = *document->spreadsheet;
     auto pivot = workbook.pivots[*index];
     try {
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+        if (!pivot.editable && workbook.PreservesOriginalXlsx()) {
+            workbook = XlsxCodec::RefreshFormulonPivot(workbook, *index);
+            document->is_dirty = true;
+            active_action_ = "Pivot table updated";
+            return;
+        }
+#endif
         const auto source = workbook.FindSheet(pivot.source_sheet);
         if (!source) throw std::runtime_error("The source worksheet is missing.");
         const auto& source_sheet = workbook.At(*source);

@@ -2,11 +2,24 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace textlt {
 
-enum class PivotSummary { Sum, Count, Average, Min, Max };
+enum class PivotSummary {
+    Sum, Count, Average, Min, Max, Product, CountNumbers, StdDev, StdDevP, Var, VarP, End
+};
+
+struct PivotValueField {
+    size_t field;
+    PivotSummary summary;
+};
+
+struct PivotValueSetting {
+    std::string name;
+    PivotSummary summary;
+};
 
 struct PivotFields {
     std::optional<size_t> rows;
