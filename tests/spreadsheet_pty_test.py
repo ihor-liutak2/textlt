@@ -827,6 +827,19 @@ def run_find_and_rename(binary):
             term.click("Reset")
             term.click("Apply")
 
+            ex, header_y = term.position(" E ")
+            term.click_at((ex + 1, header_y + 2))
+            term.send("=Q!A1\r")
+            term.click_at((ex + 1, header_y + 2))
+            term.send("42\r")
+            term.send("\x13")
+            assert read_xlsx(source)["Input"]["E1"] == ("n", "42")
+
+            fx, header_y = term.position(" F ")
+            term.click_at((fx + 1, header_y + 2))
+            term.send("=Q!A1\r")
+            term.send("\x1a")
+
             term.click_at(term.position("Q  ┊"), button=2)
             term.click_at(term.wait_for(" Rename Sheet... "))
             term.wait_for("Rename Sheet")
@@ -842,6 +855,18 @@ def run_find_and_rename(binary):
             saved = read_xlsx(source)
             assert list(saved) == ["Input", "Résumé 2026", "Sheet 4"]
             assert saved["Input"]["A1"] == ("formula", "'Résumé 2026'!A1")
+            assert "F1" not in saved["Input"]
+
+            term.send("\x19")
+            term.send("\x13")
+            assert read_xlsx(source)["Input"]["F1"] == ("formula", "'Résumé 2026'!A1")
+            term.send("\x1a")
+            term.send("\x1a")
+            term.send("\x13")
+            assert read_xlsx(source)["Input"]["E1"] == ("formula", "'Résumé 2026'!A1")
+            term.send("\x19")
+            term.send("\x13")
+            assert read_xlsx(source)["Input"]["E1"] == ("n", "42")
 
         with Terminal(binary, root, source, env) as term:
             term.click_at(term.wait_for("Résumé 2026┊"))
@@ -1143,6 +1168,15 @@ def run_formula_copy(binary):
             term.send("\x13")
             assert "E4" not in read_xlsx(path)["Input"]
             term.send("\x19")
+
+            select("F", 4)
+            term.send(f"{ESC}[200~{mixed}{ESC}[201~")
+            term.send(ESC)
+            term.send("\x13")
+            assert "F4" not in read_xlsx(path)["Input"]
+            term.send(f"{ESC}[200~{mixed}{ESC}[201~")
+            term.send("\r\x13")
+            assert read_xlsx(path)["Input"]["F4"] == ("formula", mixed[1:])
 
             select("C", 3)
             term.send(f"{ESC}[1;2C")

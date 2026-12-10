@@ -227,6 +227,7 @@ public:
     size_t RowCount() const { return row_count_; }
     size_t ColumnCount() const { return column_count_; }
     const std::map<CellAddress, Cell>& Cells() const { return cells_; }
+    void CollectFormulaText(std::vector<std::string*>& formulas);
     uint64_t Id() const { return id_; }
 
     static constexpr const char* kDefaultName = "Sheet 1";
@@ -294,7 +295,7 @@ public:
     size_t InsertSheet(size_t index);
     size_t InsertSheet(size_t index, Sheet sheet);
     void MoveSheet(size_t from, size_t to);
-    bool RenameSheet(uint64_t sheet, std::string name);
+    bool RenameSheet(uint64_t sheet, std::string name, const std::vector<std::string*>& saved_formulas = {});
     bool DeleteSheet(size_t index);
     void MarkUntrackedEdit(std::optional<uint64_t> sheet = {});
     void ToggleHistoryEdit(uint64_t sheet, uint64_t edit);
@@ -329,7 +330,7 @@ private:
     bool pending_calculation_ = false;
     uint64_t content_revision_ = 0;
     std::vector<Sheet> projection_;
-    void ApplySheetName(size_t index, std::string name);
+    void ApplySheetName(size_t index, std::string name, const std::vector<std::string*>& saved_formulas);
     void ReadNative(bool* results_changed);
     void ReadNativePivots();
     static uint64_t NextSheetId();

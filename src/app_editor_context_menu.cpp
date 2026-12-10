@@ -177,7 +177,7 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
                 if (!document || document->read_only || !document->spreadsheet) {
                     throw std::runtime_error("The workbook is unavailable or read-only.");
                 }
-                if (document->spreadsheet->RenameSheet(sheet_id, name)) {
+                if (RenameSpreadsheetSheet(*document, sheet_id, name)) {
                     document->is_dirty = true;
                     active_action_ = "Renamed sheet to " + name;
                 }

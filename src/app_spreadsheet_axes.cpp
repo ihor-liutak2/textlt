@@ -198,7 +198,7 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
     const auto start = pane->SelectedAddress();
     const auto paste = [this, target = std::weak_ptr<DocumentSession>(document), id, start,
         revision = document->spreadsheet->At(*index).AxisRevision(), editing, paste_plain_text_as_draft,
-        generation = spreadsheet_clipboard_generation_,
+        generation = spreadsheet_clipboard_generation_, explicit_external = supplied.has_value(),
         single_cell = pane->CellPasteTarget()](std::optional<std::string> text) {
         try {
             if (!text || text->empty()) {
@@ -219,10 +219,10 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
                 throw std::runtime_error("The clipboard changed before the paste completed.");
             }
             const bool plain = text->find_first_of("\t\r\n") == std::string::npos;
-            bool internal = cell_clipboard_ && cell_clipboard_->text == *text;
+            bool internal = !explicit_external && cell_clipboard_ && cell_clipboard_->text == *text;
 #ifdef _WIN32
             // CF_UNICODETEXT uses CRLF, including line breaks inside quoted cells.
-            if (!internal && cell_clipboard_) {
+            if (!explicit_external && !internal && cell_clipboard_) {
                 internal = ClipboardController::NormalizeText(cell_clipboard_->text) ==
                     ClipboardController::NormalizeText(*text);
             }
@@ -513,6 +513,33 @@ void TextltApp::ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& doc
 void TextltApp::CloseSpreadsheetSort() {
     sheet_sort_modal_.Close();
     FocusEditor();
+}
+
+bool TextltApp::RenameSpreadsheetSheet(DocumentSession& document, uint64_t sheet, const std::string& name) {
+    std::vector<std::string*> formulas;
+    const auto collect = [&](Cell& cell) {
+        if (!cell.formula.empty()) formulas.push_back(&cell.formula);
+    };
+    for (auto* history : {&spreadsheet_undo_, &spreadsheet_redo_}) {
+        for (auto& entry : *history) {
+            for (auto& change : entry.changes) {
+                if (change.document.lock().get() != &document) continue;
+                if (auto* cell = std::get_if<CellChange>(&change.operation)) {
+                    collect(cell->before);
+                    collect(cell->after);
+                } else if (auto* snapshot = std::get_if<AxisSnapshot>(&change.operation)) {
+                    snapshot->before.CollectFormulaText(formulas);
+                    snapshot->after.CollectFormulaText(formulas);
+                    for (auto* references : {&snapshot->formulas_before, &snapshot->formulas_after}) {
+                        for (auto& [sheet_id, cells] : *references) {
+                            for (auto& [address, cell] : cells) collect(cell);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return document.spreadsheet->RenameSheet(sheet, name, formulas);
 }
 
 void TextltApp::RememberSpreadsheetEdit(AxisTransaction transaction) {

@@ -4,6 +4,7 @@
 
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "c_api/formulon_c.h"
+#include "parser/ref_transforms.h"
 #include "sheet/formulon_workbook.hpp"
 #include "sheet/pivot_calculation.hpp"
 
@@ -409,11 +410,25 @@ void SpreadsheetSession::Synchronize() {
     ReadNative();
 }
 
-void SpreadsheetSession::ApplySheetName(size_t index, std::string name) {
+void SpreadsheetSession::ApplySheetName(size_t index, std::string name,
+    const std::vector<std::string*>& saved_formulas) {
     if (!native_) Synchronize();
+    std::vector<std::pair<std::string*, std::string>> rewritten;
+    if (!saved_formulas.empty()) {
+        std::vector<std::string> names;
+        names.reserve(SheetCount());
+        for (size_t sheet = 0; sheet < SheetCount(); ++sheet) names.push_back(At(sheet).name);
+        const formulon::sheet_names::NameList sheet_names(std::move(names));
+        const formulon::parser::SheetRenameTransform transform(At(index).name, name, &sheet_names);
+        for (auto* formula : saved_formulas) {
+            auto result = formulon::parser::rewrite_formula(*formula, transform);
+            if (result.changed) rewritten.emplace_back(formula, std::move(result.text));
+        }
+    }
     const auto status = fm_workbook_rename_sheet(Native().Get(), index, name.c_str());
     if (status == FM_STATUS_ALREADY_EXISTS) throw std::runtime_error("A worksheet with this name already exists.");
     RequireFormulon(status, "Rename worksheet");
+    for (auto& [formula, text] : rewritten) *formula = std::move(text);
     // Keep the existing sheet identity when ReadNative matches the renamed sheet.
     At(index).name = std::move(name);
     ReadNative();
@@ -572,7 +587,7 @@ void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift, Sheet repl
     At(sheet) = std::move(replacement);
 }
 
-void SpreadsheetSession::ApplySheetName(size_t index, std::string name) {
+void SpreadsheetSession::ApplySheetName(size_t index, std::string name, const std::vector<std::string*>&) {
     At(index).name = std::move(name);
     ++content_revision_;
 }

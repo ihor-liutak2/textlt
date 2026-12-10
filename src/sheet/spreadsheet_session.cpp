@@ -143,6 +143,12 @@ const std::string& Sheet::TextAt(CellAddress address) const {
     return CellAt(address).text;
 }
 
+void Sheet::CollectFormulaText(std::vector<std::string*>& formulas) {
+    for (auto& [address, cell] : cells_) {
+        if (!cell.formula.empty()) formulas.push_back(&cell.formula);
+    }
+}
+
 void Sheet::LoadCell(CellAddress address, Cell cell) {
     if (address.row >= kMaxRows || address.column >= kMaxColumns) {
         throw std::runtime_error("Cell is outside the Excel worksheet limits.");
@@ -504,7 +510,7 @@ void SpreadsheetSession::MoveSheet(size_t from, size_t to) {
     MarkUntrackedEdit();
 }
 
-bool SpreadsheetSession::RenameSheet(uint64_t sheet, std::string name) {
+bool SpreadsheetSession::RenameSheet(uint64_t sheet, std::string name, const std::vector<std::string*>& saved_formulas) {
     const auto index = FindSheet(sheet);
     if (!index) throw std::runtime_error("The worksheet is unavailable.");
     if (At(*index).name == name) return false;
@@ -534,7 +540,7 @@ bool SpreadsheetSession::RenameSheet(uint64_t sheet, std::string name) {
             }
         }
     }
-    ApplySheetName(*index, std::move(name));
+    ApplySheetName(*index, std::move(name), saved_formulas);
     MarkUntrackedEdit(sheet);
     return true;
 }

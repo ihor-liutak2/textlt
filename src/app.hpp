@@ -718,6 +718,7 @@ private:
         bool cut;
     };
     void RememberSpreadsheetEdit(AxisTransaction transaction);
+    bool RenameSpreadsheetSheet(DocumentSession& document, uint64_t sheet, const std::string& name);
     void UpdateSpreadsheetSaveState(const SpreadsheetHistoryEntry& entry, bool discard);
     void CommitAxisTransaction(AxisTransaction transaction);
     bool ApplyAxisTransaction(AxisTransaction& transaction, bool undo);
