@@ -461,7 +461,7 @@ bool TextltApp::RunCommand(const std::string& command_id) {
         if (const auto sheet = ActiveSpreadsheet()) {
             if (command_id == "edit.undo" || command_id == "edit.redo") {
                 CloseDropdown();
-                UndoSpreadsheetAxis(command_id == "edit.redo");
+                UndoSpreadsheetEdit(command_id == "edit.redo");
                 return true;
             }
             if (command_id == "edit.copy" || command_id == "edit.cut") {

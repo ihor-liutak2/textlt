@@ -64,15 +64,20 @@ def run(binary):
             term.click("Quarter")
             term.send("Edited header\r")
             term.send("\x1a")
+            term.wait_for("axis.xlsx | XLSX")
+            term.position("Quarter")
+            term.send("\x1a")
             term.wait_for("axis.xlsx * | XLSX")
             term.send("\x13")
             data = read_xlsx(path)["Data"]
             assert data["C2"] == ("n", "12") and "D2" not in data, data
-            assert data["B1"] == ("inlineStr", "Edited header"), data
+            assert data["B1"] == ("inlineStr", "Quarter"), data
             term.send("\x19")
             term.wait_for("axis.xlsx * | XLSX")
+            term.send("\x19")
             term.send("\x13")
             assert read_xlsx(path)["Data"]["D2"] == ("n", "12")
+            assert read_xlsx(path)["Data"]["B1"] == ("inlineStr", "Edited header")
 
             action(term, column_header(term, "B"), "Insert Column Right")
             term.send("\x13")
@@ -176,8 +181,12 @@ def run_paste_and_undo_regressions(binary):
             term.send("\x1a")
             term.send("\x13")
             data = read_xlsx(path)["Data"]
+            assert data["A3"] == ("inlineStr", 'He said "hi"') and data["C3"] == ("n", "7"), data
+            term.send("\x1a")
+            term.send("\x13")
+            data = read_xlsx(path)["Data"]
             assert data["A3"] == ("inlineStr", "South") and data["B3"] == ("n", "1"), data
-            assert data["C3"] == ("inlineStr", "Outside"), data
+            assert data["C3"] == ("n", "7"), data
 
             paste_terminal(term, row5, "Older edit")
             paste_terminal(term, row3, '"Literal quotes"')
@@ -187,10 +196,15 @@ def run_paste_and_undo_regressions(binary):
             term.click_at((column_a, row3[1]))
             term.send("Newer cell edit\r")
             term.send("\x1a")
-            term.wait_for("Skipped row or column history")
+            term.wait_for("protected.xlsx | XLSX")
+            term.send("\x1a")
             term.send("\x13")
             data = read_xlsx(path)["Data"]
-            assert data["A3"] == ("inlineStr", "Newer cell edit") and data["A5"] == ("inlineStr", "South"), data
+            assert data["A3"] == ("inlineStr", "South") and data["A5"] == ("inlineStr", "Older edit"), data
+            term.send("\x1a")
+            term.send("\x13")
+            data = read_xlsx(path)["Data"]
+            assert data["A3"] == ("inlineStr", "South") and data["A5"] == ("inlineStr", "South"), data
 
 
 def run_native_failure_regressions(binary):

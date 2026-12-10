@@ -114,6 +114,7 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
             if (!changed) return false;
             if (*changed) {
                 if (!SyncWorkbook(*target, report_error)) return false;
+                target->spreadsheet->MarkUntrackedEdit(sheet_id);
                 target->spreadsheet->MarkPivotSourceChanged(sheet_id, destination);
             }
             return true;

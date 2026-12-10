@@ -489,6 +489,7 @@ size_t SpreadsheetSession::InsertSheet(size_t index, Sheet sheet) {
     sheet.id_ = NextSheetId();
     sheet.dirty = true;
     sheets_.insert(sheets_.begin() + index, std::move(sheet));
+    MarkUntrackedEdit(sheets_[index].Id());
     return index;
 }
 
@@ -497,15 +498,49 @@ void SpreadsheetSession::MoveSheet(size_t from, size_t to) {
     const auto first = sheets_.begin() + std::min(from, to);
     const auto last = sheets_.begin() + std::max(from, to) + 1;
     std::rotate(first, from < to ? first + 1 : last - 1, last);
+    MarkUntrackedEdit();
 }
 
 bool SpreadsheetSession::DeleteSheet(size_t index) {
     if (!CanDeleteSheet(index)) return false;
+    sheet_save_state_.erase(sheets_[index].Id());
     sheets_.erase(sheets_.begin() + index);
+    MarkUntrackedEdit();
     return true;
 }
 
+void SpreadsheetSession::MarkUntrackedEdit(std::optional<uint64_t> sheet) {
+    if (!sheet) {
+        workbook_changed_outside_history_ = true;
+    } else if (const auto index = FindSheet(*sheet)) {
+        sheet_save_state_[*sheet].untracked = true;
+        At(*index).dirty = true;
+    }
+}
+
+void SpreadsheetSession::ToggleHistoryEdit(uint64_t sheet, uint64_t edit) {
+    const auto index = FindSheet(sheet);
+    if (!index) return;
+    auto& state = sheet_save_state_[sheet];
+    if (!state.changed_edits.erase(edit)) state.changed_edits.insert(edit);
+    At(*index).dirty = state.untracked || !state.changed_edits.empty();
+}
+
+void SpreadsheetSession::ForgetHistoryEdit(uint64_t sheet, uint64_t edit) {
+    const auto state = sheet_save_state_.find(sheet);
+    if (state != sheet_save_state_.end() && state->second.changed_edits.erase(edit)) {
+        state->second.untracked = true;
+    }
+}
+
+bool SpreadsheetSession::HasUnsavedChanges() const {
+    return workbook_changed_outside_history_ ||
+        std::any_of(sheets_.begin(), sheets_.end(), [](const Sheet& sheet) { return sheet.dirty; });
+}
+
 void SpreadsheetSession::MarkSaved() {
+    workbook_changed_outside_history_ = false;
+    sheet_save_state_.clear();
     for (auto& sheet : sheets_) sheet.dirty = false;
 }
 

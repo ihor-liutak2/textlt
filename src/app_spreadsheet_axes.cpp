@@ -7,7 +7,7 @@
 namespace textlt {
 namespace {
 
-constexpr size_t kMaxAxisHistory = 16;
+constexpr size_t kMaxSpreadsheetHistory = 16;
 constexpr size_t kMaxClipboardFields = 100'000;
 
 std::optional<std::string> ClipboardTsv(size_t rows, size_t columns, const SheetCells& cells, bool cell_range) {
@@ -488,9 +488,28 @@ void TextltApp::CloseSpreadsheetSort() {
 }
 
 void TextltApp::RememberSpreadsheetEdit(AxisTransaction transaction) {
-    axis_undo_.push_back(std::move(transaction));
-    axis_redo_.clear();
-    if (axis_undo_.size() > kMaxAxisHistory) axis_undo_.erase(axis_undo_.begin());
+    spreadsheet_undo_.push_back({std::move(transaction), next_spreadsheet_edit_id_++});
+    UpdateSpreadsheetSaveState(spreadsheet_undo_.back(), false);
+    for (const auto& entry : spreadsheet_redo_) UpdateSpreadsheetSaveState(entry, true);
+    spreadsheet_redo_.clear();
+    if (spreadsheet_undo_.size() > kMaxSpreadsheetHistory) {
+        UpdateSpreadsheetSaveState(spreadsheet_undo_.front(), true);
+        spreadsheet_undo_.erase(spreadsheet_undo_.begin());
+    }
+}
+
+void TextltApp::UpdateSpreadsheetSaveState(const SpreadsheetHistoryEntry& entry, bool discard) {
+    for (const auto& change : entry.changes) {
+        const auto document = change.document.lock();
+        if (!document || !document->spreadsheet) continue;
+        auto& workbook = *document->spreadsheet;
+        if (discard) {
+            workbook.ForgetHistoryEdit(change.sheet, entry.id);
+        } else {
+            workbook.ToggleHistoryEdit(change.sheet, entry.id);
+            document->is_dirty = workbook.HasUnsavedChanges();
+        }
+    }
 }
 
 void TextltApp::CommitAxisTransaction(AxisTransaction transaction) {
@@ -524,19 +543,19 @@ bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
             pending.push_back({document, *index, std::move(replacement), {order->range}});
             continue;
         }
-        if (const auto* formula = std::get_if<FormulaChange>(&change.operation)) {
-            const CellRange range(formula->address, formula->address);
-            const auto& current = replacement.CellAt(formula->address);
-            const auto& expected = undo ? formula->after : formula->before;
-            const auto& target = undo ? formula->before : formula->after;
-            if (book.HasPivotOutput(change.sheet, range) || !replacement.CanEditCell(formula->address) ||
-                !(replacement.ContentAddress(formula->address) == formula->address) ||
+        if (const auto* edit = std::get_if<CellChange>(&change.operation)) {
+            const CellRange range(edit->address, edit->address);
+            const auto& current = replacement.CellAt(edit->address);
+            const auto& expected = undo ? edit->after : edit->before;
+            const auto& target = undo ? edit->before : edit->after;
+            if (book.HasPivotOutput(change.sheet, range) || !replacement.CanEditCell(edit->address) ||
+                !(replacement.ContentAddress(edit->address) == edit->address) ||
                 current.formula != expected.formula ||
                 (current.formula.empty() && (current.text != expected.text || current.kind != expected.kind))) return false;
             Cell cell = target;
             cell.layout = current.layout;
             cell.format = current.format;
-            replacement.LoadCell(formula->address, std::move(cell));
+            replacement.LoadCell(edit->address, std::move(cell));
             pending.push_back({document, *index, std::move(replacement), {range}});
             continue;
         }
@@ -658,7 +677,6 @@ bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
                 book.Synchronize();
             }
         }
-        item.document->is_dirty = true;
         for (const auto& range : item.affected) book.MarkPivotSourceChanged(id, range);
         for (const auto& pane : spreadsheet_panes_) {
             if (pane->Edits(item.document.get()) && pane->ActiveSheetId() == id) pane->UpdateAfterAxisEdit();
@@ -667,16 +685,16 @@ bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
     return true;
 }
 
-void TextltApp::UndoSpreadsheetAxis(bool redo) {
+void TextltApp::UndoSpreadsheetEdit(bool redo) {
     const auto pane = ActiveSpreadsheet();
     if (!pane) return;
     const auto active = pane->BoundDocument();
     if (active->read_only) return;
     CommitSpreadsheetEdits(active.get());
-    auto& from = redo ? axis_redo_ : axis_undo_;
-    auto& to = redo ? axis_undo_ : axis_redo_;
-    const auto involves_active = [&](const auto& transaction) {
-        return std::any_of(transaction.begin(), transaction.end(), [&](const auto& change) {
+    auto& from = redo ? spreadsheet_redo_ : spreadsheet_undo_;
+    auto& to = redo ? spreadsheet_undo_ : spreadsheet_redo_;
+    const auto involves_active = [&](const auto& entry) {
+        return std::any_of(entry.changes.begin(), entry.changes.end(), [&](const auto& change) {
             return change.document.lock() == active;
         });
     };
@@ -688,30 +706,32 @@ void TextltApp::UndoSpreadsheetAxis(bool redo) {
             to.push_back(*match);
             bool applied;
             try {
-                applied = ApplyAxisTransaction(to.back(), !redo);
+                applied = ApplyAxisTransaction(to.back().changes, !redo);
             } catch (...) {
                 to.pop_back();
                 throw;
             }
             if (applied) {
+                UpdateSpreadsheetSaveState(to.back(), false);
                 from.erase(std::prev(match.base()));
                 active_action_ = redo ? "Redid spreadsheet edit" : "Undid spreadsheet edit";
                 break;
             }
             to.pop_back();
-            const auto& change = match->front();
+            const auto& change = match->changes.front();
             if (std::holds_alternative<SheetSortOrder>(change.operation) &&
                 active->spreadsheet->FindSheet(change.sheet)) {
                 NotifyWarning("The sort cannot be replayed because the worksheet layout or protection changed.");
                 return;
             }
+            UpdateSpreadsheetSaveState(*match, true);
             from.erase(std::prev(match.base()));
             skipped = true;
         }
     } catch (const std::exception& error) {
         NotifyWarning(error.what());
     }
-    if (skipped) NotifyWarning("Skipped row or column history that conflicts with worksheet changes.");
+    if (skipped) NotifyWarning("Skipped spreadsheet history that conflicts with worksheet changes.");
 }
 
 } // namespace textlt

@@ -841,6 +841,14 @@ void DocumentFileController::AddRestoredSession(const OpenedFileState& entry) {
             document->LoadContent(entry.content, "Untitled");
             document->SetCursorPosition(entry.row, entry.column);
         }
+        if (document->spreadsheet) {
+            auto& workbook = *document->spreadsheet;
+            workbook.MarkUntrackedEdit();
+            for (size_t index = 0; index < workbook.SheetCount(); ++index) {
+                const auto& sheet = workbook.At(index);
+                if (sheet.dirty) workbook.MarkUntrackedEdit(sheet.Id());
+            }
+        }
         document->is_dirty = true;
         AddSession(document);
         return;

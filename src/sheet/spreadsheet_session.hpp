@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -290,6 +291,10 @@ public:
     size_t InsertSheet(size_t index, Sheet sheet);
     void MoveSheet(size_t from, size_t to);
     bool DeleteSheet(size_t index);
+    void MarkUntrackedEdit(std::optional<uint64_t> sheet = {});
+    void ToggleHistoryEdit(uint64_t sheet, uint64_t edit);
+    void ForgetHistoryEdit(uint64_t sheet, uint64_t edit);
+    bool HasUnsavedChanges() const;
     void MarkSaved();
     bool date1904 = false;
     std::vector<PivotLocation> pivots;
@@ -306,6 +311,13 @@ public:
     const FormulonWorkbook& Native() const;
 
 private:
+    struct SheetSaveState {
+        // Each history entry is recorded here while it differs from its state at the last save.
+        std::set<uint64_t> changed_edits;
+        bool untracked = false;
+    };
+    std::map<uint64_t, SheetSaveState> sheet_save_state_;
+    bool workbook_changed_outside_history_ = false;
     std::shared_ptr<FormulonWorkbook> native_;
     bool manual_calculation_ = false;
     bool pending_calculation_ = false;

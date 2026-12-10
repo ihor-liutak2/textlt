@@ -763,6 +763,11 @@ def run_range_clipboard(binary):
             term.wait_for("clipboard.csv * | CSV")
             term.send("\x13")
             assert saved_rows() == [*original[:2], *pasted]
+            term.send("\x1a")
+            term.position("target")
+            term.position("clipboard.csv * | CSV")
+            term.send("\x19")
+            term.position("clipboard.csv | CSV")
 
             term.click_at(a1)
             term.send(shift_right * 2 + shift_down)
@@ -1037,10 +1042,13 @@ def run_sort(binary):
             term.click_at((b, term.position("Ten")[1]))
             term.send("11\r")
             term.send("\x1a")
+            assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
+            assert "10.00" in term.rows[term.position("Ten")[1] - 1], term.rows
+            term.send("\x1a")
             assert [label for _, label in records()] == ["Two", "Ten", "Three", "Blank"], term.rows
-            assert "11.00" in term.rows[term.position("Ten")[1] - 1], term.rows
             term.send("\x19")
             assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
+            term.send("\x19")
             assert "11.00" in term.rows[term.position("Ten")[1] - 1], term.rows
             term.drag(c5, a2)
             command("Sort Descending")

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from spreadsheet_pty_test import ESC, Terminal, choose_file, write_excel_style_fixture
+from spreadsheet_pty_test import ESC, Terminal, choose_cell_action, choose_file, terminal_clipboard_reply, write_excel_style_fixture
 from spreadsheet_recalculation_pty_test import F9, select_cell, select_sheet, write_manual_workbook
 
 
@@ -17,6 +17,90 @@ def open_export(term):
     term.click(" Sheet ")
     term.click(" Export Sheet as CSV... ")
     term.wait_for("Export Sheet as CSV")
+
+
+def run_cell_history(binary, root, environment):
+    path = root / "history.csv"
+    path.write_text("seed,spare\n", encoding="utf-8")
+    dirty = "history.csv * | CSV"
+    clean = "history.csv | CSV"
+    with Terminal(binary, root, path, dict(environment, TEXTLT_TERMINAL_CLIPBOARD="1")) as term:
+        choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", path.name)
+        column, _ = term.position(" A ")
+        _, row = term.position(" 1 ")
+        target = column, row
+        term.click_at(target)
+        term.send("typed\r")
+        term.position(dirty)
+        term.position("Sheet 1*┊")
+        term.send("\x1a")
+        term.position(clean)
+        term.position("Sheet 1┊")
+        term.position("seed")
+        term.send("\x19")
+        term.position(dirty)
+        term.position("typed")
+        term.send("\x13")
+        term.position(clean)
+        assert read_csv(path)[0][0] == "typed"
+
+        term.click_at(target)
+        term.send(ESC + "[3~")
+        term.position(dirty)
+        assert all("typed" not in row for row in term.rows)
+        term.send("\x1a")
+        term.position(clean)
+        term.position("typed")
+        term.send("\x19")
+        term.position(dirty)
+
+        assert b"52;c;?" in choose_cell_action(term, target, "Paste")
+        terminal_clipboard_reply(term, "pasted")
+        term.position("pasted")
+        term.send("\x1a")
+        term.position(dirty)
+        assert all("pasted" not in row for row in term.rows)
+        term.send("\x1a")
+        term.position(clean)
+        term.position("typed")
+        term.send("\x19")
+        term.send("\x19")
+        term.position("pasted")
+
+        backup = path.with_suffix(".bak")
+        path.rename(backup)
+        path.mkdir()
+        term.send("\x13")
+        term.position("Destination is not a regular file.")
+        term.position(dirty)
+        path.rmdir()
+        backup.rename(path)
+        term.send("\x1a")
+        term.position(dirty)
+        term.send("\x1a")
+        term.position(clean)
+        assert read_csv(path)[0][0] == "typed"
+
+        term.click_at(target)
+        term.send("\x1a")
+        term.position("seed")
+        term.position(dirty)
+        term.send("branch\r")
+        term.send("\x1a")
+        term.position("seed")
+        term.position(dirty)
+        term.click_at(target)
+        term.send("typed\r")
+        term.send("\x13")
+        term.position(clean)
+
+        term.click_at(target)
+        choose_cell_action(term, target, "Enable Word Wrap")
+        term.send("another edit\r")
+        term.send("\x1a")
+        term.position("typed")
+        term.position(dirty)
+        term.position("Sheet 1*┊")
 
 
 def run(binary):
@@ -131,6 +215,7 @@ def run(binary):
         assert rows[0].startswith(b"second tab,") and rows[0].count(b",") == 1
         assert rows[1:-1] == [b'""'] * (far_row - 2)
         assert rows[-1] == b"," * 16383 + b"9.75"
+        run_cell_history(binary, root, environment)
 
 
 if __name__ == "__main__":

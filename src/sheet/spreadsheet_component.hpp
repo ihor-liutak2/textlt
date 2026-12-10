@@ -36,11 +36,11 @@ public:
         std::vector<FillChoice> choices;
     };
     using RequestFill = std::function<void(FillRequest)>;
-    using RecordFormulaEdit = std::function<void(const std::shared_ptr<DocumentSession>&, uint64_t, CellAddress,
+    using RecordCellEdit = std::function<void(const std::shared_ptr<DocumentSession>&, uint64_t, CellAddress,
         Cell, Cell)>;
 
     explicit SpreadsheetComponent(const Theme& theme, RequestFill request_fill = {},
-        std::function<void(std::string)> report_error = {}, RecordFormulaEdit record_formula_edit = {},
+        std::function<void(std::string)> report_error = {}, RecordCellEdit record_cell_edit = {},
         std::function<void()> request_insert_function = {});
     void SetFillAlphabet(std::string alphabet) { fill_alphabet_ = std::move(alphabet); }
 
@@ -159,7 +159,7 @@ private:
     CellRange Selection() const;
     void MarkChanged();
     static bool EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t sheet, CellAddress address,
-        std::string text, const std::function<void(std::string)>& report_error, const RecordFormulaEdit& record);
+        std::string text, const std::function<void(std::string)>& report_error, const RecordCellEdit& record);
     static bool SyncWorkbook(DocumentSession& document, const std::function<void(std::string)>& report_error);
     int RowHeight(size_t row);
     int RowResizeEdge(const GridSpan& row) const;
@@ -181,7 +181,7 @@ private:
     const Theme& theme_;
     RequestFill request_fill_;
     std::function<void(std::string)> report_error_;
-    RecordFormulaEdit record_formula_edit_;
+    RecordCellEdit record_cell_edit_;
     std::function<void()> request_insert_function_;
     std::string fill_alphabet_;
     std::shared_ptr<DocumentSession> document_;

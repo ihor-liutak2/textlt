@@ -126,7 +126,10 @@ void TextltApp::RecalculateSpreadsheet() {
     CommitSpreadsheetEdits(document.get());
     try {
         const auto [changed, circular] = workbook.Recalculate();
-        if (changed && !document->read_only) document->is_dirty = true;
+        if (changed && !document->read_only) {
+            workbook.MarkUntrackedEdit();
+            document->is_dirty = true;
+        }
         if (circular) {
             NotifyWarning(circular == 1 ? "Circular reference in 1 cell."
                 : "Circular references in " + std::to_string(circular) + " cells.");
@@ -249,7 +252,7 @@ void TextltApp::ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, 
     }
     workbook.ReadNative();
     workbook.At(destination).cursor = pivot.output.First();
-    workbook.At(destination).dirty = true;
+    workbook.MarkUntrackedEdit(workbook.At(destination).Id());
     document->is_dirty = true;
     component->UseCompactGrid();
     component->SelectSheet(destination);
@@ -280,12 +283,12 @@ void TextltApp::ApplyPivotSettings(size_t pivot, const PivotEdit& edit) {
         workbook.Native().EditPivot(sheet, *index, edit);
     } catch (...) {
         workbook.ReadNative();
-        workbook.At(sheet).dirty = true;
+        workbook.MarkUntrackedEdit(workbook.At(sheet).Id());
         document->is_dirty = true;
         throw;
     }
     workbook.ReadNative();
-    workbook.At(sheet).dirty = true;
+    workbook.MarkUntrackedEdit(workbook.At(sheet).Id());
     document->is_dirty = true;
     active_action_ = "Pivot table updated";
     ClosePivotTable();
@@ -314,7 +317,7 @@ void TextltApp::RefreshPivotTable() {
         workbook.Native().RefreshPivot(sheet, *pivot);
         workbook.pivots.at(*index).needs_refresh = false;
         workbook.ReadNative();
-        workbook.At(sheet).dirty = true;
+        workbook.MarkUntrackedEdit(workbook.At(sheet).Id());
         document->is_dirty = true;
         active_action_ = "Pivot table updated";
     } catch (const std::exception& failure) {

@@ -708,7 +708,7 @@ TextltApp::TextltApp()
             [this](const std::shared_ptr<DocumentSession>& document, uint64_t sheet, CellAddress address,
                 Cell before, Cell after) {
                 RememberSpreadsheetEdit({{document, sheet, document->spreadsheet->date1904,
-                    FormulaChange{address, std::move(before), std::move(after)}}});
+                    CellChange{address, std::move(before), std::move(after)}}});
             },
             [this] { OpenSheetFunction(); });
         auto pane_content = ftxui::Container::Tab({

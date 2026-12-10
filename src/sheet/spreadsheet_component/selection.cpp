@@ -156,7 +156,7 @@ std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
         if (index && target->spreadsheet->CanChangeSheetLayout(sheet_id) &&
             !target->spreadsheet->HasPivotOutput(sheet_id, range) &&
             target->spreadsheet->At(*index).MergeCells(range, discard)) {
-            SyncWorkbook(*target, report_error);
+            if (SyncWorkbook(*target, report_error)) target->spreadsheet->MarkUntrackedEdit(sheet_id);
         }
     };
 }
@@ -186,14 +186,14 @@ void SpreadsheetComponent::ApplyCellFormat(NumberFormat format, std::optional<Ce
 }
 
 void SpreadsheetComponent::ClearSelectedCell() {
-    if (EditCell(document_, active_sheet_id_, viewport_.selected, {}, report_error_, record_formula_edit_)) {
+    if (EditCell(document_, active_sheet_id_, viewport_.selected, {}, report_error_, record_cell_edit_)) {
         reveal_active_sheet_ = true;
     }
 }
 
 std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
     return [document = std::weak_ptr<DocumentSession>(document_), id = active_sheet_id_, address = viewport_.selected,
-        report_error = report_error_, record = record_formula_edit_](std::string text) {
+        report_error = report_error_, record = record_cell_edit_](std::string text) {
         EditCell(document.lock(), id, address, ClipboardController::NormalizeText(text), report_error, record);
     };
 }

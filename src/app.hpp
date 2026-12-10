@@ -276,7 +276,7 @@ private:
         SheetAxisRange header, std::optional<std::string> supplied = {});
     void EditSpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t sheet,
         SheetAxisRange range, SheetAxisEdit edit);
-    void UndoSpreadsheetAxis(bool redo);
+    void UndoSpreadsheetEdit(bool redo);
     void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         size_t index);
     void OpenPivotTable();
@@ -687,7 +687,7 @@ private:
         std::map<uint64_t, SheetCells> formulas_after;
         bool captured_references = false;
     };
-    struct FormulaChange {
+    struct CellChange {
         CellAddress address;
         Cell before;
         Cell after;
@@ -696,22 +696,28 @@ private:
         std::weak_ptr<DocumentSession> document;
         uint64_t sheet;
         bool date1904;
-        std::variant<AxisSnapshot, SheetSortOrder, FormulaChange> operation;
+        std::variant<AxisSnapshot, SheetSortOrder, CellChange> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
+    struct SpreadsheetHistoryEntry {
+        AxisTransaction changes;
+        uint64_t id;
+    };
     struct CellClipboard {
         std::string text;
         SheetCells cells;
         bool date1904;
     };
     void RememberSpreadsheetEdit(AxisTransaction transaction);
+    void UpdateSpreadsheetSaveState(const SpreadsheetHistoryEntry& entry, bool discard);
     void CommitAxisTransaction(AxisTransaction transaction);
     bool ApplyAxisTransaction(AxisTransaction& transaction, bool undo);
     std::optional<AxisClipboard> axis_clipboard_;
     std::optional<CellClipboard> cell_clipboard_;
     uint64_t axis_clipboard_generation_ = 0;
-    std::vector<AxisTransaction> axis_undo_;
-    std::vector<AxisTransaction> axis_redo_;
+    std::vector<SpreadsheetHistoryEntry> spreadsheet_undo_;
+    std::vector<SpreadsheetHistoryEntry> spreadsheet_redo_;
+    uint64_t next_spreadsheet_edit_id_ = 1;
     std::optional<CopiedSheet> copied_sheet_;
     std::function<void()> pending_spreadsheet_change_;
     std::string spreadsheet_confirmation_title_;

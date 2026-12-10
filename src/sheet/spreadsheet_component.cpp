@@ -14,10 +14,10 @@ namespace textlt {
 using namespace ftxui;
 
 SpreadsheetComponent::SpreadsheetComponent(const Theme& theme, RequestFill request_fill,
-    std::function<void(std::string)> report_error, RecordFormulaEdit record_formula_edit,
+    std::function<void(std::string)> report_error, RecordCellEdit record_cell_edit,
     std::function<void()> request_insert_function)
     : theme_(theme), request_fill_(std::move(request_fill)), report_error_(std::move(report_error)),
-      record_formula_edit_(std::move(record_formula_edit)), request_insert_function_(std::move(request_insert_function)) {
+      record_cell_edit_(std::move(record_cell_edit)), request_insert_function_(std::move(request_insert_function)) {
     InputOption options;
     options.multiline = true;
     options.cursor_position = &cursor_;
@@ -121,6 +121,7 @@ bool SpreadsheetComponent::SyncWorkbook(DocumentSession& document,
 
 void SpreadsheetComponent::MarkChanged() {
     if (!SyncWorkbook(*document_, report_error_)) return;
+    document_->spreadsheet->MarkUntrackedEdit(active_sheet_id_);
     reveal_active_sheet_ = true;
 }
 
@@ -186,7 +187,7 @@ CellRange SpreadsheetComponent::EndFormulaRangePick() {
 
 bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t id,
     CellAddress address, std::string text, const std::function<void(std::string)>& report_error,
-    const RecordFormulaEdit& record) {
+    const RecordCellEdit& record) {
     if (!document || document->read_only || !document->spreadsheet) return false;
     auto& book = *document->spreadsheet;
     const auto index = book.FindSheet(id);
@@ -196,12 +197,24 @@ bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& docu
     const CellRange cell(address, address);
     if (book.HasPivotOutput(id, cell)) return false;
     const auto previous = sheet.CellAt(address);
-    if (!sheet.SetCell(address, std::move(text), book.date1904) || !SyncWorkbook(*document, report_error)) return false;
-    book.MarkPivotSourceChanged(id, cell);
-    const auto& current = book.At(*index).CellAt(address);
-    if (record && (!previous.formula.empty() || !current.formula.empty())) {
-        record(document, id, address, previous, current);
+    const bool sheet_was_dirty = sheet.dirty;
+    const bool document_was_dirty = document->is_dirty;
+    if (!sheet.SetCell(address, std::move(text), book.date1904)) return false;
+    if (!SyncWorkbook(*document, report_error)) {
+        book.At(*index).LoadCell(address, previous);
+        book.At(*index).dirty = sheet_was_dirty;
+        return false;
     }
+    auto& updated = book.At(*index);
+    const auto& current = updated.CellAt(address);
+    if (previous == current) {
+        updated.dirty = sheet_was_dirty;
+        document->is_dirty = document_was_dirty;
+        return false;
+    }
+    book.MarkPivotSourceChanged(id, cell);
+    if (record) record(document, id, address, previous, current);
+    else book.MarkUntrackedEdit(id);
     return true;
 }
 
@@ -209,7 +222,7 @@ void SpreadsheetComponent::CommitEdit() {
     if (!editing_ || formula_range_pick_) return;
     editing_ = false;
     if (draft_ != original_ && EditCell(document_, active_sheet_id_, draft_address_, draft_, report_error_,
-        record_formula_edit_)) {
+        record_cell_edit_)) {
         if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
             reveal_active_sheet_ = true;
         }
