@@ -240,6 +240,7 @@ void TextltApp::InitializeCommands() {
     add("theme.colors", "Theme Color Settings", "Help", "", [this] { OpenThemeColorsModal(); });
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
     add("sheet.pivot_table", "Pivot Table...", "Sheet", "", [this] { OpenPivotTable(); });
+    add("sheet.insert_function", "Insert Function...", "Sheet", "", [this] { OpenSheetFunction(); });
     add("sheet.refresh_pivot", "Refresh Pivot Table", "Sheet", "", [this] { RefreshPivotTable(); });
     add("sheet.sort_ascending", "Sort Ascending", "Sheet", "", [this] { SortSpreadsheet(false); });
     add("sheet.sort_descending", "Sort Descending", "Sheet", "", [this] { SortSpreadsheet(true); });

@@ -381,6 +381,7 @@ add_executable(textlt
   src/sheet/spreadsheet_native.cpp
   src/sheet/pivot_calculation.cpp
   src/modals/modal_pivot_table.cpp
+  src/modals/modal_sheet_function.cpp
   src/modals/modal_sheet_sort.cpp
   src/sheet/spreadsheet_component.cpp
   src/sheet/spreadsheet_component/display.cpp
@@ -393,6 +394,9 @@ add_executable(textlt
   src/sheet/spreadsheet_cell_format.cpp
   src/search_in_files.cpp
 )
+
+set_property(SOURCE src/modals/modal_sheet_function.cpp APPEND PROPERTY
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
 target_include_directories(textlt PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/connect/ui
@@ -1066,6 +1070,10 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
       set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_function_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_function_pty_test.py $<TARGET_FILE:textlt>)
+      set_tests_properties(textlt_spreadsheet_function_pty_test PROPERTIES TIMEOUT 45)
       add_test(NAME textlt_spreadsheet_axis_pty_test
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_axis_pty_test.py $<TARGET_FILE:textlt>)

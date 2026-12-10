@@ -138,6 +138,46 @@ void SpreadsheetComponent::BeginEdit() {
     input_->TakeFocus();
 }
 
+bool SpreadsheetComponent::CanInsertFunction() {
+    if (!document_ || document_->read_only) return false;
+    const auto address = editing_ ? draft_address_ : CurrentSheet().ContentAddress(viewport_.selected);
+    return CurrentSheet().CanEditCell(address) &&
+        FormatCategory(CurrentSheet().CellAt(address).format) != NumberFormatCategory::Text &&
+        !document_->spreadsheet->HasPivotOutput(active_sheet_id_, CellRange(address, address));
+}
+
+bool SpreadsheetComponent::InsertFunction(std::string expression) {
+    if (!CanInsertFunction()) return false;
+    const bool insert_at_cursor = editing_ && !draft_.empty() && draft_.front() == '=';
+    BeginEdit();
+    if (!editing_) return false;
+    if (insert_at_cursor) {
+        cursor_ = std::max(1, cursor_);
+        PasteText(std::move(expression));
+    } else {
+        draft_ = "=" + expression;
+        cursor_ = static_cast<int>(draft_.size());
+    }
+    return true;
+}
+
+void SpreadsheetComponent::BeginFormulaRangePick() {
+    formula_range_pick_ = FormulaRangePick{viewport_, axis_selection_};
+    axis_selection_.reset();
+    viewport_.anchor = viewport_.selected;
+}
+
+CellRange SpreadsheetComponent::EndFormulaRangePick() {
+    const auto cell = CurrentSheet().ContentAddress(viewport_.selected);
+    const auto range = viewport_.anchor == viewport_.selected ? CellRange(cell, cell) : Selection();
+    viewport_ = formula_range_pick_->viewport;
+    axis_selection_ = formula_range_pick_->axis;
+    formula_range_pick_.reset();
+    selection_drag_.reset();
+    scrollbar_drag_.reset();
+    return range;
+}
+
 bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t id,
     CellAddress address, std::string text, const std::function<void(std::string)>& report_error,
     const RecordFormulaEdit& record) {
@@ -160,7 +200,7 @@ bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& docu
 }
 
 void SpreadsheetComponent::CommitEdit() {
-    if (!editing_) return;
+    if (!editing_ || formula_range_pick_) return;
     editing_ = false;
     if (draft_ != original_ && EditCell(document_, active_sheet_id_, draft_address_, draft_, report_error_,
         record_formula_edit_)) {
@@ -178,7 +218,7 @@ bool SpreadsheetComponent::OnEvent(Event event) {
         return event != Event::Custom;
     }
 
-    if (editing_) {
+    if (editing_ && !formula_range_pick_) {
         if (event == Event::Escape) {
             editing_ = false;
             return true;
@@ -203,6 +243,7 @@ bool SpreadsheetComponent::OnEvent(Event event) {
     else if (event == Event::ArrowRight || event == Event::Tab) MoveSelection(0, 1);
     else if (event == Event::PageUp) MoveSelection(-static_cast<int>(viewport_.visible_rows), 0);
     else if (event == Event::PageDown) MoveSelection(static_cast<int>(viewport_.visible_rows), 0);
+    else if (formula_range_pick_) return false;
     else if (event == Event::Return) BeginEdit();
     else if (event == Event::Escape && (axis_selection_ || HasCellRange())) MoveSelection(0, 0);
     else if (event == Event::Delete && !document_->read_only) {

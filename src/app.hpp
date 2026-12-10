@@ -46,6 +46,7 @@
 #include "sheet/spreadsheet_component.hpp"
 #include "modals/modal_pivot_table.hpp"
 #include "modals/modal_sheet_sort.hpp"
+#include "modals/modal_sheet_function.hpp"
 #include "sheet/spreadsheet_cell_format.hpp"
 #include "sheet/spreadsheet_view_settings.hpp"
 #include "modals/modal_distraction_options.hpp"
@@ -139,6 +140,7 @@ private:
         SpreadsheetConfirmation,
         PivotTable,
         SheetSort,
+        SheetFunction,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -278,6 +280,9 @@ private:
     void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         size_t index);
     void OpenPivotTable();
+    void OpenSheetFunction();
+    void CloseSheetFunction();
+    bool HandleSheetFunctionRangePick(ftxui::Event event);
     void SortSpreadsheet(std::optional<bool> descending);
     void CloseSpreadsheetSort();
     void ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& document, uint64_t id,
@@ -592,6 +597,7 @@ private:
     SpreadsheetCellFormatModal spreadsheet_cell_format_;
     PivotTableModal pivot_table_modal_;
     SheetSortModal sheet_sort_modal_;
+    SheetFunctionModal sheet_function_modal_;
     std::shared_ptr<DocumentSession> pivot_document_;
     DistractionOptionsModal distraction_options_modal_;
     QuickAiModal quick_ai_modal_;

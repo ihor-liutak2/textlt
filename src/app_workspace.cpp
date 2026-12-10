@@ -12,6 +12,7 @@
 #include "ftxui/component/event.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/dom/node.hpp"
+#include "sheet/pivot_calculation.hpp"
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "c_api/formulon_c.h"
 #include "sheet/formulon_workbook.hpp"
@@ -74,6 +75,57 @@ void TextltApp::FocusActiveDocumentPane() {
     } else if (text_editor_) {
         text_editor_->TakeFocus();
     }
+}
+
+void TextltApp::OpenSheetFunction() {
+    if (workspace_mode_ != WorkspaceMode::Documents) return;
+    const auto sheet = ActiveSpreadsheet();
+    if (!sheet) return;
+    CloseDropdown();
+    if (!SpreadsheetSession::NativeAvailable()) {
+        NotifyWarning("Insert Function requires a build with Formulon enabled.");
+        return;
+    }
+    if (!sheet->CanInsertFunction()) {
+        NotifyWarning("Select an editable cell with a format that supports formulas.");
+        return;
+    }
+
+    SetActiveLayer(UiLayer::SheetFunction);
+    try {
+        sheet_function_modal_.Open(PivotAddress(sheet->SelectedAddress()), editor_config_.recent_sheet_functions,
+            [this, sheet](const std::string& name, std::string expression) {
+                if (!sheet->InsertFunction(std::move(expression))) return false;
+                auto& recent = editor_config_.recent_sheet_functions;
+                if (!recent.empty() && recent.front() == name) return true;
+                recent.erase(std::remove(recent.begin(), recent.end(), name), recent.end());
+                recent.insert(recent.begin(), name);
+                if (recent.size() > EditorConfig::kRecentSheetFunctionLimit) recent.pop_back();
+                SaveConfig();
+                return true;
+            });
+    } catch (const std::exception& error) {
+        CloseSheetFunction();
+        NotifyWarning(error.what());
+    }
+}
+
+void TextltApp::CloseSheetFunction() {
+    sheet_function_modal_.Close();
+    FocusEditor();
+}
+
+bool TextltApp::HandleSheetFunctionRangePick(ftxui::Event event) {
+    if (!sheet_function_modal_.IsPickingRange() || event == ftxui::Event::Custom) return false;
+    auto sheet = ActiveSpreadsheet();
+    if (event == ftxui::Event::Return || event == ftxui::Event::Escape) {
+        const auto range = sheet->EndFormulaRangePick();
+        sheet_function_modal_.FinishRangePick(event == ftxui::Event::Return
+            ? std::optional{PivotRangeLabel(range)} : std::nullopt);
+    } else {
+        sheet->OnEvent(std::move(event));
+    }
+    return true;
 }
 
 void TextltApp::OpenPivotTable() {

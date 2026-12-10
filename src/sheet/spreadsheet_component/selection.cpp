@@ -56,7 +56,7 @@ void SpreadsheetComponent::MoveSelection(int rows, int columns, bool extend) {
     address.column = std::min(Shift(address.column, columns), Sheet::kMaxColumns - 1);
     if (!extend) viewport_.anchor = address;
     viewport_.follow_selection = true;
-    CurrentSheet().cursor = address;
+    if (!formula_range_pick_) CurrentSheet().cursor = address;
 }
 
 const std::string& SpreadsheetComponent::SelectedCellText() {

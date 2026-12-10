@@ -163,6 +163,13 @@ EditorConfig ConfigManager::Load() const {
             config.file_modal_directories_.push_back(normalized_path);
         }
     }
+    for (auto name : ExtractStringArray(root, "recent_sheet_functions")) {
+        auto& recent = config.recent_sheet_functions;
+        if (recent.size() == EditorConfig::kRecentSheetFunctionLimit) break;
+        if (!name.empty() && std::find(recent.begin(), recent.end(), name) == recent.end()) {
+            recent.push_back(std::move(name));
+        }
+    }
     return config;
 }
 

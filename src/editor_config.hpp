@@ -19,6 +19,8 @@ struct AiProviderConfig {
 };
 
 struct EditorConfig {
+    static constexpr size_t kRecentSheetFunctionLimit = 20;
+
     bool show_line_numbers = true;
     bool show_file_explorer = true;
     bool show_notes_sidebar = true;
@@ -40,6 +42,7 @@ struct EditorConfig {
     std::map<std::string, AiProviderConfig> ai_providers;
     DistractionModeSettings distraction_mode;
     std::vector<std::string> file_modal_directories_;
+    std::vector<std::string> recent_sheet_functions;
 
     bool SetActiveThemeName(const std::string& name);
 

@@ -486,6 +486,7 @@ void MenuBarComponent::SetFileMenuLabels(bool is_favorite, bool comparing) {
 
 void MenuBarComponent::SetSheetMenuVisible(bool visible) {
     SetContextualMenu("Sheet", {
+        {" Insert Function... ", "sheet.insert_function", false, false, " Insert Function... "},
         {" Pivot Table... ", "sheet.pivot_table", false, false, " Pivot Table... "},
         {" Refresh Pivot Table ", "sheet.refresh_pivot", false, false, " Refresh Pivot Table "},
         {" Spreadsheet View Settings... ", "sheet.view_settings", false, false, " Spreadsheet View Settings... "},

@@ -477,6 +477,8 @@ TextltApp::TextltApp()
           },
           [this] { ClosePivotTable(); }),
       sheet_sort_modal_(current_theme_, [this] { CloseSpreadsheetSort(); }),
+      sheet_function_modal_(current_theme_, [this] { CloseSheetFunction(); },
+          [this] { ActiveSpreadsheet()->BeginFormulaRangePick(); }),
       distraction_options_modal_(
           &current_theme_,
           [this] { return distraction_controller_.Settings(); },
@@ -936,6 +938,7 @@ TextltApp::TextltApp()
         ftxui::Renderer([this] { return RenderSpreadsheetConfirmation(); }),
         pivot_table_modal_.View(),
         sheet_sort_modal_.View(),
+        sheet_function_modal_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

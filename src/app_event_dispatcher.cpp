@@ -54,6 +54,7 @@ AppEventDispatcher::AppEventDispatcher(TextltApp& app) : app_(app) {}
 
 bool AppEventDispatcher::Handle(ftxui::Event event) {
     RestoreClosedModalFocus();
+    if (app_.HandleSheetFunctionRangePick(event)) return true;
 
     if (event.is_mouse()) {
         if (auto sheet = app_.ActiveSpreadsheet(); sheet && sheet->HasMouseDrag()) {

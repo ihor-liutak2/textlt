@@ -107,7 +107,7 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
     const auto& mouse = event.mouse();
     if (fill_drag_) return HandleFillDrag(mouse);
     if (selection_drag_) return HandleSelectionDrag(mouse);
-    if (HandleResizeMouse(event) || HandleScrollbarMouse(event)) return true;
+    if ((!formula_range_pick_ && HandleResizeMouse(event)) || HandleScrollbarMouse(event)) return true;
     if (!bounds_.Contain(mouse.x, mouse.y)) return false;
     const bool vertical_wheel = mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelDown;
     const bool horizontal_wheel = mouse.button == Mouse::WheelLeft || mouse.button == Mouse::WheelRight;
@@ -119,6 +119,15 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
         return true;
     }
     if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed) return false;
+    if (formula_range_pick_) {
+        if (const auto address = DragAddress(mouse, true)) {
+            if (!mouse.shift) viewport_.anchor = *address;
+            viewport_.selected = *address;
+            viewport_.follow_selection = true;
+            selection_drag_ = CaptureMouse(event);
+        }
+        return true;
+    }
     if (fill_handle_.Contain(mouse.x, mouse.y) && BeginFillDrag(event)) return true;
 
     if (HandleSheetTabs(mouse.x, mouse.y)) return true;
@@ -150,7 +159,7 @@ bool SpreadsheetComponent::HandleSelectionDrag(const Mouse& mouse) {
     if (const auto address = DragAddress(mouse, release)) {
         viewport_.selected = *address;
         viewport_.follow_selection = true;
-        CurrentSheet().cursor = *address;
+        if (!formula_range_pick_) CurrentSheet().cursor = *address;
     }
     if (release) selection_drag_.reset();
     return true;

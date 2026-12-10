@@ -123,7 +123,8 @@ std::string SpreadsheetComponent::AddressLabel() const {
 
 Element SpreadsheetComponent::OnRender() {
     if (!document_) return emptyElement();
-    auto cell_value = editing_ ? input_->Render() : text(DisplayText(SelectedCellText(), 160));
+    auto cell_value = formula_range_pick_ ? text("Select cells  ·  Enter to use  ·  Esc to cancel")
+        : editing_ ? input_->Render() : text(DisplayText(SelectedCellText(), 160));
     if (fill_drag_) {
         if (const auto destination = fill_drag_->Destination()) {
             cell_value = text("Fill " + CellLabel(destination->First()) + ":" + CellLabel(destination->Last()));

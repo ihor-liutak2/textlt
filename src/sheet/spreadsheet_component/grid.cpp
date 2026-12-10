@@ -165,7 +165,8 @@ private:
             if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width, row.index);
         }
         for (const auto& merged : sheet.MergedRanges()) AddMergedCell(merged, selection);
-        if (!primary_axis && !component.editing_ && !fill && !component.document_->read_only) AddFillHandle(selection);
+        if (!primary_axis && !component.editing_ && !component.formula_range_pick_ &&
+            !fill && !component.document_->read_only) AddFillHandle(selection);
 
         view.scroll_rows = std::min(Sheet::kMaxRows, std::max({view.scroll_rows, sheet.RowCount(),
             sheet.row_heights.Extent(), view.selected.row + 1, view.first_row + view.visible_rows,

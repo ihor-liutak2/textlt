@@ -45,6 +45,10 @@ public:
 
     void Bind(std::shared_ptr<DocumentSession> document);
     void CommitEdit();
+    bool CanInsertFunction();
+    bool InsertFunction(std::string expression);
+    void BeginFormulaRangePick();
+    CellRange EndFormulaRangePick();
     void PasteText(std::string text);
     bool SelectContextCellAt(int x, int y);
     std::optional<SheetAxisRange> AxisHeaderAt(int x, int y) const;
@@ -113,6 +117,10 @@ private:
 
         bool Contains(int coordinate) const { return coordinate >= first && coordinate <= last; }
     };
+    struct FormulaRangePick {
+        Viewport viewport;
+        std::optional<SheetAxisRange> axis;
+    };
     struct ResizeDrag {
         bool column;
         size_t index;
@@ -174,6 +182,7 @@ private:
     std::string fill_alphabet_;
     std::shared_ptr<DocumentSession> document_;
     Viewport viewport_;
+    std::optional<FormulaRangePick> formula_range_pick_;
     std::optional<SheetAxisRange> axis_selection_;
     std::optional<SheetAxisRange> pending_axis_cut_;
     size_t axis_anchor_ = 0;

@@ -94,6 +94,7 @@ bool WriteConfigAtomically(const std::filesystem::path& path, const EditorConfig
         {"distraction_top_padding", config.distraction_mode.top_padding},
         {"distraction_bottom_padding", config.distraction_mode.bottom_padding},
         {"file_modal_directories", Json::array()},
+        {"recent_sheet_functions", config.recent_sheet_functions},
     };
     for (const std::string& directory : config.file_modal_directories_) {
         root["file_modal_directories"].push_back(directory);
