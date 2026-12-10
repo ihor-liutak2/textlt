@@ -120,6 +120,12 @@ def choose(term, label, item):
     raise AssertionError((label, item, term.rows))
 
 
+def assert_footer(term, message):
+    _, hint_row = term.wait_for(message)
+    _, apply_row = term.position("Apply")
+    assert hint_row + 1 == apply_row, term.rows
+
+
 def main(binary):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -141,7 +147,10 @@ def main(binary):
             term.click("Region")
             term.click(" Sheet ")
             term.click("Pivot Table...")
-            term.wait_for("A1:C5")
+            _, source_row = term.wait_for("A1:C5")
+            _, rows_row = term.position("Rows")
+            assert rows_row == source_row + 2, term.rows
+            assert_footer(term, "First row contains field names. Choose Rows or Columns.")
             choose(term, "Rows", "Region")
             choose(term, "Values", "Sales")
             term.click("Additional values")
@@ -149,6 +158,7 @@ def main(binary):
             choose(term, "Extra calc", "Average")
             term.click("Add value")
             term.wait_for("Average of Sales")
+            assert_footer(term, "The preview shows the first value.")
             term.click("Apply")
             term.wait_for("Pivot*┊")
             term.send("\x13")
@@ -183,6 +193,7 @@ def main(binary):
             term.click(" Sheet ")
             term.click("Pivot Table...")
             term.wait_for("Edit Pivot Table")
+            assert_footer(term, "Choose a summary for the selected value")
             choose(term, "Value field", "Average of Sales")
             choose(term, "Summarize", "Max")
             term.click("Apply")
@@ -236,7 +247,7 @@ def run_migration_and_protection(binary):
             term.click_at((x + 13, y))
             term.send(ESC + "[F" + "\x7f\x7fA8")
             term.click("Apply")
-            term.wait_for("The pivot destination overlaps locked cells.")
+            assert_footer(term, "The pivot destination overlaps locked cells.")
             assert not any("Data*┊" in row for row in term.rows)
             x, y = term.wait_for("Cell")
             term.click_at((x + 13, y))

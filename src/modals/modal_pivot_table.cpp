@@ -52,9 +52,11 @@ public:
 
         filters_ = dropdown(axis_fields_, filter_);
         filter_values_ = dropdown(filter_items_, filter_item_);
-        destinations_ = dropdown(destinations, destination_);
-        address_ = Input(&address, "A1");
-        name_ = Input(&name, "New sheet name");
+        destinations_ = dropdown(destinations, destination_, [this] { error.clear(); });
+        InputOption placement_option;
+        placement_option.on_change = [this] { error.clear(); };
+        address_ = Input(&address, "A1", placement_option);
+        name_ = Input(&name, "New sheet name", std::move(placement_option));
         destination_detail_ = Container::Tab({name_, address_}, &detail_);
         filter_detail_ = Container::Tab({Renderer([] { return emptyElement(); }), filter_values_}, &show_filter_);
         new_destination_ = Container::Vertical({destinations_, destination_detail_});
@@ -87,7 +89,7 @@ public:
                 error = failure.what();
             }
         };
-        base_item_control_ = Input(&base_item_, "Index, previous or next", std::move(base_item_option));
+        base_item_control_ = Input(&base_item_, "", std::move(base_item_option));
         value_source_control_ = dropdown(field_names_, value_source_, [this] {
             if (!edit_.settings.values.empty()) edit_.settings.values.at(saved_value_index_).field = value_source_;
         });
@@ -106,7 +108,7 @@ public:
         row_totals_ = Checkbox("Row grand totals", &edit_.settings.row_totals);
         column_totals_ = Checkbox("Column grand totals", &edit_.settings.column_totals);
         for (size_t axis = 0; axis < axis_controls_.size(); ++axis) {
-            axis_controls_[axis] = Input(&axis_order_[axis], "Field numbers, comma-separated");
+            axis_controls_[axis] = Input(&axis_order_[axis], "");
         }
         auto layout = Container::Vertical({layout_control_, row_totals_, column_totals_,
             axis_controls_[0], axis_controls_[1], axis_controls_[2]});
@@ -121,7 +123,7 @@ public:
         };
         visibility_control_ = Checkbox("Show item", &item_visible_, std::move(visibility_option));
         group_control_ = dropdown(group_names_, group_index_);
-        interval_control_ = Input(&interval_, "Numeric group interval");
+        interval_control_ = Input(&interval_, "10");
         auto field = Container::Vertical({field_control_, sort_control_, subtotal_control_, item_control_,
             visibility_control_, group_control_, interval_control_});
 
@@ -131,7 +133,7 @@ public:
             &calculated_existing_);
         formula_control_ = Input(&edit_.calculated_formula, "=Sales-Cost");
         auto calculated = Container::Vertical({calculated_field_control_, new_calculated, formula_control_});
-        edit_section_ = dropdown(edit_sections_, edit_page_);
+        edit_section_ = dropdown(edit_sections_, edit_page_, [this] { error.clear(); });
         auto existing = Container::Vertical({edit_section_, Container::Tab({saved_values, layout, field, calculated},
             &edit_page_)});
         controls_ = Container::Tab({Container::Vertical(std::move(controls)), existing}, &native_mode_);
@@ -144,6 +146,7 @@ public:
         editing_ = edit.has_value();
         native_mode_ = native_settings.has_value();
         error.clear();
+        preview_error_.clear();
         if (native_mode_) {
             edit_ = {};
             edit_.settings = std::move(*native_settings);
@@ -287,19 +290,51 @@ public:
 
     Component GetMainComponent() override { return controls_; }
     std::string GetTitle() override { return editing_ ? "Edit Pivot Table" : "Pivot Table"; }
-    ModalSizePreference GetModalSizePreference() const override { return {76, 23}; }
+    ModalSizePreference GetModalSizePreference() const override {
+        const auto terminal = Terminal::Size();
+        const int width = std::clamp(terminal.dimx - 2, 20, 76);
+        const int height = std::clamp(terminal.dimy - 2, 8, native_mode_ ? 21 : 26);
+        return {width, height};
+    }
+
     ModalFrameStyle GetModalFrameStyle() const override { return ModalFrameStyle::TitleInBorder; }
+    bool FooterTextAboveButtons() const override { return true; }
+
+    std::string GetFooterText() const override {
+        if (!error.empty()) return error;
+        if (!preview_error_.empty()) return preview_error_;
+        if (!native_mode_) {
+            if (!row_ && !column_) return "First row contains field names. Choose Rows or Columns.";
+            if (!extra_values_.empty()) return "The preview shows the first value. The report includes all values.";
+            return "First row contains field names.";
+        }
+        switch (static_cast<PivotEdit::Page>(edit_page_)) {
+        case PivotEdit::Page::Values:
+            return show_as_ ? "Base item accepts a zero-based index, previous or next."
+                : "Choose a summary for the selected value or add another value.";
+        case PivotEdit::Page::Layout:
+            return "Use comma-separated field numbers. Use Values to place measures.";
+        case PivotEdit::Page::Fields:
+            return group_index_ == 1 ? "Enter the width of each numeric group."
+                : "Choose a field to sort, group or filter its items.";
+        case PivotEdit::Page::Calculated:
+            return "Use source field names in the formula.";
+        }
+        return {};
+    }
 
     Element Render() override {
         if (!native_mode_) UpdatePreview();
         const auto field = [](std::string label, const Component& control) {
             return hbox({text(std::move(label)) | size(WIDTH, EQUAL, 12), control->Render() | xflex});
         };
-        const bool wide = Terminal::Size().dimx >= 78;
+        const int width = GetModalSizePreference().width - 5;
+        const bool wide = width >= 65;
         Elements elements;
+        const auto gap = [&] { elements.push_back(text("")); };
         const auto pair = [&](Element first, Element second) {
             if (wide) {
-                elements.push_back(hbox({first | size(WIDTH, EQUAL, 33), text("    "), second | xflex}));
+                elements.push_back(hbox({first | size(WIDTH, EQUAL, (width - 3) / 2), text("   "), second | xflex}));
             } else {
                 elements.push_back(std::move(first));
                 elements.push_back(std::move(second));
@@ -307,80 +342,94 @@ public:
         };
         if (native_mode_) {
             elements.push_back(field("Edit", edit_section_));
+            gap();
             switch (static_cast<PivotEdit::Page>(edit_page_)) {
             case PivotEdit::Page::Values:
                 if (!saved_value_names_.empty()) {
                     pair(field("Value field", saved_value_), field("Summarize", saved_summary_));
-                    pair(field("Show as", show_as_control_), field("Base field", base_field_control_));
-                    elements.push_back(field("Base item", base_item_control_));
+                    gap();
+                    elements.push_back(field("Show as", show_as_control_));
+                    pair(field("Base field", base_field_control_), field("Base item", base_item_control_));
+                    gap();
                 }
                 pair(field("Source field", value_source_control_), add_saved_value_->Render());
                 break;
             case PivotEdit::Page::Layout:
                 elements.push_back(field("Layout", layout_control_));
                 pair(row_totals_->Render(), column_totals_->Render());
+                gap();
                 elements.push_back(field("Rows", axis_controls_[0]));
                 elements.push_back(field("Columns", axis_controls_[1]));
                 elements.push_back(field("Filters", axis_controls_[2]));
                 if (!field_names_.empty()) {
+                    gap();
                     std::string options;
                     for (const auto& label : field_names_) options += (options.empty() ? "" : "   ") + label;
-                    elements.push_back(paragraph(options));
+                    elements.push_back(paragraph(options) | dim);
                 }
                 break;
             case PivotEdit::Page::Fields:
                 pair(field("Field", field_control_), field("Sort", sort_control_));
                 elements.push_back(subtotal_control_->Render());
-                if (!item_names_.empty()) pair(field("Filter item", item_control_), visibility_control_->Render());
-                elements.push_back(field("Group by", group_control_));
-                if (group_index_ == 1) elements.push_back(field("Interval", interval_control_));
+                if (!item_names_.empty()) {
+                    gap();
+                    pair(field("Filter item", item_control_), visibility_control_->Render());
+                }
+                gap();
+                if (group_index_ == 1) {
+                    pair(field("Group by", group_control_), field("Interval", interval_control_));
+                } else {
+                    elements.push_back(field("Group by", group_control_));
+                }
                 break;
             case PivotEdit::Page::Calculated:
                 elements.push_back(field("Field", calculated_field_control_));
                 if (!calculated_existing_) elements.push_back(field("Name", calculated_name_control_));
+                gap();
                 elements.push_back(field("Formula", formula_control_));
                 break;
             }
-            if (!error.empty()) elements.push_back(paragraph(error));
-            return vbox(std::move(elements));
-        }
-        pair(field("Source", source_), field("Range", range_));
-        elements.push_back(text("First row contains field names") | dim);
-        elements.push_back(text(""));
-        pair(field("Rows", rows_), field("Columns", columns_));
-        pair(field("Values", values_), field("Summarize", summaries_));
-        if (HasAdditionalValues()) {
-            elements.push_back(more_values_->Render());
-            if (show_more_values_) {
-                pair(field("Extra field", extra_value_), field("Extra calc", extra_summary_));
-                elements.push_back(hbox({add_value_->Render(), text("  "), remove_value_->Render()}));
-                for (const auto& value : extra_values_) {
-                    elements.push_back(text(std::string(PivotSummaryLabel(value.summary)) + " of " +
-                        value_fields_.at(value.field)));
+        } else {
+            pair(field("Source", source_), field("Range", range_));
+            gap();
+            pair(field("Rows", rows_), field("Columns", columns_));
+            pair(field("Values", values_), field("Summarize", summaries_));
+            if (HasAdditionalValues()) {
+                elements.push_back(more_values_->Render());
+                if (show_more_values_) {
+                    pair(field("Extra field", extra_value_), field("Extra calc", extra_summary_));
+                    elements.push_back(hbox({add_value_->Render(), text("  "), remove_value_->Render()}));
+                    for (const auto& value : extra_values_) {
+                        elements.push_back(text(std::string(PivotSummaryLabel(value.summary)) + " of " +
+                            value_fields_.at(value.field)));
+                    }
+                }
+            }
+            gap();
+            if (show_filter_) pair(field("Filter", filters_), field("Show", filter_values_));
+            else elements.push_back(field("Filter", filters_));
+            if (!editing_) {
+                gap();
+                pair(field("Place in", destinations_), detail_ ? field("Cell", address_) : field("Sheet name", name_));
+            }
+            if (result_) {
+                gap();
+                elements.push_back(text("Preview") | bold);
+                for (const auto& row : *result_) {
+                    Elements cells;
+                    const int first_width = std::clamp(width / 3, 10, 18);
+                    const int other_width = std::clamp((width - first_width) / 4, 6, 13);
+                    for (size_t col = 0; col < row.size() && col < 5; ++col) {
+                        const int cell_width = col ? other_width : first_width;
+                        auto label = text(row[col].text);
+                        cells.push_back(hbox({std::move(label) | size(WIDTH, LESS_THAN, cell_width),
+                            filler()}) | size(WIDTH, EQUAL, cell_width));
+                    }
+                    elements.push_back(hbox(std::move(cells)));
                 }
             }
         }
-        if (show_filter_) pair(field("Filter", filters_), field("Show", filter_values_));
-        else elements.push_back(field("Filter", filters_));
-        elements.push_back(text(""));
-        if (result_) {
-            elements.push_back(text(extra_values_.empty() ? "Preview" : "Preview of first value") | bold);
-            const auto& matrix = *result_;
-            for (size_t row = 0; row < matrix.size(); ++row) {
-                Elements cells;
-                for (size_t col = 0; col < matrix[row].size() && col < 5; ++col) {
-                    const auto& cell = matrix[row][col];
-                    cells.push_back(text(cell.text) | size(WIDTH, EQUAL, col ? 11 : 18));
-                }
-                elements.push_back(hbox(std::move(cells)));
-            }
-        }
-        if (!error.empty()) elements.push_back(paragraph(error));
-        if (!editing_) {
-            elements.push_back(text(""));
-            pair(field("Place in", destinations_), detail_ ? field("Cell", address_) : field("Sheet name", name_));
-        }
-        return vbox(std::move(elements));
+        return hbox({text(" "), vbox(std::move(elements)) | xflex, text(" ")});
     }
 
 private:
@@ -541,25 +590,25 @@ private:
         preview_key_ = key;
         result_.reset();
         error.clear();
+        preview_error_.clear();
         if (!parsed) {
-            error = "Enter a source range such as A1:D20.";
+            preview_error_ = "Enter a source range such as A1:D20.";
             return;
         }
         if (!row_ && !column_) {
-            error = "Choose a row or column field.";
             return;
         }
         try {
             result_ = PreviewPivot(source, *parsed, Fields(), SelectedFilter());
         } catch (const std::exception& failure) {
-            error = failure.what();
+            preview_error_ = failure.what();
         }
     }
 
     const SpreadsheetSession* book_ = nullptr;
     std::optional<size_t> replacing;
     std::optional<std::vector<std::vector<Cell>>> result_;
-    std::string range, address, name, error;
+    std::string range, address, name, error, preview_error_;
     std::vector<std::string> sheets_, axis_fields_, value_fields_, filter_items_;
     std::vector<Cell> filter_cells_;
     std::vector<std::string> summaries;
@@ -605,7 +654,6 @@ PivotTableModal::PivotTableModal(const Theme& theme, Apply apply, ApplySettings 
     : content_(std::make_shared<PivotTableContent>()),
       window_(Make<ModalWindow>(content_, &theme, close)) {
     window_->SetMaximizeEnabled(false);
-    window_->SetFooterSeparatorVisible(false);
     window_->SetBodyFrameScrolling(true);
     window_->SetCycleBodyWithFooter(true);
     window_->SetFooterButtons({
