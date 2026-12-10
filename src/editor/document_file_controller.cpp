@@ -445,7 +445,7 @@ DocumentFileController::SaveAllResult DocumentFileController::SaveAllDirtySessio
             continue;
         }
         if (DocumentWorkspace::IsMemoryOnlySession(&session) ||
-            (session.spreadsheet && !FileManager::IsXlsxPath(session.path))) {
+            (session.spreadsheet && !FileManager::IsXlsxPath(session.path) && !FileManager::CanSaveCsv(session))) {
             ++result.skipped_count;
             continue;
         }

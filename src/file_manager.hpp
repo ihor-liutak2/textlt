@@ -45,6 +45,7 @@ class FileManager {
 public:
     static bool IsXlsxPath(const std::filesystem::path& path);
     static bool IsCsvPath(const std::filesystem::path& path);
+    static bool CanSaveCsv(const DocumentSession& document);
     FileManager() = default;
 
     // Opens an existing file and returns a populated Document.
@@ -56,6 +57,8 @@ public:
 
     // Saves the document content to a new path and updates document path/type after success.
     bool SaveAs(std::shared_ptr<DocumentSession> doc, const std::filesystem::path& path, std::string& error);
+    bool ExportSheetAsCsv(const SpreadsheetSession& workbook, size_t sheet, const std::filesystem::path& path,
+        bool allow_outdated, std::string& error);
 
     bool ListDirectory(
         const std::filesystem::path& directory,

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <memory>
 #include <optional>
@@ -322,6 +323,8 @@ class CsvCodec {
 public:
     static Sheet Decode(std::string_view input);
     static Sheet DecodeClipboardTsv(std::string_view input);
+    static bool HasOutdatedResults(const SpreadsheetSession& workbook, size_t sheet);
+    static void Write(const Sheet& sheet, std::ostream& output);
 };
 
 } // namespace textlt

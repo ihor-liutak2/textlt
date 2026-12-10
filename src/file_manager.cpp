@@ -90,36 +90,37 @@ void WriteFileContent(const std::filesystem::path& path, const std::string& cont
     }
 }
 
-void WriteWorkbookAtomically(const std::filesystem::path& path, SpreadsheetSession& workbook) {
+template <typename Write>
+void WriteAtomically(const std::filesystem::path& path, Write write) {
     namespace fs = std::filesystem;
     const auto target = fs::weakly_canonical(fs::absolute(path));
     const auto parent = target.parent_path();
     const auto serial = std::chrono::steady_clock::now().time_since_epoch().count();
     fs::path staging;
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
-        staging = parent / (".textlt-xlsx-" + std::to_string(serial) + "-" + std::to_string(attempt));
+        staging = parent / (".textlt-save-" + std::to_string(serial) + "-" + std::to_string(attempt));
         if (fs::create_directory(staging)) break;
         staging.clear();
     }
-    if (staging.empty()) throw std::runtime_error("Unable to stage workbook save.");
+    if (staging.empty()) throw std::runtime_error("Unable to stage file: " + PathToUtf8Text(target));
 
     const auto temporary = staging / "document";
     try {
-        const auto bytes = workbook.SaveXlsx();
         std::ofstream output(temporary, std::ios::binary);
-        output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        if (!output) throw std::runtime_error("Unable to open file for writing: " + PathToUtf8Text(target));
+        write(output);
         output.close();
-        if (!output) throw std::runtime_error("Unable to write Formulon XLSX.");
+        if (!output) throw std::runtime_error("Unable to write file: " + PathToUtf8Text(target));
         const auto status = fs::status(target);
         if (fs::is_regular_file(status)) {
             fs::permissions(temporary, status.permissions());
         } else if (fs::exists(status)) {
-            throw std::runtime_error("Workbook destination is not a regular file.");
+            throw std::runtime_error("Destination is not a regular file.");
         }
 #ifdef _WIN32
         if (!MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
-                "Unable to replace workbook");
+                "Unable to replace file");
         }
 #else
         fs::rename(temporary, target);
@@ -516,6 +517,10 @@ bool FileManager::IsCsvPath(const std::filesystem::path& path) {
     return Lowercase(PathToUtf8Text(path.extension())) == ".csv";
 }
 
+bool FileManager::CanSaveCsv(const DocumentSession& document) {
+    return document.spreadsheet && IsCsvPath(document.path) && document.spreadsheet->SheetCount() == 1;
+}
+
 std::shared_ptr<DocumentSession> FileManager::Open(const std::filesystem::path& path, std::string& error,
     FileOpenMode mode) {
     try {
@@ -557,8 +562,18 @@ bool FileManager::SaveAs(
 
     try {
         if (doc->spreadsheet) {
-            if (!IsXlsxPath(path)) throw std::runtime_error("Choose a .xlsx filename for this workbook.");
-            WriteWorkbookAtomically(path, *doc->spreadsheet);
+            if (IsCsvPath(path) && CanSaveCsv(*doc)) {
+                doc->spreadsheet->Synchronize();
+                if (!ExportSheetAsCsv(*doc->spreadsheet, 0, path, false, error)) return false;
+            } else {
+                if (!IsXlsxPath(path)) {
+                    throw std::runtime_error("Choose a .xlsx filename for this workbook, or use Export Sheet as CSV.");
+                }
+                WriteAtomically(path, [&](std::ostream& output) {
+                    const auto bytes = doc->spreadsheet->SaveXlsx();
+                    output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                });
+            }
             doc->spreadsheet->MarkSaved();
         } else {
             if (IsXlsxPath(path)) throw std::runtime_error("Only workbooks can be saved as .xlsx.");
@@ -566,6 +581,21 @@ bool FileManager::SaveAs(
         }
         doc->SetPath(path);
         doc->is_dirty = false;
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
+bool FileManager::ExportSheetAsCsv(const SpreadsheetSession& workbook, size_t sheet,
+    const std::filesystem::path& path, bool allow_outdated, std::string& error) {
+    try {
+        if (!IsCsvPath(path)) throw std::runtime_error("Choose a .csv filename.");
+        if (!allow_outdated && CsvCodec::HasOutdatedResults(workbook, sheet)) {
+            throw std::runtime_error("Some formulas have stale or missing results. Recalculate before writing CSV.");
+        }
+        WriteAtomically(path, [&](std::ostream& output) { CsvCodec::Write(workbook.At(sheet), output); });
         return true;
     } catch (const std::exception& e) {
         error = e.what();

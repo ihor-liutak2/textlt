@@ -44,7 +44,9 @@ void FilesModalContent::Open(
     }
 
     LoadDirectory(directory);
-    if (entry_list_component_) {
+    if (mode_ == FilesModalMode::ExportSheetCsv && file_name_input_) {
+        file_name_input_->TakeFocus();
+    } else if (entry_list_component_) {
         entry_list_component_->TakeFocus();
     }
 }

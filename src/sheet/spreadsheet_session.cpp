@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <ostream>
 #include <stdexcept>
 #include <utility>
 
@@ -576,6 +577,46 @@ Sheet DecodeDelimited(std::string_view input, DelimitedFormat format) {
 
 Sheet CsvCodec::Decode(std::string_view input) {
     return DecodeDelimited(input, DelimitedFormat::Csv);
+}
+
+bool CsvCodec::HasOutdatedResults(const SpreadsheetSession& workbook, size_t sheet) {
+    const auto& cells = workbook.At(sheet).Cells();
+    return std::any_of(cells.begin(), cells.end(), [&](const auto& entry) {
+        return !entry.second.formula.empty() &&
+            workbook.ResultStatus(sheet, entry.first) != FormulaResultStatus::Current;
+    });
+}
+
+void CsvCodec::Write(const Sheet& sheet, std::ostream& output) {
+    const size_t columns = sheet.ColumnCount();
+    if (columns == 0) return;
+    const std::string separators(columns - 1, ',');
+    const auto& cells = sheet.Cells();
+    auto cell = cells.begin();
+    for (size_t row = 0; row < sheet.RowCount() && output; ++row) {
+        size_t column = 0;
+        if (columns == 1 && (cell == cells.end() || cell->first.row != row)) output << "\"\"";
+        for (; cell != cells.end() && cell->first.row == row && output; ++cell) {
+            output.write(separators.data(), cell->first.column - column);
+            column = cell->first.column;
+            const auto& value = cell->second.text;
+            // Quoting an empty single field distinguishes a blank record from an empty file.
+            const bool starts_with_bom = row == 0 && column == 0 && value.compare(0, kBom.size(), kBom) == 0;
+            if ((columns == 1 && value.empty()) || starts_with_bom ||
+                value.find_first_of(",\"\r\n") != std::string::npos) {
+                output.put('"');
+                for (const char character : value) {
+                    if (character == '"') output.put('"');
+                    output.put(character);
+                }
+                output.put('"');
+            } else {
+                output << value;
+            }
+        }
+        output.write(separators.data(), columns - column - 1);
+        output << "\r\n";
+    }
 }
 
 Sheet CsvCodec::DecodeClipboardTsv(std::string_view input) {

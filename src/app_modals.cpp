@@ -6,6 +6,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -322,7 +323,9 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
                 suggested_file_name = "Untitled.xlsx";
             } else {
                 auto destination = document->path;
-                if (!FileManager::IsXlsxPath(destination)) destination.replace_extension(".xlsx");
+                if (!FileManager::CanSaveCsv(*document) && !FileManager::IsXlsxPath(destination)) {
+                    destination.replace_extension(".xlsx");
+                }
                 suggested_file_name = Utf8FromPath(destination.filename());
                 if (destination.has_parent_path()) start_path = destination.parent_path();
             }
@@ -335,12 +338,25 @@ void TextltApp::OpenFilesModal(FilesModalMode mode) {
                 start_path = current_file_path.parent_path();
             }
         }
+    } else if (mode == FilesModalMode::ExportSheetCsv && csv_export_) {
+        const auto& target = *csv_export_;
+        const auto& document = *target.document;
+        const auto index = document.spreadsheet->FindSheet(target.sheet);
+        if (!index) return;
+        suggested_file_name = document.spreadsheet->At(*index).name;
+        std::replace_if(suggested_file_name.begin(), suggested_file_name.end(), [](unsigned char character) {
+            return character < ' ' || std::string_view("/\\:*?\"<>|").find(character) != std::string_view::npos;
+        }, '_');
+        suggested_file_name += ".csv";
+        if (!FileManager::IsPlainName(suggested_file_name)) suggested_file_name = "Sheet.csv";
+        if (document.path.has_parent_path()) start_path = document.path.parent_path();
     }
 
     files_modal_.Open(mode, start_path, suggested_file_name);
     active_action_ = "Opened " +
         std::string(mode == FilesModalMode::Open ? "Open" :
             mode == FilesModalMode::SaveAs ? "Save As" :
+            mode == FilesModalMode::ExportSheetCsv ? "Export Sheet as CSV" :
             mode == FilesModalMode::Import ? "Import" :
             mode == FilesModalMode::ImportCsv ? "Import CSV as Sheet" :
             mode == FilesModalMode::ImportActions ? "Import Actions" :
@@ -363,6 +379,7 @@ void TextltApp::CloseFilesModal() {
     const bool continue_exit = pending_exit_spreadsheet_ && !exit_after_save_as_;
     const bool continue_close_all = closing_all_files_ && !pending_close_session_;
     files_modal_.Close();
+    csv_export_.reset();
     pending_close_session_.reset();
     exit_after_save_as_ = false;
     if (continue_exit) {
@@ -1101,7 +1118,8 @@ std::shared_ptr<DocumentSession> TextltApp::PendingSaveDocument() const {
 void TextltApp::SavePendingChanges() {
     const auto document = PendingSaveDocument();
     if (DocumentWorkspace::IsMemoryOnlySession(document) ||
-        (document && document->spreadsheet && !FileManager::IsXlsxPath(document->path))) {
+        (document && document->spreadsheet && !FileManager::IsXlsxPath(document->path) &&
+            !FileManager::CanSaveCsv(*document))) {
         unsaved_changes_dialog_.Close();
         exit_after_save_as_ = !pending_close_session_;
         OpenFilesModal(FilesModalMode::SaveAs);
@@ -1115,6 +1133,7 @@ void TextltApp::SavePendingChanges() {
     }
 
     active_action_ = error.empty() ? "Save failed" : error;
+    if (document && document->spreadsheet) NotifyError(active_action_);
     screen_.PostEvent(ftxui::Event::Custom);
 }
 

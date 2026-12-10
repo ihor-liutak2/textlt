@@ -29,6 +29,7 @@ enum class FilesModalMode {
     None,
     Open,
     SaveAs,
+    ExportSheetCsv,
     Import,
     ImportCsv,
     ImportActions,
@@ -71,9 +72,7 @@ public:
     ftxui::Component GetMainComponent() override { return container_; }
     std::string GetTitle() override;
     ftxui::Element RenderTitle() override;
-    ModalSizePreference GetModalSizePreference() const override {
-        return {128, IsSaveLikeMode() ? 37 : 34};
-    }
+    ModalSizePreference GetModalSizePreference() const override;
     ModalFrameStyle GetModalFrameStyle() const override {
         return ModalFrameStyle::TitleInBorder;
     }
@@ -109,6 +108,7 @@ private:
         DeleteItems,
         RenameItem,
         PasteItems,
+        ReplaceCsvExport,
     };
     enum class FileSortColumn {
         Name,
@@ -175,6 +175,7 @@ private:
     void SetSortColumn(FileSortColumn column);
     void SetStatus(std::string message, bool error = false);
     void ConfirmSelected(FilesModalMode mode);
+    void ConfirmPath(FilesModalMode mode, const std::filesystem::path& target);
     bool SelectedPath(std::filesystem::path& path, std::string& error) const;
     bool TargetPathForMode(
         FilesModalMode mode, std::filesystem::path& path, std::string& error) const;

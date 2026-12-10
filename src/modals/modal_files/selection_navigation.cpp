@@ -109,6 +109,24 @@ void FilesModalContent::ConfirmSelected(FilesModalMode mode) {
         return;
     }
 
+    if (mode == FilesModalMode::ExportSheetCsv) {
+        std::error_code status_error;
+        if (std::filesystem::exists(target, status_error)) {
+            StartConfirmOperation(PendingFileOperation::ReplaceCsvExport,
+                "Replace " + FileManager::PathToUtf8(target.filename()) + "?");
+            pending_operation_paths_ = {std::move(target)};
+            return;
+        }
+        if (status_error) {
+            SetStatus(status_error.message(), true);
+            return;
+        }
+    }
+    ConfirmPath(mode, target);
+}
+
+void FilesModalContent::ConfirmPath(FilesModalMode mode, const std::filesystem::path& target) {
+    std::string error;
     if (on_confirm_path_ && !on_confirm_path_(mode, target, error)) {
         SetStatus(error.empty() ? "Operation failed." : error, true);
         return;
@@ -332,7 +350,7 @@ bool FilesModalContent::SelectedPath(std::filesystem::path& path, std::string& e
 
 bool FilesModalContent::TargetPathForMode(
     FilesModalMode mode, std::filesystem::path& path, std::string& error) const {
-    if (mode == FilesModalMode::SaveAs) {
+    if (mode == FilesModalMode::SaveAs || mode == FilesModalMode::ExportSheetCsv) {
         if (file_name_input_value_.empty()) {
             error = "Enter a file name.";
             return false;
@@ -342,6 +360,13 @@ bool FilesModalContent::TargetPathForMode(
             return false;
         }
         path = current_directory_ / FileManager::PathFromUtf8(file_name_input_value_);
+        if (mode == FilesModalMode::ExportSheetCsv) {
+            if (!path.has_extension()) path += ".csv";
+            if (!FileManager::IsCsvPath(path)) {
+                error = "Choose a .csv filename.";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -382,6 +407,7 @@ FileFilter FilesModalContent::FilterForMode() const {
             filter.extensions = {".docx", ".fb2", ".fb2.zip", ".rtf", ".odt", ".ott", ".gdoc", ".csv", ".xlsx"};
             break;
         case FilesModalMode::ImportCsv:
+        case FilesModalMode::ExportSheetCsv:
             filter.extensions = {".csv"};
             break;
         case FilesModalMode::ImportActions:
@@ -410,5 +436,5 @@ bool FilesModalContent::IsFileActionMode() const {
 }
 
 bool FilesModalContent::IsSaveLikeMode() const {
-    return mode_ == FilesModalMode::SaveAs;
+    return mode_ == FilesModalMode::SaveAs || mode_ == FilesModalMode::ExportSheetCsv;
 }

@@ -18,6 +18,7 @@
 #include "ftxui/component/mouse.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/screen/string.hpp"
+#include "ftxui/screen/terminal.hpp"
 #include "ui_button.hpp"
 
 namespace textlt {

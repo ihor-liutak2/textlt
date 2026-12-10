@@ -208,6 +208,16 @@ def choose_file(term, action, dialog_title, filename):
     raise AssertionError(f"Missing file in picker: {filename}\n" + "\n".join(term.rows))
 
 
+def save_csv_as_xlsx(term, filename):
+    term.click("File")
+    term.click(" Save As... ")
+    term.click_at(term.wait_for(filename))
+    xlsx_name = Path(filename).with_suffix(".xlsx").name
+    term.send(ESC + "[F" + "\x7f" * len(filename) + xlsx_name)
+    term.send("\r")
+    term.wait_for(f"{xlsx_name} | XLSX")
+
+
 def run(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-sheet-") as directory:
         root = Path(directory)
@@ -264,10 +274,7 @@ def run(binary):
 
             term.send("00124\r")
             assert any("* data.CSV" in row for row in term.rows), term.rows
-            term.send("\x13")
-            term.click_at(term.wait_for("data.xlsx"))
-            term.send("\r")
-            term.wait_for("data.xlsx | XLSX")
+            save_csv_as_xlsx(term, "data.CSV")
             assert read_xlsx(root / "data.xlsx") == {"Sheet 1": {
                 "A1": ("inlineStr", "Name"), "B1": ("inlineStr", "Code"), "C1": ("inlineStr", "Comment"),
                 "A2": ("inlineStr", "Bob, Jr."), "B2": ("inlineStr", "00124"),
@@ -696,10 +703,7 @@ def run_ranges(binary):
             choose_cell_action(term, a1, "Format Cell...")
             assert all("Cell A1" not in row for row in term.rows)
             term.send(ESC)
-            term.send("\x13")
-            term.click_at(term.wait_for("ranges.xlsx"))
-            term.send("\r")
-            term.wait_for("ranges.xlsx | XLSX")
+            save_csv_as_xlsx(term, "ranges.csv")
 
         check_range_workbook(xlsx_path, {"A1:B2"})
         with Terminal(binary, root, xlsx_path, env) as term:
@@ -757,10 +761,7 @@ def run_merge(binary):
             term.position("C1 │ other")
             term.click_at(b2)
             term.send("new wide content\r")
-            term.send("\x13")
-            term.click_at(term.wait_for("merge.xlsx"))
-            term.send("\r")
-            term.wait_for("merge.xlsx | XLSX")
+            save_csv_as_xlsx(term, "merge.csv")
 
         ns = {"s": SHEET_NS}
         with ZipFile(xlsx_path) as book:
@@ -862,10 +863,7 @@ def run_fill(binary):
             choose_cell_action(term, point("B", 9), "Use Cell as Fill Alphabet")
             fill(("A", 9), ("A", 10))
             term.position(" う ")
-            term.send("\x13")
-            term.click_at(term.wait_for("fill.xlsx"))
-            term.send("\r")
-            term.wait_for("fill.xlsx | XLSX")
+            save_csv_as_xlsx(term, "fill.csv")
 
         cells = read_xlsx(xlsx_path)["Sheet 1"]
         expected = {
@@ -947,10 +945,7 @@ def run_sort(binary):
             assert term.position("Record")[0] < term.position("Amount")[0], term.rows
             term.send("\x1a")
             assert term.position("Amount")[0] < term.position("Record")[0], term.rows
-            term.send("\x13")
-            term.click_at(term.wait_for("sort.xlsx"))
-            term.send("\r")
-            term.wait_for("sort.xlsx | XLSX")
+            save_csv_as_xlsx(term, "sort.csv")
 
         cells = read_xlsx(xlsx_path)["Sheet 1"]
         assert [cells[f"C{row}"][1] for row in range(1, 6)] == ["Record", "Three", "Ten", "Two", "Blank"]

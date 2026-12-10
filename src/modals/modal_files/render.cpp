@@ -324,6 +324,14 @@ ftxui::Element FilesModalContent::Render() {
     return CenterFileOperationPopup(std::move(body), RenderConfirmOverlay());
 }
 
+ModalSizePreference FilesModalContent::GetModalSizePreference() const {
+    if (mode_ == FilesModalMode::ExportSheetCsv) {
+        const auto terminal = ftxui::Terminal::Size();
+        return {std::min(128, terminal.dimx), std::min(37, terminal.dimy)};
+    }
+    return {128, IsSaveLikeMode() ? 37 : 34};
+}
+
 std::string FilesModalContent::ModeTitle() const {
     switch (mode_) {
         case FilesModalMode::SendConnectFile:
@@ -332,6 +340,8 @@ std::string FilesModalContent::ModeTitle() const {
             return "Open";
         case FilesModalMode::SaveAs:
             return "Save As";
+        case FilesModalMode::ExportSheetCsv:
+            return "Export Sheet as CSV";
         case FilesModalMode::Import:
             return "Import";
         case FilesModalMode::ImportCsv:
@@ -358,6 +368,8 @@ std::string FilesModalContent::FooterActionLabel(FilesModalMode mode) const {
             return "Open File";
         case FilesModalMode::SaveAs:
             return "Save As";
+        case FilesModalMode::ExportSheetCsv:
+            return "Export CSV";
         case FilesModalMode::Import:
             return "Import";
         case FilesModalMode::ImportCsv:

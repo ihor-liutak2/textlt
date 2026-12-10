@@ -261,7 +261,7 @@ void TextltApp::SaveCurrentFile() {
     if (document) CommitSpreadsheetEdits(document.get());
     const DocumentSession* session = document_workspace_.ActiveSession();
     if (!document || DocumentWorkspace::IsMemoryOnlySession(session) ||
-        (session->spreadsheet && !FileManager::IsXlsxPath(session->path))) {
+        (session->spreadsheet && !FileManager::IsXlsxPath(session->path) && !FileManager::CanSaveCsv(*session))) {
         OpenFilesModal(FilesModalMode::SaveAs);
         return;
     }
@@ -276,6 +276,31 @@ void TextltApp::SaveCurrentFile() {
     RefreshProjectSidebar();
     git_manager_.Invalidate();
     active_action_ = "Saved " + Utf8FromPath(document->path);
+}
+
+void TextltApp::OpenSheetCsvExport() {
+    if (workspace_mode_ != WorkspaceMode::Documents) return;
+    const auto pane = ActiveSpreadsheet();
+    if (!pane) return;
+    CloseDropdown();
+    const auto document = pane->BoundDocument();
+    CommitSpreadsheetEdits(document.get());
+    const auto sheet = pane->ActiveSheetId();
+    const auto index = document->spreadsheet->FindSheet(sheet);
+    if (!index) return;
+
+    const bool outdated = CsvCodec::HasOutdatedResults(*document->spreadsheet, *index);
+    const auto open = [this, target = CsvExport{document, sheet, outdated}] {
+        csv_export_ = target;
+        OpenFilesModal(FilesModalMode::ExportSheetCsv);
+    };
+    if (outdated) {
+        ConfirmSpreadsheetChange("Export Sheet as CSV",
+            "Some formulas have stale or missing results. The CSV will use cached values and leave missing results blank.",
+            "Continue", open);
+    } else {
+        open();
+    }
 }
 
 
@@ -318,11 +343,32 @@ bool TextltApp::ConfirmFilesModalAction(
     } else if (mode == FilesModalMode::SaveAs) {
         const auto document = PendingSaveDocument();
         auto destination = path;
-        if (document && document->spreadsheet && !destination.has_extension()) destination += ".xlsx";
+        if (document && document->spreadsheet && !destination.has_extension()) {
+            destination += FileManager::CanSaveCsv(*document) ? ".csv" : ".xlsx";
+        }
         success = SaveFile(document, destination, error);
         if (success && pending_close_session_) {
             CloseOpenSession(std::exchange(pending_close_session_, {}));
         }
+    } else if (mode == FilesModalMode::ExportSheetCsv) {
+        const auto* workbook = csv_export_ ? csv_export_->document->spreadsheet.get() : nullptr;
+        const auto index = workbook ? workbook->FindSheet(csv_export_->sheet) : std::nullopt;
+        if (!index) {
+            error = "The worksheet to export is no longer available.";
+            return false;
+        }
+        std::error_code path_error;
+        const auto destination = std::filesystem::weakly_canonical(path, path_error);
+        if (path_error) {
+            error = path_error.message();
+            return false;
+        }
+        if (document_workspace_.FindSessionByPath(destination) >= 0) {
+            error = "The destination is already open in TextLT.";
+            return false;
+        }
+        success = file_manager_.ExportSheetAsCsv(*workbook, *index, destination, csv_export_->allow_outdated, error);
+        if (success) NotifySuccess("Exported " + Utf8FromPath(destination.filename()));
     } else if (mode == FilesModalMode::Import) {
         TextImporter importer;
         TextImportResult result = importer.ImportFile(path);

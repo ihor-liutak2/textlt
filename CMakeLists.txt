@@ -1070,6 +1070,10 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
       set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_csv_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_csv_pty_test.py $<TARGET_FILE:textlt>)
+      set_tests_properties(textlt_spreadsheet_csv_pty_test PROPERTIES TIMEOUT 45)
       add_test(NAME textlt_spreadsheet_function_pty_test
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_function_pty_test.py $<TARGET_FILE:textlt>)

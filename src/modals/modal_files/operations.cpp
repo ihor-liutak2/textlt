@@ -326,6 +326,12 @@ void FilesModalContent::ConfirmPendingOperation() {
             if (on_files_changed_) on_files_changed_();
             break;
         }
+        case PendingFileOperation::ReplaceCsvExport: {
+            const auto path = pending_operation_paths_.front();
+            CancelPendingOperation();
+            ConfirmPath(FilesModalMode::ExportSheetCsv, path);
+            break;
+        }
         case PendingFileOperation::None:
             break;
     }
@@ -353,6 +359,8 @@ std::string FilesModalContent::PendingOperationActionLabel() const {
             return "Rename";
         case PendingFileOperation::PasteItems:
             return "Paste";
+        case PendingFileOperation::ReplaceCsvExport:
+            return "Replace";
         case PendingFileOperation::None:
             break;
     }

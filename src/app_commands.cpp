@@ -241,6 +241,7 @@ void TextltApp::InitializeCommands() {
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
     add("sheet.pivot_table", "Pivot Table...", "Sheet", "", [this] { OpenPivotTable(); });
     add("sheet.insert_function", "Insert Function...", "Sheet", "", [this] { OpenSheetFunction(); });
+    add("sheet.export_csv", "Export Sheet as CSV...", "Sheet", "", [this] { OpenSheetCsvExport(); });
     add("sheet.recalculate", "Recalculate Workbook", "Sheet", "F9", [this] { RecalculateSpreadsheet(); });
     add("sheet.refresh_pivot", "Refresh Pivot Table", "Sheet", "", [this] { RefreshPivotTable(); });
     add("sheet.sort_ascending", "Sort Ascending", "Sheet", "", [this] { SortSpreadsheet(false); });

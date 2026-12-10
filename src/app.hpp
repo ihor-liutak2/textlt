@@ -327,6 +327,7 @@ private:
     void OpenSidebarFile(const std::filesystem::path& path);
     void SaveCurrentFile();
     void SaveAllOpenedFiles();
+    void OpenSheetCsvExport();
     void PersistActiveFavoriteCursor();
     void RestoreFavoriteCursor(const std::string& path);
     void QueueTtsBookPreparationFromCursor(bool force_rebuild = false);
@@ -627,6 +628,12 @@ private:
     NavigationPopupMode navigation_popup_mode_ = NavigationPopupMode::GoToLine;
     bool exit_after_save_as_ = false;
     std::shared_ptr<DocumentSession> pending_close_session_;
+    struct CsvExport {
+        std::shared_ptr<DocumentSession> document;
+        uint64_t sheet;
+        bool allow_outdated;
+    };
+    std::optional<CsvExport> csv_export_;
     bool closing_all_files_ = false;
     std::shared_ptr<DocumentSession> pending_exit_spreadsheet_;
     std::vector<std::shared_ptr<DocumentSession>> acknowledged_exit_spreadsheets_;

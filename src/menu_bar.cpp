@@ -495,6 +495,7 @@ void MenuBarComponent::SetSheetMenuVisible(bool visible) {
         {" Sort Ascending ", "sheet.sort_ascending", false, false, " Sort Ascending "},
         {" Sort Descending ", "sheet.sort_descending", false, false, " Sort Descending "},
         {" Custom Sort... ", "sheet.custom_sort", false, false, " Custom Sort... "},
+        {" Export Sheet as CSV... ", "sheet.export_csv", false, false, " Export Sheet as CSV... "},
     }, sheet_menu_visible_, visible);
 }
 

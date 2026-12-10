@@ -318,8 +318,8 @@ bool TextltApp::HandleSpreadsheetConfirmationEvent(ftxui::Event event) {
         spreadsheet_cancel_box_.Contain(event.mouse().x, event.mouse().y));
     if (confirm || cancel) {
         auto apply = std::exchange(pending_spreadsheet_change_, {});
-        if (confirm && apply) apply();
         FocusEditor();
+        if (confirm && apply) apply();
     }
     return true;
 }
