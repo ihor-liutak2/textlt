@@ -383,6 +383,7 @@ add_executable(textlt
   src/sheet/spreadsheet_native.cpp
   src/sheet/pivot_calculation.cpp
   src/modals/modal_pivot_table.cpp
+  src/modals/pivot_condition_editor.cpp
   src/modals/modal_sheet_function.cpp
   src/modals/modal_sheet_sort.cpp
   src/sheet/spreadsheet_component.cpp
@@ -1099,6 +1100,10 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)
       set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_pivot_conditions_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt> conditions)
+      set_tests_properties(textlt_spreadsheet_pivot_conditions_pty_test PROPERTIES TIMEOUT 45)
       add_test(NAME textlt_spreadsheet_sort_pty_test
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> sort)

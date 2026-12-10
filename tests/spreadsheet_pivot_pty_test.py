@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from editor_context_menu_pty_test import ESC, Terminal
-from spreadsheet_pty_test import OFFICE_RELS, PACKAGE_RELS, SHEET_NS, write_excel_style_fixture
+from spreadsheet_pty_test import OFFICE_RELS, PACKAGE_RELS, SHEET_NS, read_xlsx, write_excel_style_fixture
 
 
 def tag(name):
@@ -65,8 +65,12 @@ def write_source(path):
             book.writestr(name, content)
 
 
-def write_formula_source(path):
+def write_formula_source(path, south_units=7, include_dates=False):
     content_types = "http://schemas.openxmlformats.org/package/2006/content-types"
+    styles_override = ('<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-'
+                       'officedocument.spreadsheetml.styles+xml"/>' if include_dates else "")
+    styles_link = (f'<Relationship Id="rId2" Type="{OFFICE_RELS}/styles" Target="styles.xml"/>'
+                   if include_dates else "")
     with ZipFile(path, "w", ZIP_DEFLATED) as book:
         book.writestr("[Content_Types].xml", f'<Types xmlns="{content_types}">'
                       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -74,29 +78,36 @@ def write_formula_source(path):
                       '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument'
                       '.spreadsheetml.sheet.main+xml"/>'
                       '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-'
-                      'officedocument.spreadsheetml.worksheet+xml"/></Types>')
+                      f'officedocument.spreadsheetml.worksheet+xml"/>{styles_override}</Types>')
         book.writestr("_rels/.rels", f'<Relationships xmlns="{PACKAGE_RELS}">'
                       f'<Relationship Id="rId1" Type="{OFFICE_RELS}/officeDocument" Target="xl/workbook.xml"/>'
                       '</Relationships>')
         book.writestr("xl/_rels/workbook.xml.rels", f'<Relationships xmlns="{PACKAGE_RELS}">'
                       f'<Relationship Id="rId1" Type="{OFFICE_RELS}/worksheet" Target="worksheets/sheet1.xml"/>'
-                      '</Relationships>')
+                      f'{styles_link}</Relationships>')
+        if include_dates:
+            book.writestr("xl/styles.xml", f'<styleSheet xmlns="{SHEET_NS}">'
+                          '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>')
         book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:r="{OFFICE_RELS}">'
                       '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets>'
                       '<calcPr calcMode="autoNoTable"/></workbook>')
         ET.register_namespace("", SHEET_NS)
         sheet = ET.Element(tag("worksheet"))
         data = ET.SubElement(sheet, tag("sheetData"))
-        rows = [("Region", "Units", "Sales"), ("North", 12, 24), ("South", 7, 14),
+        rows = [("Region", "Units", "Sales"), ("North", 12, 24), ("South", south_units, south_units * 2),
                 ("North", 8, 16), ("South", 13, 26)]
+        if include_dates:
+            rows = [row + (day,) for row, day in zip(rows, ("Day", 46023, 46025, 46024, 46026))]
         for number, values in enumerate(rows, 1):
             row = ET.SubElement(data, tag("row"), {"r": str(number)})
-            for column, value in zip("ABC", values):
+            for column, value in zip("ABCD", values):
                 cell = ET.SubElement(row, tag("c"), {"r": f"{column}{number}"})
                 if isinstance(value, str):
                     cell.set("t", "inlineStr")
                     ET.SubElement(ET.SubElement(cell, tag("is")), tag("t")).text = value
                 else:
+                    if column == "D":
+                        cell.set("s", "1")
                     if column == "C":
                         ET.SubElement(cell, tag("f")).text = f"B{number}*2"
                     ET.SubElement(cell, tag("v")).text = str(value)
@@ -274,6 +285,128 @@ def main(binary):
             assert data_fields() == [("Sum of Sales", "sum")]
 
 
+def run_conditions(binary):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        path = root / "conditions.xlsx"
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        write_formula_source(path, south_units=30, include_dates=True)
+
+        def edit_pivot(term, section):
+            term.click(" Grand ")
+            term.click(" Sheet ")
+            term.click("Pivot Table...")
+            term.wait_for("Edit Pivot Table")
+            choose(term, "Edit        ", section)
+
+        def apply_and_save(term):
+            term.click("Apply")
+            term.wait_for("Pivot*┊")
+            term.send("\x13")
+            term.wait_for("Pivot┊")
+
+        def regions():
+            cells = read_xlsx(path)["Pivot"]
+            return [value for _, value in cells.values() if value in ("North", "South")]
+
+        def report_definition():
+            with ZipFile(path) as book:
+                part, = [part for part in book.namelist() if "/pivotTables/" in part and part.endswith(".xml")]
+                return ET.fromstring(book.read(part))
+
+        def filters():
+            return report_definition().findall(f"{tag('filters')}/{tag('filter')}")
+
+        def add_condition(term, filter_type, condition, operand, measure=None):
+            edit_pivot(term, "Conditions")
+            if filter_type != "Value":
+                choose(term, "Filter type", filter_type)
+            choose(term, "Condition   ", condition)
+            if measure:
+                choose(term, "Measure", measure)
+            open_field(term, "Operand")
+            term.send(operand)
+            apply_and_save(term)
+
+        with Terminal(binary, root, path, env) as term:
+            term.click("Region")
+            term.click(" Sheet ")
+            term.click("Pivot Table...")
+            choose(term, "Rows", "Region")
+            choose(term, "Values", "Sales")
+            choose(term, "Filter", "Day")
+            term.click("Additional values")
+            choose(term, "Extra field", "Units")
+            term.click("Add value")
+            apply_and_save(term)
+            assert regions() == ["North", "South"]
+
+            edit_pivot(term, "Fields and filters")
+            choose(term, "Sort", "Descending")
+            choose(term, "Sort by", "Sum of Sales")
+            apply_and_save(term)
+            assert regions() == ["South", "North"]
+            field = report_definition().find(f"{tag('pivotFields')}/{tag('pivotField')}")
+            assert field.get("sortType") == "descending"
+            reference = field.find(f".//{tag('autoSortScope')}//{tag('reference')}")
+            assert reference.get("field") == "4294967294"
+            assert reference.find(tag("x")).get("v") == "0"
+
+            add_condition(term, "Value", "Greater than", "25", "Sum of Units")
+            assert regions() == ["South"]
+            value_filter, = filters()
+            assert value_filter.get("type") == "valueGreaterThan" and value_filter.get("iMeasureFld") == "1"
+            add_condition(term, "Label", "Begins with", "S")
+            assert regions() == ["South"]
+            assert [entry.get("type") for entry in filters()] == ["valueGreaterThan", "captionBeginsWith"]
+            assert report_definition().get("multipleFieldFilters", "1") == "1"
+
+        with Terminal(binary, root, path, env) as term:
+            term.click("Pivot┊")
+            edit_pivot(term, "Fields and filters")
+            term.position("Sum of Sales")
+            term.position("Descending")
+            term.click("Cancel")
+
+            edit_pivot(term, "Conditions")
+            choose(term, "Filter rule", "Greater than")
+            term.position("Region · Sum of Units · Greater than 25")
+            term.click("Remove this filter")
+            apply_and_save(term)
+            assert regions() == ["South"]
+            assert [entry.get("type") for entry in filters()] == ["captionBeginsWith"]
+
+            edit_pivot(term, "Conditions")
+            choose(term, "Filter rule", "Begins with")
+            term.position("Region · Begins with S")
+            term.click("Remove this filter")
+            apply_and_save(term)
+            assert regions() == ["South", "North"]
+            assert not filters()
+
+            edit_pivot(term, "Conditions")
+            choose(term, "Field       ", "Day")
+            choose(term, "Filter type", "Date")
+            choose(term, "Condition   ", "Between")
+            open_field(term, "Lower bound")
+            term.send("2026-01-01")
+            open_field(term, "Upper bound")
+            term.send("2026-01-02")
+            apply_and_save(term)
+            assert regions() == ["North"]
+            date_filter, = filters()
+            assert date_filter.get("type") == "dateBetween" and date_filter.get("fld") == "3"
+
+        with Terminal(binary, root, path, env) as term:
+            term.click("Pivot┊")
+            edit_pivot(term, "Conditions")
+            choose(term, "Filter rule", "Day · Between")
+            term.position("Day · Between 2026-01-01 and 2026-01-02")
+
+
 def run_migration_and_protection(binary):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -350,5 +483,8 @@ def run_migration_and_protection(binary):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
-    run_migration_and_protection(sys.argv[1])
+    if sys.argv[2:] == ["conditions"]:
+        run_conditions(sys.argv[1])
+    else:
+        main(sys.argv[1])
+        run_migration_and_protection(sys.argv[1])

@@ -35,6 +35,31 @@ constexpr fm_pivot_aggregation_t kAggregations[] = {FM_PIVOT_AGGREGATION_SUM, FM
     FM_PIVOT_AGGREGATION_STDDEVP, FM_PIVOT_AGGREGATION_VAR, FM_PIVOT_AGGREGATION_VARP};
 static_assert(sizeof(kAggregations) / sizeof(*kAggregations) == static_cast<size_t>(PivotSummary::End));
 
+PivotFilterOperand ReadFilterOperand(int kind, int32_t integer, double number, const char* text) {
+    switch (kind) {
+    case FM_PIVOT_FILTER_OPERAND_KIND_INT: return integer;
+    case FM_PIVOT_FILTER_OPERAND_KIND_DOUBLE: return number;
+    case FM_PIVOT_FILTER_OPERAND_KIND_TEXT: return std::string(text ? text : "");
+    default: return std::monostate{};
+    }
+}
+
+void WriteFilterOperand(const PivotFilterOperand& operand, int32_t& kind, int32_t& integer,
+    double& number, const char*& text) {
+    if (const auto* value = std::get_if<int32_t>(&operand)) {
+        kind = FM_PIVOT_FILTER_OPERAND_KIND_INT;
+        integer = *value;
+    } else if (const auto* value = std::get_if<double>(&operand)) {
+        kind = FM_PIVOT_FILTER_OPERAND_KIND_DOUBLE;
+        number = *value;
+    } else if (const auto* value = std::get_if<std::string>(&operand)) {
+        kind = FM_PIVOT_FILTER_OPERAND_KIND_TEXT;
+        text = value->c_str();
+    } else {
+        kind = FM_PIVOT_FILTER_OPERAND_KIND_ABSENT;
+    }
+}
+
 } // namespace
 
 int32_t FormulonAggregation(PivotSummary summary) {
@@ -225,6 +250,7 @@ PivotSettings FormulonWorkbook::ReadPivotSettings(size_t sheet, size_t pivot) co
         PivotFieldSetting view;
         view.name = info.custom_name ? info.custom_name : info.source_name;
         view.sort_order = info.sort_order;
+        if (info.sort_by_field) view.sort_by_value = info.sort_by_field;
         view.subtotal = info.default_subtotal;
         const char* formula = nullptr;
         int32_t present = 0;
@@ -256,6 +282,20 @@ PivotSettings FormulonWorkbook::ReadPivotSettings(size_t sheet, size_t pivot) co
             view.visible.push_back(entry.visible != 0);
         }
         settings.fields.push_back(std::move(view));
+    }
+    size_t filter_count = 0;
+    RequireFormulon(fm_sheet_get_pivot_filter_count(Get(), sheet, pivot, &filter_count), "Count pivot conditions");
+    for (size_t index = 0; index < filter_count; ++index) {
+        fm_pivot_filter_t filter{};
+        filter.struct_size = sizeof(filter);
+        const auto status = fm_sheet_get_pivot_filter_at(Get(), sheet, pivot, index, &filter);
+        // Some loaded conditions no longer resolve to a field. Leave them in the workbook.
+        if (status == FM_STATUS_INVALID_ARGUMENT) continue;
+        RequireFormulon(status, "Read pivot condition");
+        settings.filters.push_back({filter.field_index, filter.kind, filter.data_field_index,
+            ReadFilterOperand(filter.value_kind, filter.value_int, filter.value_double, filter.value_text),
+            ReadFilterOperand(filter.value_high_kind, filter.value_high_int, filter.value_high_double,
+                filter.value_high_text), index});
     }
     return settings;
 }
@@ -433,13 +473,17 @@ void FormulonWorkbook::EditPivot(size_t sheet, size_t pivot, const PivotEdit& ed
             RequireFormulon(fm_sheet_set_pivot_field_date_group(Get(), sheet, pivot, edit.field, &group),
                 "Group pivot dates");
         }
-        if (desired.sort_order != old.sort_order || desired.subtotal != old.subtotal) {
+        if (desired.sort_order != old.sort_order || desired.sort_by_value != old.sort_by_value ||
+            desired.subtotal != old.subtotal) {
             fm_pivot_field_patch_t patch{};
             patch.struct_size = sizeof(patch);
             if (desired.sort_order != old.sort_order) {
                 patch.sort_order_op = FM_PATCH_OP_SET;
                 patch.sort_order = desired.sort_order;
-                patch.sort_by_field_op = FM_PATCH_OP_CLEAR;
+            }
+            if (desired.sort_by_value != old.sort_by_value) {
+                patch.sort_by_field_op = desired.sort_by_value.empty() ? FM_PATCH_OP_CLEAR : FM_PATCH_OP_SET;
+                patch.sort_by_field = desired.sort_by_value.c_str();
             }
             if (desired.subtotal != old.subtotal) {
                 patch.default_subtotal_op = FM_PATCH_OP_SET;
@@ -455,6 +499,34 @@ void FormulonWorkbook::EditPivot(size_t sheet, size_t pivot, const PivotEdit& ed
             patch.visible = desired.visible[item];
             RequireFormulon(fm_sheet_update_pivot_field_item(Get(), sheet, pivot, edit.field, item, &patch),
                 "Change pivot item visibility");
+        }
+        break;
+    }
+    case PivotEdit::Page::Conditions: {
+        if (edit.remove_filter) {
+            RequireFormulon(fm_sheet_remove_pivot_filter(Get(), sheet, pivot, *edit.remove_filter),
+                "Remove pivot condition");
+        } else if (edit.add_filter) {
+            const auto& condition = *edit.add_filter;
+            fm_pivot_filter_t spec{};
+            spec.struct_size = sizeof(spec);
+            spec.field_index = condition.field;
+            spec.kind = condition.kind;
+            spec.data_field_index = condition.measure;
+            WriteFilterOperand(condition.lower, spec.value_kind, spec.value_int, spec.value_double, spec.value_text);
+            WriteFilterOperand(condition.upper, spec.value_high_kind, spec.value_high_int, spec.value_high_double,
+                spec.value_high_text);
+            size_t index = 0;
+            RequireFormulon(fm_sheet_add_pivot_filter(Get(), sheet, pivot, &spec, &index), "Add pivot condition");
+            if (std::any_of(original.filters.begin(), original.filters.end(),
+                    [&](const auto& existing) { return existing.field == condition.field; })) {
+                fm_pivot_options_patch_t patch{};
+                patch.struct_size = sizeof(patch);
+                patch.multiple_field_filters_op = FM_PATCH_OP_SET;
+                patch.multiple_field_filters = true;
+                RequireFormulon(fm_sheet_update_pivot_options(Get(), sheet, pivot, &patch),
+                    "Allow multiple conditions on a pivot field");
+            }
         }
         break;
     }

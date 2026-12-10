@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace textlt {
@@ -31,6 +32,7 @@ struct PivotValueSetting {
 struct PivotFieldSetting {
     std::string name;
     int sort_order = 0;
+    std::string sort_by_value;
     bool subtotal = false;
     std::vector<std::string> items;
     std::vector<bool> visible;
@@ -39,9 +41,21 @@ struct PivotFieldSetting {
     uint32_t date_periods = 0;
 };
 
+using PivotFilterOperand = std::variant<std::monostate, int32_t, double, std::string>;
+
+struct PivotFilterSetting {
+    uint32_t field = 0;
+    int kind = 0;
+    uint32_t measure = 0;
+    PivotFilterOperand lower;
+    PivotFilterOperand upper;
+    std::optional<size_t> original_index;
+};
+
 struct PivotSettings {
     std::vector<PivotValueSetting> values;
     std::vector<PivotFieldSetting> fields;
+    std::vector<PivotFilterSetting> filters;
     std::array<std::vector<uint32_t>, 3> axes;
     int layout = 0;
     bool row_totals = true;
@@ -51,12 +65,14 @@ struct PivotSettings {
 inline constexpr uint32_t kPivotValuesField = 0xFFFFFFFEu;
 
 struct PivotEdit {
-    enum class Page { Values, Layout, Fields, Calculated };
+    enum class Page { Values, Layout, Fields, Calculated, Conditions };
     Page page = Page::Values;
     PivotSettings settings;
     size_t field = 0;
     std::string calculated_name;
     std::string calculated_formula;
+    std::optional<PivotFilterSetting> add_filter;
+    std::optional<size_t> remove_filter;
 };
 
 struct PivotFields {

@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "modals/modal_window.hpp"
+#include "modals/pivot_condition_editor.hpp"
 #include "ftxui/screen/terminal.hpp"
 
 namespace textlt {
@@ -131,6 +132,7 @@ public:
 
         field_control_ = dropdown(field_names_, field_index_, [this] { ReadFieldControls(); });
         sort_control_ = dropdown(sort_names_, field_sort_);
+        sort_by_control_ = Maybe(dropdown(sort_by_names_, sort_by_), [this] { return CanSortByValue(); });
         subtotal_control_ = Checkbox("Automatic subtotal", &field_subtotal_);
         item_control_ = dropdown(item_names_, item_index_, [this] { ReadItemVisibility(); });
         CheckboxOption visibility_option;
@@ -140,7 +142,7 @@ public:
         visibility_control_ = Checkbox("Show item", &item_visible_, std::move(visibility_option));
         group_control_ = dropdown(group_names_, group_index_);
         interval_control_ = Input(&interval_, "10");
-        auto field = Container::Vertical({field_control_, sort_control_, subtotal_control_, item_control_,
+        auto field = Container::Vertical({field_control_, sort_control_, sort_by_control_, subtotal_control_, item_control_,
             visibility_control_, group_control_, interval_control_});
 
         calculated_field_control_ = dropdown(calculated_fields_, calculated_index_, [this] { ReadCalculatedFormula(); });
@@ -150,7 +152,7 @@ public:
         formula_control_ = Input(&edit_.calculated_formula, "=Sales-Cost");
         auto calculated = Container::Vertical({calculated_field_control_, new_calculated, formula_control_});
         edit_section_ = dropdown(edit_sections_, edit_page_, [this] { error.clear(); });
-        auto existing = Container::Vertical({edit_section_, Container::Tab({saved_values, layout, field, calculated},
+        auto existing = Container::Vertical({edit_section_, Container::Tab({saved_values, layout, field, calculated, conditions_.View()},
             &edit_page_)});
         controls_ = Container::Tab({Container::Vertical(std::move(controls)), existing}, &native_mode_);
     }
@@ -166,6 +168,12 @@ public:
         if (native_mode_) {
             edit_ = {};
             edit_.settings = std::move(*native_settings);
+            conditions_.Open(edit_.settings, workbook.date1904);
+            sort_by_names_ = {"Labels"};
+            for (const auto& value : edit_.settings.values) {
+                if (!value.name.empty()) sort_by_names_.push_back(value.name);
+            }
+            sort_keys_ = sort_by_names_;
             edit_page_ = 0;
             saved_value_names_.clear();
             field_names_.clear();
@@ -246,6 +254,10 @@ public:
                     if (!edit.settings.fields.empty()) {
                         auto& field = edit.settings.fields.at(edit.field);
                         field.sort_order = field_sort_;
+                        if (field_sort_ == 0) field.sort_by_value.clear();
+                        else if (CanSortByValue()) {
+                            field.sort_by_value = sort_by_ ? sort_by_names_.at(sort_by_) : "";
+                        }
                         field.subtotal = field_subtotal_;
                         if (!field.visible.empty()) field.visible.at(item_index_) = item_visible_;
                         if (group_index_ == 1) {
@@ -267,6 +279,9 @@ public:
                         throw std::runtime_error("Enter a name for the calculated field.");
                     }
                     if (edit.calculated_formula.empty()) throw std::runtime_error("Enter a calculated field formula.");
+                    break;
+                case PivotEdit::Page::Conditions:
+                    conditions_.Apply(edit);
                     break;
                 }
                 apply_settings(*replacing, edit);
@@ -336,6 +351,8 @@ public:
                 : "Choose a field to sort, group or filter its items.";
         case PivotEdit::Page::Calculated:
             return "Use source field names in the formula.";
+        case PivotEdit::Page::Conditions:
+            return {};
         }
         return {};
     }
@@ -389,6 +406,7 @@ public:
                 break;
             case PivotEdit::Page::Fields:
                 pair(field("Field", field_control_), field("Sort", sort_control_));
+                if (CanSortByValue()) elements.push_back(field("Sort by", sort_by_control_));
                 elements.push_back(subtotal_control_->Render());
                 if (!item_names_.empty()) {
                     gap();
@@ -406,6 +424,9 @@ public:
                 if (!calculated_existing_) elements.push_back(field("Name", calculated_name_control_));
                 gap();
                 elements.push_back(field("Formula", formula_control_));
+                break;
+            case PivotEdit::Page::Conditions:
+                elements.push_back(conditions_.Render());
                 break;
             }
         } else {
@@ -511,10 +532,24 @@ private:
         value_source_ = value.field;
     }
 
+    bool CanSortByValue() const {
+        if (field_sort_ == 0 || sort_by_names_.size() <= 1) return false;
+        const auto& axes = edit_.settings.axes;
+        return std::find(axes[0].begin(), axes[0].end(), field_index_) != axes[0].end() ||
+            std::find(axes[1].begin(), axes[1].end(), field_index_) != axes[1].end();
+    }
+
     void ReadFieldControls() {
         if (edit_.settings.fields.empty()) return;
         const auto& field = edit_.settings.fields.at(field_index_);
         field_sort_ = field.sort_order;
+        sort_by_names_ = sort_keys_;
+        sort_by_ = 0;
+        if (!field.sort_by_value.empty()) {
+            const auto found = std::find(sort_by_names_.begin() + 1, sort_by_names_.end(), field.sort_by_value);
+            sort_by_ = static_cast<int>(found - sort_by_names_.begin());
+            if (found == sort_by_names_.end()) sort_by_names_.push_back(field.sort_by_value);
+        }
         field_subtotal_ = field.subtotal;
         item_names_ = field.items;
         item_index_ = 0;
@@ -657,13 +692,16 @@ private:
     int native_mode_ = 0, edit_page_ = 0, saved_value_index_ = 0, saved_aggregation_ = 0;
     size_t added_saved_values_ = 0;
     int show_as_ = 0, base_field_ = 0, value_source_ = 0, field_index_ = 0, field_sort_ = 0;
+    int sort_by_ = 0;
     int item_index_ = 0, group_index_ = 0, calculated_index_ = 0, calculated_existing_ = 0;
     bool field_subtotal_ = false, item_visible_ = false;
     std::string base_item_, interval_;
     std::array<std::string, 3> axis_order_;
     std::vector<size_t> calculated_indices_;
     std::vector<std::string> saved_value_names_, field_names_, base_fields_, item_names_, calculated_fields_;
-    std::vector<std::string> edit_sections_{"Values", "Layout and totals", "Fields and filters", "Calculated fields"};
+    std::vector<std::string> sort_keys_, sort_by_names_;
+    std::vector<std::string> edit_sections_{"Values", "Layout and totals", "Fields and filters", "Calculated fields",
+        "Conditions"};
     std::vector<std::string> layout_names_{"Compact", "Tabular", "Outline"};
     std::vector<std::string> sort_names_{"Manual", "Ascending", "Descending"};
     std::vector<std::string> group_names_{"Keep grouping", "Numeric interval", "Days", "Months", "Quarters", "Years"};
@@ -671,9 +709,10 @@ private:
         "Running total in column", "Index", "Difference from", "% difference from", "% of parent row",
         "% of parent column", "% of parent", "% of", "% of running total", "Rank ascending", "Rank descending"};
     PivotEdit edit_;
+    PivotConditionEditor conditions_;
     Component edit_section_, saved_value_, saved_summary_, show_as_control_, base_field_control_, base_item_control_,
         value_source_control_, add_saved_value_, layout_control_, row_totals_, column_totals_, field_control_,
-        sort_control_, subtotal_control_, item_control_, visibility_control_, group_control_, interval_control_,
+        sort_control_, sort_by_control_, subtotal_control_, item_control_, visibility_control_, group_control_, interval_control_,
         calculated_field_control_, calculated_name_control_, formula_control_;
     Component move_saved_up_, move_saved_down_, remove_saved_value_;
     std::array<Component, 3> axis_controls_;
