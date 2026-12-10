@@ -100,14 +100,17 @@ void CellRange::AppendDifference(const CellRange& other, std::vector<CellRange>&
     }
 }
 
-int SheetAxisSizes::At(size_t index) const {
-    return static_cast<int>(std::clamp(std::round(FileSizeAt(index) / units_per_step_),
+int SheetAxisSizes::At(size_t index, std::optional<int> default_size) const {
+    const auto entry = overrides_.find(index);
+    const double size = entry != overrides_.end() ? entry->second / units_per_step_
+        : default_size ? *default_size : default_size_ / units_per_step_;
+    return static_cast<int>(std::clamp(std::round(size),
         static_cast<double>(minimum_), static_cast<double>(maximum_)));
 }
 
-bool SheetAxisSizes::Set(size_t index, int size) {
+bool SheetAxisSizes::Set(size_t index, int size, std::optional<int> default_size) {
     size = std::clamp(size, minimum_, maximum_);
-    if (size == At(index)) return false;
+    if (size == At(index, default_size)) return false;
     SetFileSize(index, size * units_per_step_);
     return true;
 }

@@ -161,8 +161,8 @@ public:
     SheetAxisSizes(double default_size, int minimum, int maximum, double units_per_step = 1)
         : default_size_(default_size), minimum_(minimum), maximum_(maximum), units_per_step_(units_per_step) {}
 
-    int At(size_t index) const;
-    bool Set(size_t index, int size);
+    int At(size_t index, std::optional<int> default_size = {}) const;
+    bool Set(size_t index, int size, std::optional<int> default_size = {});
     double FileSizeAt(size_t index) const;
     void SetFileSize(size_t index, double size);
     void ClearFileSize(size_t index) { overrides_.erase(index); }
@@ -220,6 +220,8 @@ public:
     static constexpr size_t kMaxRows = 1'048'576;
     static constexpr size_t kMaxColumns = 16'384;
     static constexpr int kMaxRowHeight = 27;
+    static constexpr int kMinColumnWidth = 4;
+    static constexpr int kMaxColumnWidth = 255;
 
     size_t RowCount() const { return row_count_; }
     size_t ColumnCount() const { return column_count_; }
@@ -230,7 +232,7 @@ public:
     CellAddress cursor;
     // File dimensions are measured in Excel points for rows and character units for columns.
     SheetAxisSizes row_heights{15, 1, kMaxRowHeight, 15};
-    SheetAxisSizes column_widths{15, 4, 255};
+    SheetAxisSizes column_widths{15, kMinColumnWidth, kMaxColumnWidth};
     bool has_default_column_width = true;
     bool dirty = false;
 
@@ -332,6 +334,10 @@ struct SpreadsheetViewOptions {
     bool vertical_gridlines = true;
     bool horizontal_gridlines = true;
     bool dotted_gridlines = false;
+    bool show_row_headers = true;
+    bool show_column_headers = true;
+    bool show_formulas = false;
+    std::optional<int> default_column_width;
 };
 
 class CsvCodec {

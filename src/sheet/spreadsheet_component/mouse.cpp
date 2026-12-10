@@ -15,6 +15,11 @@ using spreadsheet_grid::kRowLabelWidth;
 using spreadsheet_grid::ScrollbarUnits;
 using spreadsheet_grid::Shift;
 
+int SpreadsheetComponent::RowGutterWidth() const {
+    // Keep a column for the first cell's left border when row headers are hidden.
+    return options_.show_row_headers ? kRowLabelWidth : 1;
+}
+
 int SpreadsheetComponent::RowResizeEdge(const GridSpan& row) const {
     return row.last + static_cast<int>((!compact_grid_ || options_.horizontal_gridlines) &&
         row.last < grid_box_.y_max);
@@ -29,7 +34,8 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
             auto& sizes = drag.column ? sheet.column_widths : sheet.row_heights;
             const int position = drag.column ? mouse.x : mouse.y;
             const int size = position == drag.start ? drag.initial_size : drag.displayed_size + position - drag.start;
-            if (sizes.Set(drag.index, size)) {
+            const auto default_width = drag.column ? options_.default_column_width : std::nullopt;
+            if (sizes.Set(drag.index, size, default_width)) {
                 sheet.dirty = true;
                 MarkChanged();
             }
@@ -40,9 +46,9 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
 
     if (mouse.button != Mouse::Left || mouse.motion != Mouse::Pressed ||
         !grid_box_.Contain(mouse.x, mouse.y)) return false;
-    const bool column = mouse.y == grid_box_.y_min;
-    const int row_gutter_end = grid_box_.x_min + kRowLabelWidth - 1;
-    const bool row = mouse.x <= row_gutter_end &&
+    const bool column = options_.show_column_headers && mouse.y == grid_box_.y_min;
+    const int row_gutter_end = grid_box_.x_min + RowGutterWidth() - 1;
+    const bool row = options_.show_row_headers && mouse.x <= row_gutter_end &&
         (!compact_grid_ || options_.horizontal_gridlines || mouse.x == row_gutter_end);
     if (!CanChangeSheetLayout() || (!column && !row)) return false;
 
@@ -56,7 +62,7 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
 
     if (!CommitEdit()) return true;
     viewport_.follow_selection = false;
-    const int initial = column ? sheet.column_widths.At(span->index) : sheet.row_heights.At(span->index);
+    const int initial = column ? ColumnWidth(CurrentSheet(), span->index) : CurrentSheet().row_heights.At(span->index);
     resize_drag_ = ResizeDrag{column, span->index, column ? mouse.x : mouse.y, initial,
         column ? initial : RowHeight(span->index), std::move(capture)};
     return true;
@@ -151,7 +157,8 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
     }
 
     if (SelectGridPosition(mouse.x, mouse.y, false) &&
-        mouse.x >= grid_box_.x_min + kRowLabelWidth && mouse.y > grid_box_.y_min) {
+        mouse.x >= grid_box_.x_min + RowGutterWidth() &&
+        (!options_.show_column_headers || mouse.y > grid_box_.y_min)) {
         selection_drag_ = CaptureMouse(event);
     }
     return true;
@@ -186,7 +193,9 @@ std::optional<CellAddress> SpreadsheetComponent::DragAddress(const Mouse& mouse,
 }
 
 bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
-    if (!grid_box_.Contain(x, y)) return false;
+    if (!grid_box_.Contain(x, y) || (!options_.show_row_headers && x < grid_box_.x_min + RowGutterWidth())) {
+        return false;
+    }
     const auto column = std::find_if(grid_columns_.begin(), grid_columns_.end(),
         [&](const GridSpan& span) { return span.Contains(x); });
     auto row = std::find_if(grid_rows_.begin(), grid_rows_.end(),
@@ -200,7 +209,7 @@ bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
         }
     }
     if (context_menu && (column == grid_columns_.end() || row == grid_rows_.end())) return false;
-    const bool column_header = y == grid_box_.y_min && column != grid_columns_.end();
+    const bool column_header = options_.show_column_headers && y == grid_box_.y_min && column != grid_columns_.end();
     if (!column_header && row == grid_rows_.end()) return false;
 
     if (!CommitEdit()) return false;
@@ -217,8 +226,9 @@ bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
 
 std::optional<SheetAxisRange> SpreadsheetComponent::AxisHeaderAt(int x, int y) const {
     if (!document_ || !grid_box_.Contain(x, y)) return {};
-    const bool in_gutter = x < grid_box_.x_min + kRowLabelWidth;
-    if ((y == grid_box_.y_min) == in_gutter) return {};
+    const bool in_gutter = x < grid_box_.x_min + RowGutterWidth();
+    const bool in_header = options_.show_column_headers && y == grid_box_.y_min;
+    if (in_gutter ? !options_.show_row_headers || in_header : !in_header) return {};
     const auto& spans = in_gutter ? grid_rows_ : grid_columns_;
     const int position = in_gutter ? y : x;
     for (const auto& span : spans) {

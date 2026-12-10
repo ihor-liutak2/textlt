@@ -334,7 +334,7 @@ void TextltApp::OpenSpreadsheetViewSettings() {
         return;
     }
     SetActiveLayer(UiLayer::SpreadsheetViewSettings);
-    spreadsheet_view_settings_.Open(sheet->ViewOptions());
+    spreadsheet_view_settings_.Open(sheet->ViewOptions(), sheet->DefaultViewOptions());
 }
 
 void TextltApp::CloseSpreadsheetViewSettings() {

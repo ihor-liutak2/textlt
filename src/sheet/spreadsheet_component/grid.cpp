@@ -13,13 +13,7 @@
 namespace textlt {
 
 using namespace ftxui;
-using spreadsheet_grid::kRowLabelWidth;
 using spreadsheet_grid::ScrollbarUnits;
-
-namespace {
-
-
-} // namespace
 
 class SpreadsheetComponent::GridNode final : public ftxui::Node {
 public:
@@ -61,13 +55,15 @@ private:
         const int row_gap = component.compact_grid_ && !component.options_.horizontal_gridlines ? 0 : 1;
         const int height = box.y_max - box.y_min + 1;
         const int pane_width = BoxWidth(box);
-        const bool show_vertical = pane_width > kRowLabelWidth + 2 && height > 1 + row_gap;
-        const bool show_horizontal = pane_width > kRowLabelWidth + 2 && height > 2 + row_gap;
+        const int gutter = component.RowGutterWidth();
+        const int header_height = component.options_.show_column_headers ? 1 : 0;
+        const bool show_vertical = pane_width > gutter + 2 && height > header_height + row_gap;
+        const bool show_horizontal = pane_width > gutter + 2 && height > header_height + row_gap + 1;
         const Box grid{box.x_min, box.x_max - static_cast<int>(show_vertical), box.y_min,
             box.y_max - static_cast<int>(show_horizontal)};
         component.grid_box_ = grid;
-        const int row_start = grid.y_min + 1 + row_gap;
-        const int column_start = grid.x_min + kRowLabelWidth;
+        const int row_start = grid.y_min + header_height + row_gap;
+        const int column_start = grid.x_min + gutter;
         const int row_space = grid.y_max - row_start + 1;
         const int column_space = grid.x_max - column_start + 1;
 
@@ -77,7 +73,7 @@ private:
             if (inserted) entry->second = component.RowHeight(row);
             return entry->second;
         };
-        const auto column_width = [&](size_t column) { return sheet.column_widths.At(column); };
+        const auto column_width = [&](size_t column) { return component.ColumnWidth(sheet, column); };
         const auto focus = fill ? fill->end : view.selected;
         LayoutAxis(rows, row_start, row_space, row_height, row_gap, Sheet::kMaxRows,
             view.first_row, view.follow_selection ? focus.row : view.first_row);
@@ -91,15 +87,17 @@ private:
             return primary_axis && primary_axis->axis == axis && position >= primary_axis->first &&
                 position < primary_axis->first + primary_axis->count;
         };
-        const int gutter_width = std::min(kRowLabelWidth, BoxWidth(grid));
-        AddCell(grid.x_min, grid.y_min, gutter_width, "", true, false, true, component.options_.vertical_gridlines);
-        for (const auto& column : columns) {
-            AddCell(column.first, grid.y_min, column.last - column.first + 1,
-                ColumnLabel(column.index), true, selected_axis(SheetAxis::Column, column.index) ||
-                    (!primary_axis && component.compact_grid_ && column.index == view.selected.column),
-                column.complete, component.options_.vertical_gridlines);
+        const int gutter_width = std::min(gutter, BoxWidth(grid));
+        if (header_height) {
+            AddCell(grid.x_min, grid.y_min, gutter_width, "", true, false, true, component.options_.vertical_gridlines);
+            for (const auto& column : columns) {
+                AddCell(column.first, grid.y_min, column.last - column.first + 1,
+                    ColumnLabel(column.index), true, selected_axis(SheetAxis::Column, column.index) ||
+                        (!primary_axis && component.compact_grid_ && column.index == view.selected.column),
+                    column.complete, component.options_.vertical_gridlines);
+            }
         }
-        if (row_gap && grid.y_min < grid.y_max) AddRule(grid, grid.y_min + 1, gutter_width, std::nullopt);
+        if (row_gap && row_start - 1 <= grid.y_max) AddRule(grid, row_start - 1, gutter_width, std::nullopt);
 
         for (const auto& row : rows) {
             const int resize_edge = component.RowResizeEdge(row);
@@ -107,10 +105,12 @@ private:
                 : VerticalBorder(row.index, columns.front().index, CellSide::Left);
             const auto left_border = columns.empty() ? CellBorder{} :
                 sheet.BorderAt({row.index, columns.front().index}, CellSide::Left);
+            const bool row_header = component.options_.show_row_headers;
+            const bool header_selected = row_header && (selected_axis(SheetAxis::Row, row.index) ||
+                (!primary_axis && component.compact_grid_ && row.index == view.selected.row));
             for (int y = row.first; y <= row.last; ++y) {
-                AddCell(grid.x_min, y, gutter_width, y == row.first ? std::to_string(row.index + 1) : "",
-                    true, selected_axis(SheetAxis::Row, row.index) ||
-                        (!primary_axis && component.compact_grid_ && row.index == view.selected.row), true, left, false, left_border);
+                AddCell(grid.x_min, y, gutter_width, row_header && y == row.first ? std::to_string(row.index + 1) : "",
+                    row_header, header_selected, true, left, false, left_border);
             }
             for (const auto& column : columns) {
                 const CellAddress address{row.index, column.index};
@@ -137,9 +137,12 @@ private:
                     continue;
                 }
                 const auto& workbook = *component.document_->spreadsheet;
-                const auto result = workbook.ResultStatus(component.active_sheet_, address);
-                auto formatted = DisplayCellValue(cell, workbook.date1904);
-                if (formatted && !formatted->empty() && FormatCategory(cell.format) == NumberFormatCategory::Accounting) {
+                const bool formula = component.ShowsFormula(cell);
+                const auto result = formula ? FormulaResultStatus::Current
+                    : workbook.ResultStatus(component.active_sheet_, address);
+                auto formatted = component.GridCellValue(cell);
+                if (!formula && formatted && !formatted->empty() &&
+                    FormatCategory(cell.format) == NumberFormatCategory::Accounting) {
                     const int padding = std::max(0, text_width - string_width(*formatted));
                     formatted->insert(formatted->front() == '$' ? 1 : 0, static_cast<size_t>(padding), ' ');
                 }
@@ -151,7 +154,7 @@ private:
                 const bool active_in_range = !selection.IsSingleCell() && address == view.selected;
                 if (!cell.layout.wrap && row_height(row.index) == 1) {
                     auto label = DisplayText(value, text_width);
-                    if (component.compact_grid_ && cell.kind == Cell::Kind::Number) {
+                    if (!formula && component.compact_grid_ && cell.kind == Cell::Kind::Number) {
                         label.insert(0, std::max(0, text_width - string_width(label)), ' ');
                     }
                     AddCell(column.first, row.first, width, label, false, selected,
@@ -179,7 +182,7 @@ private:
             sheet.column_widths.Extent(), view.selected.column + 1, view.first_column + view.visible_columns,
             2 * view.visible_columns}));
         if (show_vertical) {
-            const Box track{box.x_max, box.x_max, grid.y_min + 1, grid.y_max};
+            const Box track{box.x_max, box.x_max, grid.y_min + header_height, grid.y_max};
             const auto last_page = FitStart(0, view.scroll_rows - 1, row_space, row_height, row_gap);
             component.vertical_scrollbar_ = {track, ScrollbarMetrics(track.y_max - track.y_min + 1,
                 ScrollbarUnits(view.visible_rows), ScrollbarUnits(last_page + view.visible_rows),
@@ -372,14 +375,15 @@ private:
         const auto& sheet = component_.CurrentSheet();
         const auto& cell = sheet.CellAt(merged.First());
         const auto& workbook = *component_.document_->spreadsheet;
-        const auto result = workbook.ResultStatus(component_.active_sheet_, merged.First());
+        const auto result = component_.ShowsFormula(cell) ? FormulaResultStatus::Current
+            : workbook.ResultStatus(component_.active_sheet_, merged.First());
         std::vector<std::string> lines;
         if (first == merged.First()) {
-            const auto formatted = DisplayCellValue(cell, workbook.date1904);
+            const auto formatted = component_.GridCellValue(cell);
             std::string_view value = formatted ? *formatted : cell.text;
             if (value.empty() && result != FormulaResultStatus::Current) value = "—";
             if (cell.layout.wrap || bottom > top) {
-                const int text_width = cell.layout.wrap ? RangeWidth(sheet, merged) - 3 : width - 2;
+                const int text_width = cell.layout.wrap ? component_.RangeWidth(sheet, merged) - 3 : width - 2;
                 lines = CellLines(value, text_width, bottom - top + 1, cell.layout.wrap);
             } else {
                 lines.push_back(DisplayText(value, std::max(0, width - 2)));

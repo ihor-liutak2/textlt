@@ -702,6 +702,81 @@ def run_edit_conflict(binary):
             term.wait_for("12.50%")
 
 
+def run_view_settings(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-view-") as directory:
+        root = Path(directory)
+        source = root / "view.xlsx"
+        write_excel_style_fixture(source, first_name="Input")
+        original = source.read_bytes()
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, source, env) as term:
+            def open_settings():
+                term.click("Options")
+                term.click_at(term.wait_for("Spreadsheet View Settings..."))
+                term.wait_for("Default column width")
+
+            term.wait_for("view.xlsx | XLSX")
+            ax, _ = term.position(" A ")
+            bx, _ = term.position(" B ")
+            original_width = bx - ax
+            _, result_row = term.position(" 42 ")
+
+            open_settings()
+            term.click("From sheet")
+            term.send("2\t\t\r")
+            term.wait_for("Enter a width from 4 to 255.")
+            width_x, width_y = term.position("Default column width")
+            term.click_at((width_x + 23, width_y))
+            term.send("\x7f19")
+            term.click("Show formulas in cells")
+            term.click("Apply")
+            assert term.position(" B ")[0] - term.position(" A ")[0] == 19, term.rows
+            assert term.position("=21*2")[1] == result_row, term.rows
+
+            term.click("Q  ┊")
+            term.wait_for("12.50%")
+            q_ax, _ = term.position(" A ")
+            q_bx, _ = term.position(" B ")
+            q_cx, _ = term.position(" C ")
+            assert q_bx - q_ax == 25 and q_cx - q_bx == 19, term.rows
+            term.click("Input")
+            term.wait_for("=21*2")
+
+            open_settings()
+            term.click("Show row headers")
+            term.click("Apply")
+            assert term.position(" A ")[0] == ax - 6, term.rows
+            open_settings()
+            term.click("Show column headers")
+            term.click("Apply")
+            assert all(" A " not in row for row in term.rows), term.rows
+            formula = term.position("=21*2")
+            assert formula[1] == result_row - 1, term.rows
+            choose_cell_action(term, formula, "Format Cell...")
+            term.wait_for("Format Cell")
+            term.send(ESC)
+            term.position("D2 │")
+
+            open_settings()
+            term.click("Reset")
+            term.click("Cancel")
+            term.position("=21*2")
+            assert all(" A " not in row for row in term.rows), term.rows
+
+            open_settings()
+            term.click("Reset")
+            term.position("From sheet")
+            term.click("Apply")
+            assert term.position(" A ")[0] == ax, term.rows
+            assert term.position(" B ")[0] - ax == original_width, term.rows
+            assert term.position(" 42 ")[1] == result_row, term.rows
+            assert source.read_bytes() == original
+            assert all("* view.xlsx" not in row for row in term.rows), term.rows
+
+
 def check_range_workbook(path, expected_locks):
     with ZipFile(path) as book:
         ns = {"s": SHEET_NS}
@@ -1243,6 +1318,8 @@ if __name__ == "__main__":
         run_tabs(binary)
     elif sys.argv[2:] == ["conflict"]:
         run_edit_conflict(binary)
+    elif sys.argv[2:] == ["view"]:
+        run_view_settings(binary)
     elif sys.argv[2:] == ["sort"]:
         run_sort(binary)
         run_sort_regressions(binary)

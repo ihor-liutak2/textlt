@@ -58,7 +58,7 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
             UseCompactGrid();
         } else if (compact_grid_) {
             compact_grid_ = false;
-            options_ = {};
+            options_ = DefaultViewOptions();
         }
         SelectSheet(0);
     }
@@ -82,7 +82,13 @@ bool SpreadsheetComponent::CanRefreshPivot() const {
 void SpreadsheetComponent::UseCompactGrid() {
     if (compact_grid_) return;
     compact_grid_ = true;
-    options_ = {false, false, false};
+    options_ = DefaultViewOptions();
+}
+
+SpreadsheetViewOptions SpreadsheetComponent::DefaultViewOptions() const {
+    SpreadsheetViewOptions options;
+    options.vertical_gridlines = options.horizontal_gridlines = !compact_grid_;
+    return options;
 }
 
 bool SpreadsheetComponent::Edits(const DocumentSession* document) const {

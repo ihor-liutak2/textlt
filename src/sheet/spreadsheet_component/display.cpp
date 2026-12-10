@@ -82,10 +82,19 @@ std::vector<std::string> SpreadsheetComponent::CellLines(std::string_view value,
     return lines;
 }
 
-int SpreadsheetComponent::RangeWidth(const Sheet& sheet, const CellRange& range) {
+int SpreadsheetComponent::ColumnWidth(const Sheet& sheet, size_t column) const {
+    return sheet.column_widths.At(column, options_.default_column_width);
+}
+
+std::optional<std::string> SpreadsheetComponent::GridCellValue(const Cell& cell) const {
+    if (ShowsFormula(cell)) return cell.formula;
+    return DisplayCellValue(cell, document_->spreadsheet->date1904);
+}
+
+int SpreadsheetComponent::RangeWidth(const Sheet& sheet, const CellRange& range) const {
     int width = 0;
     for (size_t column = range.First().column; column <= range.Last().column; ++column) {
-        width += sheet.column_widths.At(column);
+        width += ColumnWidth(sheet, column);
     }
     return width;
 }
@@ -99,9 +108,9 @@ int SpreadsheetComponent::RowHeight(size_t row) {
         if (!cell->second.layout.wrap) continue;
         const auto* merged = sheet.MergedRangeAt(cell->first);
         if (merged && (!(merged->First() == cell->first) || merged->Last().row != row)) continue;
-        const auto formatted = DisplayCellValue(cell->second, document_->spreadsheet->date1904);
+        const auto formatted = GridCellValue(cell->second);
         const auto& value = formatted ? *formatted : cell->second.text;
-        const int width = merged ? RangeWidth(sheet, *merged) : sheet.column_widths.At(cell->first.column);
+        const int width = merged ? RangeWidth(sheet, *merged) : ColumnWidth(sheet, cell->first.column);
         const auto lines = CellLines(value, width - 3, Sheet::kMaxRowHeight, true);
         height = std::max(height, static_cast<int>(lines.size()));
     }

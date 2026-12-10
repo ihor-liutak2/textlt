@@ -89,6 +89,7 @@ public:
     std::function<void(std::string)> CellPasteTarget() const;
     bool Edits(const DocumentSession* document) const;
     SpreadsheetViewOptions ViewOptions() const { return options_; }
+    SpreadsheetViewOptions DefaultViewOptions() const;
     void SetViewOptions(SpreadsheetViewOptions options) { options_ = options; }
     std::string AddressLabel() const;
     const ftxui::Box& Bounds() const { return bounds_; }
@@ -154,7 +155,11 @@ private:
     static std::string CellLabel(CellAddress address);
     static std::string DisplayText(std::string_view value, int width);
     static std::vector<std::string> CellLines(std::string_view value, int width, int height, bool wrap);
-    static int RangeWidth(const Sheet& sheet, const CellRange& range);
+    int ColumnWidth(const Sheet& sheet, size_t column) const;
+    int RangeWidth(const Sheet& sheet, const CellRange& range) const;
+    int RowGutterWidth() const;
+    bool ShowsFormula(const Cell& cell) const { return options_.show_formulas && !cell.formula.empty(); }
+    std::optional<std::string> GridCellValue(const Cell& cell) const;
     Sheet& CurrentSheet();
     CellRange Selection() const;
     void MarkChanged();

@@ -1110,6 +1110,10 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> conflict)
       set_tests_properties(textlt_spreadsheet_edit_conflict_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_view_settings_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> view)
+      set_tests_properties(textlt_spreadsheet_view_settings_pty_test PROPERTIES TIMEOUT 45)
     endif()
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
