@@ -48,6 +48,27 @@ def run(binary):
             term.position("source.csv | CSV")
             assert read_csv(source)[1][0] == "00125"
 
+            invalid = root / "invalid.csv"
+            cases = [
+                (b'\xef\xbb\xbfhead\r\n"first\r\nsecond",\xff',
+                 "line 3, record 2, field 2: invalid UTF-8"),
+                (b'head\n"first\rsecond"x',
+                 "line 3, record 2, field 1: unexpected character after closing quote"),
+                (b'head\r\nvalue,bad"quote',
+                 "line 2, record 2, field 2: unexpected quote in unquoted field"),
+                (b'head\n"first\nsecond',
+                 "line 3, record 2, field 1: unterminated quoted field"),
+                (b'"first\r\nsecond"' + b"," * 16_384,
+                 "line 2, record 1, field 16385: worksheet limit of 16384 fields exceeded"),
+                (b'"first\nsecond"\n' + b"\n" * 1_048_576,
+                 "line 1048578, record 1048577, field 1: worksheet limit of 1048576 records exceeded"),
+            ]
+            for contents, diagnostic in cases:
+                invalid.write_bytes(contents)
+                choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", invalid.name)
+                term.wait_for(f"Invalid CSV at {diagnostic}")
+                term.send(ESC)
+
         workbook = root / "manual.xlsx"
         write_manual_workbook(workbook)
         original = workbook.read_bytes()

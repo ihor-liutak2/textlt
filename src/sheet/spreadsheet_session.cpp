@@ -515,15 +515,22 @@ public:
 };
 
 Sheet DecodeDelimited(std::string_view input, DelimitedFormat format) {
-    const char delimiter = format == DelimitedFormat::Csv ? ',' : '\t';
+    const bool csv = format == DelimitedFormat::Csv;
+    const char delimiter = csv ? ',' : '\t';
     Sheet result;
     if (input.substr(0, kBom.size()) == kBom) input.remove_prefix(kBom.size());
 
     enum class State { Start, Bare, Quoted, Closed };
     State state = State::Start;
     CellAddress address;
+    size_t line = 1;
     std::string field;
 
+    auto fail = [&](const std::string& reason) {
+        throw DelimitedSyntaxError("Invalid CSV at line " + std::to_string(line) +
+            ", record " + std::to_string(address.row + 1) + ", field " +
+            std::to_string(address.column + 1) + ": " + reason);
+    };
     auto finish_field = [&] {
         result.LoadCell(address, {std::move(field)});
         ++address.column;
@@ -535,38 +542,51 @@ Sheet DecodeDelimited(std::string_view input, DelimitedFormat format) {
         ++address.row;
         address.column = 0;
     };
-    auto fail = [&](const char* reason) {
-        throw DelimitedSyntaxError("Invalid CSV in record " +
-            std::to_string(address.row + 1) + ", field " +
-            std::to_string(address.column + 1) + ": " + reason);
-    };
 
     for (size_t index = 0; index < input.size(); ++index) {
+        if (csv && address.row == Sheet::kMaxRows) {
+            fail("worksheet limit of " + std::to_string(Sheet::kMaxRows) + " records exceeded");
+        }
         const char character = input[index];
-        if (state == State::Quoted) {
+        size_t length = 1;
+        if (csv && static_cast<unsigned char>(character) >= 0x80) {
+            uint32_t codepoint;
+            if (!unicode::DecodeUtf8At(input, index, codepoint, length)) fail("invalid UTF-8");
+        }
+
+        if (character == '\r' || character == '\n') {
+            if (character == '\r' && index + 1 < input.size() && input[index + 1] == '\n') length = 2;
+            if (state == State::Quoted) {
+                field.append(input.substr(index, length));
+            } else {
+                finish_row();
+            }
+            ++line;
+        } else if (state == State::Quoted) {
             if (character != '"') {
-                field += character;
+                field.append(input.substr(index, length));
             } else if (index + 1 < input.size() && input[index + 1] == '"') {
                 field += '"';
-                ++index;
+                length = 2;
             } else {
                 state = State::Closed;
             }
         } else if (character == delimiter) {
             finish_field();
-        } else if (character == '\r' || character == '\n') {
-            if (character == '\r' && index + 1 < input.size() && input[index + 1] == '\n') ++index;
-            finish_row();
+            if (csv && address.column == Sheet::kMaxColumns) {
+                fail("worksheet limit of " + std::to_string(Sheet::kMaxColumns) + " fields exceeded");
+            }
         } else if (state == State::Closed) {
             fail("unexpected character after closing quote");
         } else if (character == '"' && format != DelimitedFormat::LiteralTsv &&
-            (state == State::Start || format == DelimitedFormat::Csv)) {
+            (state == State::Start || csv)) {
             if (state != State::Start) fail("unexpected quote in unquoted field");
             state = State::Quoted;
         } else {
-            field += character;
+            field.append(input.substr(index, length));
             state = State::Bare;
         }
+        index += length - 1;
     }
     if (state == State::Quoted) fail("unterminated quoted field");
     if (state != State::Start || address.column != 0) finish_row();
