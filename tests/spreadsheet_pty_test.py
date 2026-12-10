@@ -55,7 +55,7 @@ def read_xlsx(path):
     return sheets
 
 
-def write_excel_style_fixture(path, *, short_name="Q"):
+def write_excel_style_fixture(path, *, short_name="Q", far_row=1_048_576):
     # Exercise relationships, shared strings, cached results and ignored workbook features.
     def relationships(*entries):
         links = "".join(f'<Relationship Id="{key}" Type="{OFFICE_RELS}/{kind}" Target="{part}"/>'
@@ -116,7 +116,7 @@ def write_excel_style_fixture(path, *, short_name="Q"):
                       '<sheetFormatPr defaultColWidth="15"/><sheetData>'
                       '<row r="1"><c r="A1" t="inlineStr"><is><t>second tab</t></is></c>'
                       '<c r="B1" t="inlineStr"><is><t>_x005F_x000D_</t></is></c></row>'
-                      '<row r="1048576"><c r="XFD1048576"><v>9.75</v></c></row>'
+                      f'<row r="{far_row}"><c r="XFD{far_row}"><v>9.75</v></c></row>'
                       '</sheetData></worksheet>')
 
 
@@ -799,6 +799,49 @@ def run_range_clipboard(binary):
             term.send("\x13")
             assert saved_rows() == after_cut
 
+            term.click_at(a1)
+            term.send(f"{ESC}[200~2\t3\t=SUM(A1:B1)\t'keep 1{ESC}[201~")
+            term.send("\x13")
+            assert saved_rows()[0] == ["2", "3", "5", "'keep 1"]
+
+
+def run_range_clipboard_dates(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-clipboard-dates-") as directory:
+        root = Path(directory)
+        source = root / "epoch1904.xlsx"
+        destination = root / "epoch1900.xlsx"
+        write_excel_style_fixture(source)
+        with ZipFile(source) as original, ZipFile(destination, "w", ZIP_DEFLATED) as result:
+            for name in original.namelist():
+                content = original.read(name)
+                if name == "xl/workbook.xml":
+                    content = content.replace(b'date1904="1"', b'date1904="0"')
+                if name == "xl/worksheets/short.xml":
+                    content = content.replace(b'r="A2" s="2"><v>1', b'r="A2" s="2"><v>45000')
+                result.writestr(name, content)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor",
+                   TEXTLT_TERMINAL_CLIPBOARD="1")
+        with Terminal(binary, root, source, env) as term:
+            term.click("Q  ┊")
+            term.click("1/2/04")
+            term.send(f"{ESC}[1;2C")
+            assert base64.b64encode(b"1\t7") in term.send("\x03")
+            choose_file(term, " Open... ", "Open File", destination.name)
+            term.click("Q  ┊")
+            column_a, _ = term.position(" A ")
+            _, second_row = term.position("ID 007")
+            term.click_at((column_a, second_row))
+            assert b"52;c;?" in term.send("\x16")
+            terminal_clipboard_reply(term, "1\t7")
+            term.position("1/2/04")
+            term.send("\x13")
+        pasted = read_xlsx(destination)["Q"]
+        assert pasted["A2"] == ("n", "1463")
+        assert pasted["B2"] == ("n", "7")
+
 
 def run_merge(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-sheet-merge-") as directory:
@@ -1114,6 +1157,7 @@ if __name__ == "__main__":
         run_ranges(binary)
         run_merge(binary)
         run_range_clipboard(binary)
+        run_range_clipboard_dates(binary)
     elif sys.argv[2:] == ["fill"]:
         run_fill(binary)
     elif sys.argv[2:] == ["tabs"]:

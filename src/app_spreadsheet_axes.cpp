@@ -147,7 +147,7 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
     for (const auto& [address, cell] : originals) {
         if (cell.text.empty() && cell.formula.empty()) continue;
         cells.emplace(CellAddress{address.row - first.row, address.column - first.column},
-            Cell{cell.text, cell.kind, {}, {}, cell.formula});
+            Cell{cell.text, cell.kind, cell.format, {}, cell.formula});
     }
     auto text = ClipboardTsv(last.row - first.row + 1, last.column - first.column + 1, cells, true);
     if (!text) {
@@ -160,7 +160,7 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
     }
     axis_clipboard_.reset();
     ++axis_clipboard_generation_;
-    cell_clipboard_ = CellClipboard{std::move(*text), std::move(cells)};
+    cell_clipboard_ = CellClipboard{std::move(*text), std::move(cells), book.date1904};
     try {
         if (cut && single) {
             pane->ClearSelectedCell();
@@ -252,11 +252,14 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
                 for (const auto& [offset, content] : source) {
                     const CellAddress address{start.row + offset.row, start.column + offset.column};
                     const auto& current = sheet.CellAt(address);
-                    Cell cell{content.text, content.kind, current.format, current.layout, content.formula};
-                    if (!internal && SpreadsheetSession::NativeAvailable() && cell.text.size() > 1 &&
-                        cell.text.front() == '=' && FormatCategory(cell.format) != NumberFormatCategory::Text) {
-                        cell.formula = std::exchange(cell.text, {});
+                    Cell cell = content;
+                    if (!internal && (cell.text.empty() || cell.text.front() != '\'')) {
+                        cell = ParseCellInput(std::move(cell.text), current, book.date1904);
+                    } else if (internal && !RebaseCellDate(cell, cell_clipboard_->date1904, book.date1904)) {
+                        throw std::runtime_error("A copied date is outside the destination workbook's date system.");
                     }
+                    cell.format = current.format;
+                    cell.layout = current.layout;
                     change.after.LoadCell(address, std::move(cell));
                 }
                 if (change.after.CellsIn(range) != originals) {

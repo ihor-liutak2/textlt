@@ -339,6 +339,20 @@ private:
         }
         while (count > function_->required && IsBlank(arguments_[count - 1]->value)) --count;
 
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+        const char* canonical = nullptr;
+        for (size_t i = 0; i < count; ++i) {
+            const auto& argument = arguments_[i]->value;
+            if (IsBlank(argument)) continue;
+            const std::string formula = "=" + argument;
+            if (fm_canonicalize_formula(formula.c_str(), "win-365-en_US", nullptr, &canonical) != FM_STATUS_OK) {
+                error_ = "Enter one expression for " + function_->ArgumentLabel(i) + ".";
+                if (const char* detail = fm_get_last_error_message()) error_ += " " + std::string(detail);
+                arguments_[i]->input->TakeFocus();
+                return;
+            }
+        }
+#endif
         std::string expression(function_->name);
         expression += '(';
         for (size_t i = 0; i < count; ++i) {
@@ -348,11 +362,29 @@ private:
         expression += ')';
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
         const std::string formula = "=" + expression;
-        const char* canonical = nullptr;
         const auto status = fm_canonicalize_formula(formula.c_str(), "win-365-en_US", nullptr, &canonical);
         if (status != FM_STATUS_OK) {
             error_ = "Check the argument syntax.";
             if (const char* detail = fm_get_last_error_message()) error_ += " " + std::string(detail);
+            return;
+        }
+        // Formula entry checks built-in arity more strictly than canonicalization.
+        // Use a scratch sheet in manual mode so validation does not evaluate the formula.
+        try {
+            FormulonWorkbook scratch;
+            RequireFormulon(fm_workbook_set_calc_mode(scratch.Get(), FM_CALC_MODE_MANUAL), "Set validation calculation mode");
+            if (fm_sheet_set_formula(scratch.Get(), 0, 0, 0, formula.c_str()) != FM_STATUS_OK) {
+                fm_parse_error_info_t diagnostic{};
+                diagnostic.struct_size = sizeof(diagnostic);
+                int32_t present = 0;
+                fm_get_last_parse_error(&present, &diagnostic);
+                if (present && diagnostic.code == FM_PARSE_ERROR_CODE_ENTRY_WRONG_ARITY) {
+                    error_ = "Check the number of arguments in the formula.";
+                    return;
+                }
+            }
+        } catch (const std::exception& error) {
+            error_ = error.what();
             return;
         }
 #endif

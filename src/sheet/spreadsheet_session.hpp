@@ -149,6 +149,8 @@ struct Cell {
     }
 };
 
+Cell ParseCellInput(std::string text, const Cell& original, bool date1904);
+
 enum class FormulaResultStatus { Current, Stale, Missing };
 
 using SheetCells = std::map<CellAddress, Cell>;
@@ -322,10 +324,12 @@ struct SpreadsheetViewOptions {
 
 class CsvCodec {
 public:
+    enum class RowWidth { Compact, Padded };
+
     static Sheet Decode(std::string_view input);
     static Sheet DecodeClipboardTsv(std::string_view input);
     static bool HasOutdatedResults(const SpreadsheetSession& workbook, size_t sheet);
-    static void Write(const Sheet& sheet, std::ostream& output);
+    static void Write(const Sheet& sheet, std::ostream& output, RowWidth row_width);
 };
 
 } // namespace textlt

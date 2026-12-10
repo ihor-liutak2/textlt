@@ -702,6 +702,7 @@ private:
     struct CellClipboard {
         std::string text;
         SheetCells cells;
+        bool date1904;
     };
     void RememberSpreadsheetEdit(AxisTransaction transaction);
     void CommitAxisTransaction(AxisTransaction transaction);

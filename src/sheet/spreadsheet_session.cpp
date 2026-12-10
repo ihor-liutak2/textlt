@@ -153,12 +153,7 @@ void Sheet::LoadCell(CellAddress address, Cell cell) {
     column_count_ = std::max(column_count_, address.column + 1);
 }
 
-bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
-    if (!CanEditCell(address)) return false;
-    address = ContentAddress(address);
-    const auto& original = CellAt(address);
-    const auto& input = original.formula.empty() ? original.text : original.formula;
-    if (input == text) return false;
+Cell ParseCellInput(std::string text, const Cell& original, bool date1904) {
     Cell cell{std::move(text), Cell::Kind::Text, original.format, original.layout};
     const bool text_format = FormatCategory(cell.format) == NumberFormatCategory::Text;
     const bool leading_zero = cell.text.size() > 1 && cell.text.front() == '0' &&
@@ -177,7 +172,16 @@ bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
             cell.kind = Cell::Kind::Boolean;
         }
     }
-    LoadCell(address, std::move(cell));
+    return cell;
+}
+
+bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
+    if (!CanEditCell(address)) return false;
+    address = ContentAddress(address);
+    const auto& original = CellAt(address);
+    const auto& input = original.formula.empty() ? original.text : original.formula;
+    if (input == text) return false;
+    LoadCell(address, ParseCellInput(std::move(text), original, date1904));
     dirty = true;
     return true;
 }
@@ -607,22 +611,29 @@ bool CsvCodec::HasOutdatedResults(const SpreadsheetSession& workbook, size_t she
     });
 }
 
-void CsvCodec::Write(const Sheet& sheet, std::ostream& output) {
+void CsvCodec::Write(const Sheet& sheet, std::ostream& output, RowWidth row_width) {
     const size_t columns = sheet.ColumnCount();
     if (columns == 0) return;
     const std::string separators(columns - 1, ',');
     const auto& cells = sheet.Cells();
     auto cell = cells.begin();
+    const bool pad_rows = row_width == RowWidth::Padded;
+    const auto skip_empty = [&] {
+        if (!pad_rows) {
+            while (cell != cells.end() && cell->second.text.empty() && cell->second.formula.empty()) ++cell;
+        }
+    };
+    skip_empty();
     for (size_t row = 0; row < sheet.RowCount() && output; ++row) {
         size_t column = 0;
-        if (columns == 1 && (cell == cells.end() || cell->first.row != row)) output << "\"\"";
-        for (; cell != cells.end() && cell->first.row == row && output; ++cell) {
+        if ((!pad_rows || columns == 1) && (cell == cells.end() || cell->first.row != row)) output << "\"\"";
+        for (; cell != cells.end() && cell->first.row == row && output; ++cell, skip_empty()) {
             output.write(separators.data(), cell->first.column - column);
             column = cell->first.column;
             const auto& value = cell->second.text;
             // Quoting an empty single field distinguishes a blank record from an empty file.
             const bool starts_with_bom = row == 0 && column == 0 && value.compare(0, kBom.size(), kBom) == 0;
-            if ((columns == 1 && value.empty()) || starts_with_bom ||
+            if (((columns == 1 || (!pad_rows && column == 0)) && value.empty()) || starts_with_bom ||
                 value.find_first_of(",\"\r\n") != std::string::npos) {
                 output.put('"');
                 for (const char character : value) {
@@ -634,7 +645,7 @@ void CsvCodec::Write(const Sheet& sheet, std::ostream& output) {
                 output << value;
             }
         }
-        output.write(separators.data(), columns - column - 1);
+        if (pad_rows) output.write(separators.data(), columns - column - 1);
         output << "\r\n";
     }
 }

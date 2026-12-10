@@ -76,6 +76,20 @@ def run(binary):
             term.position("=2*()")
 
             term.click("f(x)")
+            term.send("abs\r1,2")
+            term.click(" Insert ")
+            term.position("Enter one expression for Number.")
+            term.send(ESC)
+            term.position("=2*()")
+
+            term.click("f(x)")
+            term.send("abs\rABS(1,2)")
+            term.click(" Insert ")
+            term.position("Check the number of arguments in the formula.")
+            term.send(ESC)
+            term.position("=2*()")
+
+            term.click("f(x)")
             term.send("abs\r")
             term.send("-5")
             term.click(" Insert ")

@@ -142,6 +142,14 @@ std::string Lowercase(std::string value) {
     return value;
 }
 
+void WriteSheetCsv(const SpreadsheetSession& workbook, size_t sheet, const std::filesystem::path& path,
+    bool allow_outdated, CsvCodec::RowWidth row_width) {
+    if (!allow_outdated && CsvCodec::HasOutdatedResults(workbook, sheet)) {
+        throw std::runtime_error("Some formulas have stale or missing results. Recalculate before writing CSV.");
+    }
+    WriteAtomically(path, [&](std::ostream& output) { CsvCodec::Write(workbook.At(sheet), output, row_width); });
+}
+
 std::string PathComparisonKey(const std::filesystem::path& path) {
     std::string key = PathToUtf8Text(path);
 #ifdef _WIN32
@@ -564,7 +572,7 @@ bool FileManager::SaveAs(
         if (doc->spreadsheet) {
             if (IsCsvPath(path) && CanSaveCsv(*doc)) {
                 doc->spreadsheet->Synchronize();
-                if (!ExportSheetAsCsv(*doc->spreadsheet, 0, path, false, error)) return false;
+                WriteSheetCsv(*doc->spreadsheet, 0, path, false, CsvCodec::RowWidth::Padded);
             } else {
                 if (!IsXlsxPath(path)) {
                     throw std::runtime_error("Choose a .xlsx filename for this workbook, or use Export Sheet as CSV.");
@@ -592,10 +600,7 @@ bool FileManager::ExportSheetAsCsv(const SpreadsheetSession& workbook, size_t sh
     const std::filesystem::path& path, bool allow_outdated, std::string& error) {
     try {
         if (!IsCsvPath(path)) throw std::runtime_error("Choose a .csv filename.");
-        if (!allow_outdated && CsvCodec::HasOutdatedResults(workbook, sheet)) {
-            throw std::runtime_error("Some formulas have stale or missing results. Recalculate before writing CSV.");
-        }
-        WriteAtomically(path, [&](std::ostream& output) { CsvCodec::Write(workbook.At(sheet), output); });
+        WriteSheetCsv(workbook, sheet, path, allow_outdated, CsvCodec::RowWidth::Compact);
         return true;
     } catch (const std::exception& e) {
         error = e.what();

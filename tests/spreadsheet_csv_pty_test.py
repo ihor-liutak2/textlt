@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from spreadsheet_pty_test import ESC, Terminal, choose_file
+from spreadsheet_pty_test import ESC, Terminal, choose_file, write_excel_style_fixture
 from spreadsheet_recalculation_pty_test import F9, select_cell, select_sheet, write_manual_workbook
 
 
@@ -115,6 +115,22 @@ def run(binary):
             term.send("\r")
             assert read_csv(results) == [["12", "13", "17", "11"]]
             assert workbook.read_bytes() == original
+
+        sparse = root / "sparse.xlsx"
+        far_row = 4096
+        write_excel_style_fixture(sparse, far_row=far_row)
+        with Terminal(binary, root, sparse, environment) as term:
+            term.click("Sheet 4┊")
+            open_export(term)
+            term.wait_for("Sheet 4.csv")
+            term.click(" Export CSV ")
+            term.wait_for("Exported Sheet 4.csv")
+        exported = (root / "Sheet 4.csv").read_bytes()
+        rows = exported.splitlines()
+        assert len(rows) == far_row
+        assert rows[0].startswith(b"second tab,") and rows[0].count(b",") == 1
+        assert rows[1:-1] == [b'""'] * (far_row - 2)
+        assert rows[-1] == b"," * 16383 + b"9.75"
 
 
 if __name__ == "__main__":

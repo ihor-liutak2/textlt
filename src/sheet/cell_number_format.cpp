@@ -481,6 +481,23 @@ std::optional<double> CellNumericValue(const Cell& cell, bool date1904) {
     return std::nullopt;
 }
 
+bool RebaseCellDate(Cell& cell, bool source1904, bool destination1904) {
+    if (source1904 == destination1904 || cell.kind != Cell::Kind::Number || !cell.formula.empty()) return true;
+    const auto category = cell.format.code.empty() ? FormatCategory(cell.format)
+        : PatternCategory(Sections(cell.format.code).front().tokens);
+    if (category != Category::Date) return true;
+    const auto serial = ParseSpreadsheetNumber(cell.text);
+    if (!serial) return true;
+    // The 1900 system reserves serial 60 for a leap day absent from the 1904 system.
+    if (!source1904 && *serial >= 60 && *serial < 61) return false;
+    const double day = ExcelEpoch(source1904) + *serial - (!source1904 && *serial >= 61);
+    const double converted = day - ExcelEpoch(destination1904) +
+        (!destination1904 && day >= DaysFromDate({1900, 3, 1}));
+    if (converted < 0) return false;
+    cell.text = FormatSpreadsheetNumber(converted);
+    return true;
+}
+
 std::optional<std::string> DisplayCellValue(const Cell& cell, bool date1904) {
     if (cell.display) return cell.display;
     if (cell.format.IsGeneral() || cell.text.empty()) return std::nullopt;
