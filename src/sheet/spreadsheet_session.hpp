@@ -151,6 +151,7 @@ struct Cell {
 };
 
 Cell ParseCellInput(std::string text, const Cell& original, bool date1904);
+std::string ShiftCopiedFormula(std::string_view formula, CellAddress source, CellAddress destination);
 
 enum class FormulaResultStatus { Current, Stale, Missing };
 

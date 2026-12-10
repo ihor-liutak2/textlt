@@ -97,8 +97,8 @@ void TextltApp::CopySpreadsheetAxis(const std::shared_ptr<DocumentSession>& docu
     auto tsv = ClipboardTsv(rows, columns, cells, false);
     if (tsv && !clipboard_controller_.WriteText(*tsv)) tsv.reset();
     cell_clipboard_.reset();
-    ++axis_clipboard_generation_;
-    axis_clipboard_ = AxisClipboard{range, std::move(cells), document, id, book.date1904, cut, std::move(tsv)};
+    ++spreadsheet_clipboard_generation_;
+    axis_clipboard_ = AxisClipboard{range, std::move(cells), document, id, book.date1904, cut, !cut, std::move(tsv)};
     active_action_ = cut ? "Cut ready to paste" : "Copied " + AxisLabel(range);
 }
 
@@ -114,23 +114,25 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
     if (cut && !pane->CanEditSelection()) return;
     if (!CommitSpreadsheetEdits(document.get())) return;
     const bool single = !pane->HasCellRange();
-    if (single && pane->SelectedCellText().find_first_of("\t\r\n") == std::string::npos) {
-        if (!clipboard_controller_.WriteText(pane->SelectedCellText())) {
-            NotifyError(ClipboardController::kWriteFailed);
-            return;
-        }
-        cell_clipboard_.reset();
-        axis_clipboard_.reset();
-        ++axis_clipboard_generation_;
-        if (cut) pane->ClearSelectedCell();
-        return;
-    }
-
     const auto& book = *document->spreadsheet;
     const auto index = book.FindSheet(id);
     if (!index) return;
     const auto& sheet = book.At(*index);
     const auto address = sheet.ContentAddress(pane->SelectedAddress());
+    const auto& text_at_selection = pane->SelectedCellText();
+    const bool plain = single && text_at_selection.find_first_of("\t\r\n") == std::string::npos;
+    if (plain && sheet.CellAt(address).formula.empty()) {
+        if (!clipboard_controller_.WriteText(text_at_selection)) {
+            NotifyError(ClipboardController::kWriteFailed);
+            return;
+        }
+        cell_clipboard_.reset();
+        axis_clipboard_.reset();
+        ++spreadsheet_clipboard_generation_;
+        if (cut) pane->ClearSelectedCell();
+        return;
+    }
+
     const auto range = single ? CellRange(address, address) : pane->SelectedRange();
     if (range.Area() > kMaxClipboardFields) {
         NotifyWarning("The selected range is too large to copy to the clipboard.");
@@ -149,7 +151,8 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
         cells.emplace(CellAddress{address.row - first.row, address.column - first.column},
             Cell{cell.text, cell.kind, cell.format, {}, cell.formula});
     }
-    auto text = ClipboardTsv(last.row - first.row + 1, last.column - first.column + 1, cells, true);
+    auto text = plain ? std::optional<std::string>(text_at_selection)
+        : ClipboardTsv(last.row - first.row + 1, last.column - first.column + 1, cells, true);
     if (!text) {
         NotifyWarning("The selected cells exceed the clipboard size limit.");
         return;
@@ -159,8 +162,8 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
         return;
     }
     axis_clipboard_.reset();
-    ++axis_clipboard_generation_;
-    cell_clipboard_ = CellClipboard{std::move(*text), std::move(cells), book.date1904};
+    ++spreadsheet_clipboard_generation_;
+    cell_clipboard_ = CellClipboard{std::move(*text), std::move(cells), range, book.date1904, cut};
     try {
         if (cut && single) {
             pane->ClearSelectedCell();
@@ -195,6 +198,7 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
     const auto start = pane->SelectedAddress();
     const auto paste = [this, target = std::weak_ptr<DocumentSession>(document), id, start,
         revision = document->spreadsheet->At(*index).AxisRevision(), editing, paste_plain_text_as_draft,
+        generation = spreadsheet_clipboard_generation_,
         single_cell = pane->CellPasteTarget()](std::optional<std::string> text) {
         try {
             if (!text || text->empty()) {
@@ -211,36 +215,49 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
             if (!index || book.At(*index).AxisRevision() != revision) {
                 throw std::runtime_error("The paste destination worksheet changed.");
             }
+            if (generation != spreadsheet_clipboard_generation_) {
+                throw std::runtime_error("The clipboard changed before the paste completed.");
+            }
             const bool plain = text->find_first_of("\t\r\n") == std::string::npos;
-            if (editing || (plain && paste_plain_text_as_draft)) {
+            bool internal = cell_clipboard_ && cell_clipboard_->text == *text;
+#ifdef _WIN32
+            // CF_UNICODETEXT uses CRLF, including line breaks inside quoted cells.
+            if (!internal && cell_clipboard_) {
+                internal = ClipboardController::NormalizeText(cell_clipboard_->text) ==
+                    ClipboardController::NormalizeText(*text);
+            }
+#endif
+            if (editing || (!internal && plain && paste_plain_text_as_draft)) {
                 const auto pane = ActiveSpreadsheet();
                 if (!pane || !pane->Edits(document.get()) || pane->ActiveSheetId() != id ||
                     !(pane->SelectedAddress() == start) || pane->IsEditing() != editing || pane->AxisSelection()) {
                     throw std::runtime_error("The paste destination changed.");
                 }
                 pane->PasteText(ClipboardController::NormalizeText(*text));
-            } else if (plain) {
+            } else if (internal && cell_clipboard_->range.IsSingleCell() && !cell_clipboard_->cells.empty() &&
+                       !cell_clipboard_->cells.begin()->second.formula.empty()) {
+                const auto& formula = cell_clipboard_->cells.begin()->second.formula;
+                const auto destination = book.At(*index).ContentAddress(start);
+                single_cell(cell_clipboard_->cut ? formula
+                    : ShiftCopiedFormula(formula, cell_clipboard_->range.First(), destination));
+            } else if (!internal && plain) {
                 single_cell(std::move(*text));
             } else {
                 if (!CommitSpreadsheetEdits(document.get())) return;
-                const auto parsed = CsvCodec::DecodeClipboardTsv(*text);
-                if (!parsed.RowCount() || !parsed.ColumnCount()) {
-                    throw std::runtime_error("Clipboard has no cells.");
-                }
-                const CellRange range(start, {start.row + parsed.RowCount() - 1,
-                    start.column + parsed.ColumnCount() - 1});
+                std::optional<Sheet> parsed;
+                if (!internal) parsed = CsvCodec::DecodeClipboardTsv(*text);
+                const size_t rows = internal
+                    ? cell_clipboard_->range.Last().row - cell_clipboard_->range.First().row + 1
+                    : parsed->RowCount();
+                const size_t columns = internal
+                    ? cell_clipboard_->range.Last().column - cell_clipboard_->range.First().column + 1
+                    : parsed->ColumnCount();
+                if (!rows || !columns) throw std::runtime_error("Clipboard has no cells.");
+                const CellRange range(start, {start.row + rows - 1, start.column + columns - 1});
                 if (!book.CanReplaceCells(id, range)) {
                     throw std::runtime_error("The paste range includes protected cells, merged cells, pivot output, or exceeds worksheet limits.");
                 }
-                bool internal = cell_clipboard_ && cell_clipboard_->text == *text;
-#ifdef _WIN32
-                // CF_UNICODETEXT uses CRLF, including line breaks inside quoted cells.
-                if (!internal && cell_clipboard_) {
-                    internal = ClipboardController::NormalizeText(cell_clipboard_->text) ==
-                        ClipboardController::NormalizeText(*text);
-                }
-#endif
-                const auto& source = internal ? cell_clipboard_->cells : parsed.Cells();
+                const auto& source = internal ? cell_clipboard_->cells : parsed->Cells();
                 const auto& sheet = book.At(*index);
                 AxisSnapshot change{sheet, sheet, {range}};
                 const auto originals = sheet.CellsIn(range);
@@ -257,6 +274,11 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
                         cell = ParseCellInput(std::move(cell.text), current, book.date1904);
                     } else if (internal && !RebaseCellDate(cell, cell_clipboard_->date1904, book.date1904)) {
                         throw std::runtime_error("A copied date is outside the destination workbook's date system.");
+                    }
+                    if (internal && !cell_clipboard_->cut && !cell.formula.empty()) {
+                        const auto first = cell_clipboard_->range.First();
+                        cell.formula = ShiftCopiedFormula(cell.formula,
+                            {first.row + offset.row, first.column + offset.column}, address);
                     }
                     cell.format = current.format;
                     cell.layout = current.layout;
@@ -284,10 +306,10 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
     using Clip = AxisClipboard;
     const auto clipboard = axis_clipboard_;
     const auto paste = [this, destination = std::weak_ptr<DocumentSession>(document), id, header, clipboard,
-        generation = axis_clipboard_generation_, explicit_external = supplied.has_value()]
+        generation = spreadsheet_clipboard_generation_, explicit_external = supplied.has_value()]
         (std::optional<std::string> external) {
         try {
-            if (generation != axis_clipboard_generation_) return;
+            if (generation != spreadsheet_clipboard_generation_) return;
             const auto target = destination.lock();
             if (!target || !target->spreadsheet || target->read_only) return;
             if (!CommitSpreadsheetEdits(target.get())) return;
@@ -304,7 +326,7 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
                     const auto top = header.Offset({}, header.first);
                     external_bounds.emplace(top, CellAddress{top.row + sheet.RowCount() - 1,
                         top.column + sheet.ColumnCount() - 1});
-                    parsed = Clip{{header.axis, 0, count}, sheet.Cells(), {}, 0, book.date1904, false, {}};
+                    parsed = Clip{{header.axis, 0, count}, sheet.Cells(), {}, 0, book.date1904, false, false, {}};
                 }
             }
             const auto* payload = internal ? &*clipboard : parsed ? &*parsed : nullptr;
@@ -347,14 +369,20 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
                     changes.push_back({origin, source.Id(), source_book.date1904, std::move(removal)});
                 }
             }
-            if (parsed) {
+            if (parsed || payload->shift_formulas) {
                 SheetCells destination_cells;
                 for (const auto& [address, cell] : payload->cells) {
                     auto value = cell;
-                    if (SpreadsheetSession::NativeAvailable() && value.text.size() > 1 && value.text.front() == '=') {
+                    const auto offset = range.Position(address);
+                    const auto destination_address = range.Offset(address, range.first + offset);
+                    if (parsed && SpreadsheetSession::NativeAvailable() &&
+                        value.text.size() > 1 && value.text.front() == '=') {
                         value.formula = std::move(value.text);
+                    } else if (payload->shift_formulas && !value.formula.empty()) {
+                        value.formula = ShiftCopiedFormula(value.formula,
+                            range.Offset(address, payload->range.first + offset), destination_address);
                     }
-                    destination_cells.emplace(range.Offset(address, range.first + range.Position(address)), std::move(value));
+                    destination_cells.emplace(destination_address, std::move(value));
                 }
                 destination.after.ReplaceCells(bounds, destination_cells);
             } else {
@@ -364,10 +392,10 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
             CommitAxisTransaction(std::move(changes));
             if (internal && payload->cut) {
                 axis_clipboard_->cut = false;
-                ++axis_clipboard_generation_;
+                ++spreadsheet_clipboard_generation_;
             } else if (!internal && axis_clipboard_) {
                 axis_clipboard_.reset();
-                ++axis_clipboard_generation_;
+                ++spreadsheet_clipboard_generation_;
             }
             active_action_ = "Pasted " + AxisLabel(range);
         } catch (const std::exception& error) {
@@ -406,7 +434,7 @@ void TextltApp::EditSpreadsheetAxis(const std::shared_ptr<DocumentSession>& docu
         if (edit != SheetAxisEdit::Replace && axis_clipboard_ && axis_clipboard_->cut &&
             axis_clipboard_->origin.lock() == document && axis_clipboard_->sheet == id) {
             axis_clipboard_->cut = false;
-            ++axis_clipboard_generation_;
+            ++spreadsheet_clipboard_generation_;
         }
         active_action_ = (edit == SheetAxisEdit::Insert ? "Inserted " : edit == SheetAxisEdit::Delete ? "Deleted " : "Cleared ") +
             AxisLabel(range);

@@ -1088,6 +1088,105 @@ def run_range_clipboard_dates(binary):
         assert pasted["B2"] == ("n", "7")
 
 
+def run_formula_copy(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-formula-copy-") as directory:
+        root = Path(directory)
+        path = root / "copy.xlsx"
+        write_excel_style_fixture(path, first_name="Input")
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor",
+                   TEXTLT_TERMINAL_CLIPBOARD="1")
+
+        with Terminal(binary, root, path, env) as term:
+            def header(column):
+                x, y = term.position(f" {column} ")
+                return x + 1, y
+
+            def row_header(row):
+                return term.position(f" {row:<5}│")
+
+            def select(column, row):
+                term.click_at((header(column)[0], row_header(row)[1]))
+
+            def write(column, row, value):
+                select(column, row)
+                term.send(value + "\r")
+
+            def clipboard_text(output):
+                match = re.search(rb"\x1b\]52;c;([A-Za-z0-9+/=]+)\x1b\\", output)
+                assert match, output
+                return base64.b64decode(match[1]).decode()
+
+            def paste(output, value):
+                assert b"52;c;?" in output
+                terminal_clipboard_reply(term, value)
+
+            def axis_action(point, label):
+                term.click_at(point, button=2)
+                return term.click_at(term.wait_for(f" {label} "))
+
+            term.wait_for("copy.xlsx | XLSX")
+            write("B", 1, "=A1+1")
+            mixed = "=$A$1+$A2+B$1+B2"
+            write("C", 3, mixed)
+            write("D", 3, '=SUM(A1:B2)+Q!A$1+N("A1")')
+
+            select("C", 3)
+            assert clipboard_text(term.send("\x03")) == mixed
+            select("E", 4)
+            paste(term.send("\x16"), mixed)
+            term.send("\x13")
+            assert read_xlsx(path)["Input"]["E4"] == ("formula", "$A$1+$A3+D$1+D3")
+            term.send("\x1a")
+            term.send("\x13")
+            assert "E4" not in read_xlsx(path)["Input"]
+            term.send("\x19")
+
+            select("C", 3)
+            term.send(f"{ESC}[1;2C")
+            rectangle = clipboard_text(term.send("\x03"))
+            select("C", 5)
+            paste(term.send("\x16"), rectangle)
+
+            copied_row = clipboard_text(axis_action(row_header(3), "Copy Row"))
+            paste(axis_action(row_header(7), "Paste Row"), copied_row)
+            copied_column = clipboard_text(axis_action(header("D"), "Copy Column"))
+            paste(axis_action(header("F"), "Paste Column"), copied_column)
+
+            select("B", 1)
+            edge = clipboard_text(term.send("\x03"))
+            select("A", 1)
+            paste(term.send("\x16"), edge)
+
+            select("C", 5)
+            moved = clipboard_text(term.send("\x18"))
+            select("G", 5)
+            paste(term.send("\x16"), moved)
+
+            select("C", 3)
+            assert clipboard_text(term.send("\x03")) == mixed
+            term.click("Q  ┊")
+            select("B", 4)
+            paste(term.send("\x16"), mixed)
+
+            select("B", 5)
+            paste(term.send("\x16"), "=A2")
+            term.send("\r\x13")
+
+        sheets = read_xlsx(path)
+        cells = sheets["Input"]
+        assert cells["A1"] == ("formula", "#REF!+1")
+        assert cells["E4"] == ("formula", "$A$1+$A3+D$1+D3")
+        assert "C5" not in cells and cells["G5"] == ("formula", "$A$1+$A4+B$1+B4")
+        assert cells["D5"] == ("formula", 'SUM(A3:B4)+Q!A$1+N("A1")')
+        assert cells["C7"] == ("formula", "$A$1+$A6+B$1+B6")
+        assert cells["F3"] == ("formula", 'SUM(C1:D2)+Q!C$1+N("A1")')
+        assert sheets["Q"]["B4"] == ("formula", "$A$1+$A3+A$1+A3")
+        assert sheets["Q"]["B5"] == ("formula", "A2")
+
+
 def run_merge(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-sheet-merge-") as directory:
         root = Path(directory)
@@ -1416,6 +1515,8 @@ if __name__ == "__main__":
         run_view_settings(binary)
     elif sys.argv[2:] == ["find-rename"]:
         run_find_and_rename(binary)
+    elif sys.argv[2:] == ["formula-copy"]:
+        run_formula_copy(binary)
     elif sys.argv[2:] == ["sort"]:
         run_sort(binary)
         run_sort_regressions(binary)

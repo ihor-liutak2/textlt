@@ -374,6 +374,7 @@ add_executable(textlt
   src/theme.cpp
   src/file_manager.cpp
   src/sheet/spreadsheet_session.cpp
+  src/sheet/spreadsheet_formula_copy.cpp
   src/sheet/spreadsheet_axes.cpp
   src/sheet/spreadsheet_sort.cpp
   src/app_spreadsheet_axes.cpp
@@ -450,6 +451,12 @@ if(TEXTLT_ENABLE_SHEET_FORMULAS)
     src/sheet/formulon_workbook.cpp)
   target_link_libraries(textlt PRIVATE formulon_static)
   target_compile_definitions(textlt PRIVATE TEXTLT_ENABLE_SHEET_FORMULAS)
+  # The copy transform extends Formulon's parser interface, which is built without RTTI.
+  if(MSVC)
+    set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS /GR-)
+  else()
+    set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
+  endif()
   add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
 endif()
 
@@ -1120,6 +1127,10 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> find-rename)
       set_tests_properties(textlt_spreadsheet_find_rename_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_formula_copy_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> formula-copy)
+      set_tests_properties(textlt_spreadsheet_formula_copy_pty_test PROPERTIES TIMEOUT 45)
     endif()
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B

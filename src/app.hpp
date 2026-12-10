@@ -682,6 +682,7 @@ private:
         uint64_t sheet;
         bool date1904;
         bool cut;
+        bool shift_formulas;
         std::optional<std::string> published;
     };
     struct AxisSnapshot {
@@ -712,7 +713,9 @@ private:
     struct CellClipboard {
         std::string text;
         SheetCells cells;
+        CellRange range;
         bool date1904;
+        bool cut;
     };
     void RememberSpreadsheetEdit(AxisTransaction transaction);
     void UpdateSpreadsheetSaveState(const SpreadsheetHistoryEntry& entry, bool discard);
@@ -720,7 +723,7 @@ private:
     bool ApplyAxisTransaction(AxisTransaction& transaction, bool undo);
     std::optional<AxisClipboard> axis_clipboard_;
     std::optional<CellClipboard> cell_clipboard_;
-    uint64_t axis_clipboard_generation_ = 0;
+    uint64_t spreadsheet_clipboard_generation_ = 0;
     std::vector<SpreadsheetHistoryEntry> spreadsheet_undo_;
     std::vector<SpreadsheetHistoryEntry> spreadsheet_redo_;
     uint64_t next_spreadsheet_edit_id_ = 1;

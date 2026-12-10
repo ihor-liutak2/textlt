@@ -192,7 +192,8 @@ void TextltApp::CommandEditCut() {
     FocusEditor();
     const auto result = clipboard_controller_.CutFromEditor(*editor_ptr);
     axis_clipboard_.reset();
-    ++axis_clipboard_generation_;
+    cell_clipboard_.reset();
+    ++spreadsheet_clipboard_generation_;
     active_action_ = result.message;
     CloseDropdown();
 }
@@ -202,7 +203,8 @@ void TextltApp::CommandEditCopy() {
     auto editor_ptr = std::static_pointer_cast<EditorComponent>(text_editor_);
     const auto result = clipboard_controller_.CopyFromEditor(*editor_ptr);
     axis_clipboard_.reset();
-    ++axis_clipboard_generation_;
+    cell_clipboard_.reset();
+    ++spreadsheet_clipboard_generation_;
     active_action_ = result.message;
     CloseDropdown();
 }
