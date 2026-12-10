@@ -281,6 +281,7 @@ private:
         size_t index);
     void OpenPivotTable();
     void OpenSheetFunction();
+    void RecalculateSpreadsheet();
     void CloseSheetFunction();
     bool HandleSheetFunctionRangePick(ftxui::Event event);
     void SortSpreadsheet(std::optional<bool> descending);

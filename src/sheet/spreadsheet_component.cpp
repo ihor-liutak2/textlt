@@ -14,9 +14,10 @@ namespace textlt {
 using namespace ftxui;
 
 SpreadsheetComponent::SpreadsheetComponent(const Theme& theme, RequestFill request_fill,
-    std::function<void(std::string)> report_error, RecordFormulaEdit record_formula_edit)
+    std::function<void(std::string)> report_error, RecordFormulaEdit record_formula_edit,
+    std::function<void()> request_insert_function)
     : theme_(theme), request_fill_(std::move(request_fill)), report_error_(std::move(report_error)),
-      record_formula_edit_(std::move(record_formula_edit)) {
+      record_formula_edit_(std::move(record_formula_edit)), request_insert_function_(std::move(request_insert_function)) {
     InputOption options;
     options.multiline = true;
     options.cursor_position = &cursor_;
@@ -144,6 +145,11 @@ bool SpreadsheetComponent::CanInsertFunction() {
     return CurrentSheet().CanEditCell(address) &&
         FormatCategory(CurrentSheet().CellAt(address).format) != NumberFormatCategory::Text &&
         !document_->spreadsheet->HasPivotOutput(active_sheet_id_, CellRange(address, address));
+}
+
+bool SpreadsheetComponent::ShowInsertFunctionButton() {
+    return request_insert_function_ && SpreadsheetSession::NativeAvailable() && editing_ && !formula_range_pick_ &&
+        !draft_.empty() && draft_.front() == '=' && CanInsertFunction();
 }
 
 bool SpreadsheetComponent::InsertFunction(std::string expression) {

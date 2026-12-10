@@ -31,6 +31,7 @@ Cell ReadCell(const fm_workbook_t* book, size_t sheet, uint32_t row, uint32_t co
     const char* formula, const fm_value_t& value) {
     Cell cell;
     if (formula) cell.formula = formula;
+    cell.formula_result_blank = formula && value.kind == FM_VALUE_KIND_BLANK;
     switch (value.kind) {
     case FM_VALUE_KIND_TEXT: cell.text = value.u.text; break;
     case FM_VALUE_KIND_NUMBER:
@@ -294,7 +295,44 @@ SpreadsheetSession SpreadsheetSession::LoadXlsx(const std::vector<uint8_t>& byte
 
 std::vector<uint8_t> SpreadsheetSession::SaveXlsx() {
     Synchronize();
+    if (manual_calculation_ && pending_calculation_) {
+        auto* book = Native().Get();
+        int32_t calculate_on_save = 0;
+        RequireFormulon(fm_workbook_get_calc_on_save(book, &calculate_on_save), "Read calculation on save");
+        if (calculate_on_save) {
+            RequireFormulon(fm_workbook_recalc(book), "Recalculate before saving");
+            ReadNative();
+        }
+    }
     return Native().SaveXlsx();
+}
+
+FormulaResultStatus SpreadsheetSession::ResultStatus(size_t sheet, CellAddress address) const {
+    if (!manual_calculation_ || !pending_calculation_) return FormulaResultStatus::Current;
+    const auto& cell = At(sheet).CellAt(address);
+    if (cell.formula.empty()) return FormulaResultStatus::Current;
+    int32_t stale = 0;
+    if (fm_sheet_is_cell_stale(Native().Get(), sheet, address.row, address.column, &stale) != FM_STATUS_OK || !stale) {
+        return FormulaResultStatus::Current;
+    }
+    return cell.formula_result_blank ? FormulaResultStatus::Missing : FormulaResultStatus::Stale;
+}
+
+SpreadsheetSession::Recalculation SpreadsheetSession::Recalculate() {
+    auto* book = Native().Get();
+    Recalculation result{pending_calculation_};
+    RequireFormulon(fm_workbook_recalc(book), "Recalculate workbook");
+    ReadNative(&result.changed);
+
+    for (size_t index = 0; index < SheetCount(); ++index) {
+        int32_t kind = 0;
+        RequireFormulon(fm_sheet_get_kind(book, index, &kind), "Read worksheet type");
+        if (kind != FM_SHEET_KIND_WORKSHEET) continue;
+        size_t count = 0;
+        RequireFormulon(fm_sheet_get_circular_reference_count(book, index, &count), "Check circular references");
+        result.circular_cells += count;
+    }
+    return result;
 }
 
 FormulonWorkbook& SpreadsheetSession::Native() {
@@ -393,11 +431,17 @@ void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift shift, Shee
     Synchronize();
 }
 
-void SpreadsheetSession::ReadNative() {
+void SpreadsheetSession::ReadNative(bool* results_changed) {
     const auto* book = Native().Get();
     size_t count = 0;
     int32_t epoch = 0;
+    int32_t mode = 0;
+    int32_t pending = 0;
     RequireFormulon(fm_workbook_get_date1904(book, &epoch), "Read workbook date system");
+    RequireFormulon(fm_workbook_get_calc_mode(book, &mode), "Read workbook calculation mode");
+    if (mode == FM_CALC_MODE_MANUAL) {
+        RequireFormulon(fm_workbook_has_dirty_cells(book, &pending), "Read pending workbook calculation");
+    }
     RequireFormulon(fm_workbook_get_sheet_count(book, &count), "Count worksheets");
     std::vector<Sheet> sheets;
     sheets.reserve(count);
@@ -429,7 +473,17 @@ void SpreadsheetSession::ReadNative() {
                 fm_value_t value{};
                 const char* formula = nullptr;
                 RequireFormulon(fm_sheet_get_cell_at(book, index, i, &row, &col, &formula, &value), "Read worksheet cell");
-                sheet.LoadCell({row, col}, ReadCell(book, index, row, col, formula, value));
+                const CellAddress address{row, col};
+                auto cell = ReadCell(book, index, row, col, formula, value);
+                if (results_changed && !*results_changed && old != sheets_.end()) {
+                    const auto& previous = old->CellAt(address);
+                    *results_changed = cell.text != previous.text || cell.kind != previous.kind ||
+                        cell.formula_result_blank != previous.formula_result_blank;
+                }
+                sheet.LoadCell(address, std::move(cell));
+            }
+            if (results_changed && old != sheets_.end() && sheet.Cells().size() != old->Cells().size()) {
+                *results_changed = true;
             }
         }
         sheets.push_back(std::move(sheet));
@@ -437,6 +491,8 @@ void SpreadsheetSession::ReadNative() {
     sheets_ = std::move(sheets);
     projection_ = sheets_;
     date1904 = epoch;
+    manual_calculation_ = mode == FM_CALC_MODE_MANUAL;
+    pending_calculation_ = pending != 0;
     ReadNativePivots();
 }
 
@@ -491,6 +547,14 @@ SpreadsheetSession SpreadsheetSession::LoadXlsx(const std::vector<uint8_t>&) {
 
 std::vector<uint8_t> SpreadsheetSession::SaveXlsx() {
     throw std::runtime_error("XLSX requires a build with Formulon enabled.");
+}
+
+FormulaResultStatus SpreadsheetSession::ResultStatus(size_t, CellAddress) const {
+    return FormulaResultStatus::Current;
+}
+
+SpreadsheetSession::Recalculation SpreadsheetSession::Recalculate() {
+    throw std::runtime_error("Recalculation requires a build with Formulon enabled.");
 }
 
 void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift, Sheet replacement, bool) {

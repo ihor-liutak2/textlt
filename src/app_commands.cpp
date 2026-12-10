@@ -241,6 +241,7 @@ void TextltApp::InitializeCommands() {
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
     add("sheet.pivot_table", "Pivot Table...", "Sheet", "", [this] { OpenPivotTable(); });
     add("sheet.insert_function", "Insert Function...", "Sheet", "", [this] { OpenSheetFunction(); });
+    add("sheet.recalculate", "Recalculate Workbook", "Sheet", "F9", [this] { RecalculateSpreadsheet(); });
     add("sheet.refresh_pivot", "Refresh Pivot Table", "Sheet", "", [this] { RefreshPivotTable(); });
     add("sheet.sort_ascending", "Sort Ascending", "Sheet", "", [this] { SortSpreadsheet(false); });
     add("sheet.sort_descending", "Sort Descending", "Sheet", "", [this] { SortSpreadsheet(true); });
@@ -361,6 +362,11 @@ bool TextltApp::RunMenuShortcut(ftxui::Event event) {
     const std::string command_id = shortcut_registry_.MatchAction(ShortcutContext::Menu, event);
     if (command_id.empty()) {
         return false;
+    }
+    if (command_id == "sheet.recalculate") {
+        const auto sheet = ActiveSpreadsheet();
+        if (workspace_mode_ != WorkspaceMode::Documents || !sheet ||
+            !sheet->BoundDocument()->spreadsheet->IsManualCalculation()) return false;
     }
     return RunCommand(command_id);
 }

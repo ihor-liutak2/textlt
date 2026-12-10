@@ -132,6 +132,10 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
 
     if (HandleSheetTabs(mouse.x, mouse.y)) return true;
 
+    if (insert_function_box_.Contain(mouse.x, mouse.y) && ShowInsertFunctionButton()) {
+        request_insert_function_();
+        return true;
+    }
     if (input_box_.Contain(mouse.x, mouse.y)) {
         const bool was_editing = editing_;
         BeginEdit();

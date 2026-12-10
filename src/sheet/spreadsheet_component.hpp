@@ -40,7 +40,8 @@ public:
         Cell, Cell)>;
 
     explicit SpreadsheetComponent(const Theme& theme, RequestFill request_fill = {},
-        std::function<void(std::string)> report_error = {}, RecordFormulaEdit record_formula_edit = {});
+        std::function<void(std::string)> report_error = {}, RecordFormulaEdit record_formula_edit = {},
+        std::function<void()> request_insert_function = {});
     void SetFillAlphabet(std::string alphabet) { fill_alphabet_ = std::move(alphabet); }
 
     void Bind(std::shared_ptr<DocumentSession> document);
@@ -164,6 +165,7 @@ private:
     bool HandleSheetTabs(int x, int y);
     bool SelectGridPosition(int x, int y, bool context_menu);
     void BeginEdit();
+    bool ShowInsertFunctionButton();
     void MoveSelection(int rows, int columns, bool extend = false);
     bool HandleResizeMouse(const ftxui::Event& event);
     bool HandleScrollbarMouse(const ftxui::Event& event);
@@ -179,6 +181,7 @@ private:
     RequestFill request_fill_;
     std::function<void(std::string)> report_error_;
     RecordFormulaEdit record_formula_edit_;
+    std::function<void()> request_insert_function_;
     std::string fill_alphabet_;
     std::shared_ptr<DocumentSession> document_;
     Viewport viewport_;
@@ -210,6 +213,7 @@ private:
     std::vector<GridSpan> grid_columns_;
     std::optional<ResizeDrag> resize_drag_;
     ftxui::Box input_box_;
+    ftxui::Box insert_function_box_{0, -1, 0, -1};
     Scrollbar vertical_scrollbar_;
     Scrollbar horizontal_scrollbar_;
     ftxui::CapturedMouse scrollbar_drag_;

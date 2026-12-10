@@ -136,12 +136,16 @@ private:
                     }
                     continue;
                 }
-                auto formatted = DisplayCellValue(cell, component.document_->spreadsheet->date1904);
+                const auto& workbook = *component.document_->spreadsheet;
+                const auto result = workbook.ResultStatus(component.active_sheet_, address);
+                auto formatted = DisplayCellValue(cell, workbook.date1904);
                 if (formatted && !formatted->empty() && FormatCategory(cell.format) == NumberFormatCategory::Accounting) {
                     const int padding = std::max(0, text_width - string_width(*formatted));
                     formatted->insert(formatted->front() == '$' ? 1 : 0, static_cast<size_t>(padding), ' ');
                 }
-                const std::string_view value = formatted ? *formatted : cell.text;
+                std::string_view value = formatted ? *formatted : cell.text;
+                if (value.empty() && result != FormulaResultStatus::Current) value = "—";
+                const bool stale = result == FormulaResultStatus::Stale;
                 const bool selected = primary_axis ? selected_axis(primary_axis->axis, primary_axis->Position(address))
                     : selection.Contains(address);
                 const bool active_in_range = !selection.IsSingleCell() && address == view.selected;
@@ -151,7 +155,7 @@ private:
                         label.insert(0, std::max(0, text_width - string_width(label)), ' ');
                     }
                     AddCell(column.first, row.first, width, label, false, selected,
-                        column.complete, right, active_in_range, border);
+                        column.complete, right, active_in_range, border, stale);
                     continue;
                 }
                 const auto lines = CellLines(value, column_width(column.index) - 3,
@@ -159,7 +163,7 @@ private:
                 for (int y = row.first; y <= row.last; ++y) {
                     const auto line = static_cast<size_t>(y - row.first);
                     AddCell(column.first, y, width, line < lines.size() ? lines[line] : "", false, selected,
-                        column.complete, right, active_in_range, border);
+                        column.complete, right, active_in_range, border, stale);
                 }
             }
             if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width, row.index);
@@ -324,13 +328,17 @@ private:
     }
 
     void AddCell(int x, int y, int width, const std::string& value, bool header, bool selected,
-        bool separator, bool border_visible, bool active_in_range = false, CellBorder border = {}) {
+        bool separator, bool border_visible, bool active_in_range = false, CellBorder border = {},
+        bool stale = false) {
         const auto& theme = component_.theme_;
         const int content_width = width - static_cast<int>(separator);
         const auto label = VisibleLabel(value, 0, std::max(0, content_width - 1));
         std::string caption = content_width > 0 ? " " + label : "";
         caption.append(std::max(0, content_width - ftxui::string_width(caption)), ' ');
         auto content = text(caption);
+        if (stale && !label.empty()) {
+            content = hbox({text(" "), text(label) | strikethrough, text(caption.substr(label.size() + 1))});
+        }
         if (selected) {
             content = content | color(theme.modal_selected_item_fg) | bgcolor(theme.modal_selected_item_bg);
             if (active_in_range) content = content | inverted;
@@ -363,10 +371,13 @@ private:
         const int bottom = rows[last.row - rows.front().index].last;
         const auto& sheet = component_.CurrentSheet();
         const auto& cell = sheet.CellAt(merged.First());
+        const auto& workbook = *component_.document_->spreadsheet;
+        const auto result = workbook.ResultStatus(component_.active_sheet_, merged.First());
         std::vector<std::string> lines;
         if (first == merged.First()) {
-            const auto formatted = DisplayCellValue(cell, component_.document_->spreadsheet->date1904);
-            const std::string_view value = formatted ? *formatted : cell.text;
+            const auto formatted = DisplayCellValue(cell, workbook.date1904);
+            std::string_view value = formatted ? *formatted : cell.text;
+            if (value.empty() && result != FormulaResultStatus::Current) value = "—";
             if (cell.layout.wrap || bottom > top) {
                 const int text_width = cell.layout.wrap ? RangeWidth(sheet, merged) - 3 : width - 2;
                 lines = CellLines(value, text_width, bottom - top + 1, cell.layout.wrap);
@@ -379,7 +390,8 @@ private:
             !(selection.First() == merged.First() && selection.Last() == merged.Last());
         for (int y = top; y <= bottom; ++y) {
             const auto line = static_cast<size_t>(y - top);
-            AddCell(x, y, width, line < lines.size() ? lines[line] : "", false, selected, false, false, active);
+            AddCell(x, y, width, line < lines.size() ? lines[line] : "", false, selected, false, false, active, {},
+                result == FormulaResultStatus::Stale);
         }
     }
 

@@ -115,6 +115,29 @@ void TextltApp::CloseSheetFunction() {
     FocusEditor();
 }
 
+void TextltApp::RecalculateSpreadsheet() {
+    if (workspace_mode_ != WorkspaceMode::Documents) return;
+    const auto sheet = ActiveSpreadsheet();
+    if (!sheet) return;
+    const auto document = sheet->BoundDocument();
+    auto& workbook = *document->spreadsheet;
+    if (!workbook.IsManualCalculation()) return;
+    CloseDropdown();
+    CommitSpreadsheetEdits(document.get());
+    try {
+        const auto [changed, circular] = workbook.Recalculate();
+        if (changed && !document->read_only) document->is_dirty = true;
+        if (circular) {
+            NotifyWarning(circular == 1 ? "Circular reference in 1 cell."
+                : "Circular references in " + std::to_string(circular) + " cells.");
+        } else {
+            active_action_ = "Recalculated workbook";
+        }
+    } catch (const std::exception& error) {
+        NotifyWarning(error.what());
+    }
+}
+
 bool TextltApp::HandleSheetFunctionRangePick(ftxui::Event event) {
     if (!sheet_function_modal_.IsPickingRange() || event == ftxui::Event::Custom) return false;
     auto sheet = ActiveSpreadsheet();

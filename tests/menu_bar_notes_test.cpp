@@ -177,12 +177,16 @@ int main() {
     Expect(MenuBarTestAccess::MenuIndex(menu_bar, "Sheet") == -1, "Sheet should be hidden by default.");
     menu_bar.SetSheetMenuVisible(true);
     const auto sheet_index = MenuBarTestAccess::MenuIndex(menu_bar, "Sheet");
-    Expect(sheet_index >= 0 && menu_bar.CommandIdAt(sheet_index, 0) == "sheet.pivot_table",
-        "Sheet should offer pivot creation.");
-    Expect(menu_bar.CommandIdAt(sheet_index, 1) == "sheet.view_settings",
-        "Refresh should appear only inside a compatible pivot.");
+    Expect(sheet_index >= 0 && menu_bar.CommandIdAt(sheet_index, 0) == "sheet.insert_function" &&
+            menu_bar.CommandIdAt(sheet_index, 1) == "sheet.pivot_table",
+        "Sheet should offer function insertion and pivot creation.");
+    Expect(menu_bar.CommandIdAt(sheet_index, 2) == "sheet.view_settings",
+        "Automatic workbooks outside a pivot should hide recalculation and pivot refresh.");
+    menu_bar.SetRecalculateVisible(true);
+    Expect(menu_bar.CommandIdAt(sheet_index, 1) == "sheet.recalculate",
+        "Sheet should offer recalculation for a Manual workbook.");
     menu_bar.SetPivotRefreshVisible(true);
-    Expect(menu_bar.CommandIdAt(sheet_index, 1) == "sheet.refresh_pivot", "Sheet should offer pivot refresh.");
+    Expect(menu_bar.CommandIdAt(sheet_index, 3) == "sheet.refresh_pivot", "Sheet should offer pivot refresh.");
     menu_bar.SetSheetMenuVisible(false);
 
     const int edit_index = MenuBarTestAccess::MenuIndex(menu_bar, "Edit");

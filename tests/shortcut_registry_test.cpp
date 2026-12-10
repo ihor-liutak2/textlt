@@ -13,6 +13,7 @@ int main() {
     std::cerr << "Default bindings\n";
     ShortcutRegistry registry;
     registry.RegisterDefault({ShortcutContext::Menu, "file.save", "Save", "File", "Ctrl+S"});
+    registry.RegisterDefault({ShortcutContext::Menu, "sheet.recalculate", "Recalculate Workbook", "Sheet", "F9"});
     registry.RegisterDefault({ShortcutContext::Text, "editor.move_line_up", "Move line up", "Lines", "Alt+Up"});
     registry.RegisterDefault({ShortcutContext::Menu, "test.alt_letter", "Alt letter fixture", "Test", "Alt+M"});
     registry.RegisterDefault({ShortcutContext::Text, "editor.document_start", "Document start", "Navigation", "Ctrl+Home"});
@@ -23,6 +24,7 @@ int main() {
 
     assert(registry.EffectiveShortcut(ShortcutContext::Menu, "file.save") == "Ctrl+S");
     assert(registry.MatchAction(ShortcutContext::Menu, ftxui::Event::Special("Ctrl+S")) == "file.save");
+    assert(registry.MatchAction(ShortcutContext::Menu, ftxui::Event::F9) == "sheet.recalculate");
     assert(registry.MatchAction(ShortcutContext::Text, ftxui::Event::Special("Alt+Up")) == "editor.move_line_up");
     assert(registry.MatchAction(ShortcutContext::Menu, ftxui::Event::Special("Alt+M")) == "test.alt_letter");
     assert(registry.MatchAction(ShortcutContext::Menu, ftxui::Event::Special("\x1Bm")) == "test.alt_letter");
@@ -62,7 +64,9 @@ int main() {
     assert(ShortcutKeyToString(*escape) == "Escape");
 
     assert(!registry.SetOverride(ShortcutContext::Menu, "file.save", "Escape", error));
-    assert(error.find("Only Escape") != std::string::npos);
+    assert(error.find("Escape for text actions") != std::string::npos);
+    assert(registry.SetOverride(ShortcutContext::Menu, "sheet.recalculate", "F10", error));
+    assert(registry.MatchAction(ShortcutContext::Menu, ftxui::Event::F10) == "sheet.recalculate");
     assert(!registry.SetOverride(ShortcutContext::Menu, "file.save", "Shift+Home", error));
     assert(error.find("only for text-selection") != std::string::npos);
     assert(!registry.SetOverride(ShortcutContext::Text, "editor.move_line_up", "Shift+A", error));

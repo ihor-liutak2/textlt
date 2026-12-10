@@ -134,8 +134,7 @@ std::vector<ShortcutKeyModifier> KeyboardShortcutsModalContent::CurrentModifierC
     if (CurrentContext() == ShortcutContext::Menu) {
         choices.erase(
             std::remove_if(choices.begin(), choices.end(), [](ShortcutKeyModifier modifier) {
-                return modifier == ShortcutKeyModifier::None ||
-                    modifier == ShortcutKeyModifier::Shift;
+                return modifier == ShortcutKeyModifier::Shift;
             }),
             choices.end());
     }
@@ -188,7 +187,7 @@ void KeyboardShortcutsModalContent::RebuildKeyList() {
     }
     key_labels_.clear();
     const ShortcutKeyModifier modifier = modifiers[selected_modifier_];
-    const auto all_keys = ShortcutKeyChoices(modifier);
+    const auto all_keys = ShortcutKeyChoices(modifier, CurrentContext());
     const auto selected_binding = SelectedBinding();
     const std::string selected_action_id =
         selected_binding ? selected_binding->definition.action_id : std::string();

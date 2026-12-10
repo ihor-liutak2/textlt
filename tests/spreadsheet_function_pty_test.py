@@ -36,7 +36,14 @@ def run(binary):
             term.position(" DATE ")
             term.send(ESC)
 
-            open_function(term)
+            term.send("text=")
+            assert all("f(x)" not in row for row in term.rows), term.rows
+            term.send(ESC)
+            term.send("=")
+            button_x, bar_row = term.position("f(x)")
+            assert "=" in term.rows[bar_row - 1][button_x + 3:], term.rows
+            term.click_at((button_x, bar_row))
+            term.position("Recently Used")
             term.send("sum")
             term.position("All Functions")
             term.position("Adds numbers and ranges.")
@@ -58,16 +65,17 @@ def run(binary):
             term.click(" Insert ")
             term.position("=SUM(A1:A2)")
             term.send("\r")
+            assert all("f(x)" not in row for row in term.rows), term.rows
 
             term.send("=2*()" + ESC + "[D")
-            open_function(term)
+            term.click("f(x)")
             term.send("round\r")
             term.position("Digits")
             term.send("1.25\t\t1")
             term.click(" Cancel ")
             term.position("=2*()")
 
-            open_function(term)
+            term.click("f(x)")
             term.send("abs\r")
             term.send("-5")
             term.click(" Insert ")

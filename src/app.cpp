@@ -709,7 +709,8 @@ TextltApp::TextltApp()
                 Cell before, Cell after) {
                 RememberSpreadsheetEdit({{document, sheet, document->spreadsheet->date1904,
                     FormulaChange{address, std::move(before), std::move(after)}}});
-            });
+            },
+            [this] { OpenSheetFunction(); });
         auto pane_content = ftxui::Container::Tab({
             editor_pane_components_[pane_index],
             spreadsheet_panes_[pane_index],

@@ -8,6 +8,7 @@
 #include "editor/document_session.hpp"
 #include "editor_utils.hpp"
 #include "theme.hpp"
+#include "ui_button.hpp"
 #include "ui_horizontal_scroll.hpp"
 
 namespace textlt {
@@ -131,21 +132,32 @@ Element SpreadsheetComponent::OnRender() {
         }
     }
     const auto lock = SelectionLock();
+    const auto& workbook = *document_->spreadsheet;
+    const auto result = workbook.ResultStatus(active_sheet_, CurrentSheet().ContentAddress(viewport_.selected));
+    const char* calculation = result == FormulaResultStatus::Stale ? " Manual · Stale result "
+        : result == FormulaResultStatus::Missing ? " Manual · No result "
+        : workbook.IsManualCalculation() ? " Manual " : "";
     const auto pivot = SelectedPivot();
     auto pivot_label = emptyElement();
     if (pivot) {
         const bool stale = document_->spreadsheet->pivots[*pivot].needs_refresh;
         pivot_label = text(stale ? " Pivot table · Refresh needed  " : " Pivot table  ") | color(theme_.gutter);
     }
+    auto insert_function = ShowInsertFunctionButton()
+        ? hbox({RenderRoleButton(theme_, ButtonRole::Utility, "f(x)", false, {}, ButtonSize::Compact) |
+                    reflect(insert_function_box_), text(" ")})
+        : emptyElement();
     return vbox({
         hbox({
             text(" " + AddressLabel() + " ") | bold,
             lock == SelectionState::Off ? emptyElement()
                 : text(lock == SelectionState::On ? "[Locked] " : "[Partially locked] "),
             pivot_label,
+            text(calculation) | color(theme_.gutter),
             pending_axis_cut_ ? text(" Cut " + AxisAddress(*pending_axis_cut_) + " ") | color(theme_.modal_accent)
                 : emptyElement(),
             text(compact_grid_ ? "  " : "│ ") | color(theme_.gutter),
+            insert_function,
             cell_value | xflex | reflect(input_box_),
         }) | size(HEIGHT, EQUAL, 1),
         RenderGrid() | flex,

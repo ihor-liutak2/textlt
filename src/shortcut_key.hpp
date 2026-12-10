@@ -34,7 +34,7 @@ std::string ShortcutContextName(ShortcutContext context);
 std::string ShortcutContextStoragePrefix(ShortcutContext context);
 std::string ShortcutModifierName(ShortcutKeyModifier modifier);
 std::vector<ShortcutKeyModifier> ShortcutModifierChoices();
-std::vector<std::string> ShortcutKeyChoices(ShortcutKeyModifier modifier);
+std::vector<std::string> ShortcutKeyChoices(ShortcutKeyModifier modifier, ShortcutContext context);
 std::optional<ShortcutKey> ParseShortcutKey(const std::string& shortcut);
 std::string ShortcutKeyToString(const ShortcutKey& shortcut);
 bool ShortcutKeysEqual(const ShortcutKey& left, const ShortcutKey& right);

@@ -140,12 +140,15 @@ struct Cell {
     CellLayout layout{};
     std::string formula;
     std::optional<std::string> display;
+    bool formula_result_blank = false;
 
     bool operator==(const Cell& other) const {
         return formula == other.formula && (!formula.empty() || (text == other.text && kind == other.kind)) &&
             format == other.format && layout == other.layout;
     }
 };
+
+enum class FormulaResultStatus { Current, Stale, Missing };
 
 using SheetCells = std::map<CellAddress, Cell>;
 
@@ -251,6 +254,11 @@ class FormulonWorkbook;
 
 class SpreadsheetSession {
 public:
+    struct Recalculation {
+        bool changed = false;
+        size_t circular_cells = 0;
+    };
+
     SpreadsheetSession();
     explicit SpreadsheetSession(Sheet sheet);
     explicit SpreadsheetSession(std::vector<Sheet> sheets);
@@ -284,15 +292,21 @@ public:
     static bool NativeAvailable();
     static SpreadsheetSession LoadXlsx(const std::vector<uint8_t>& bytes);
     std::vector<uint8_t> SaveXlsx();
+    bool IsManualCalculation() const { return manual_calculation_; }
+    FormulaResultStatus ResultStatus(size_t sheet, CellAddress address) const;
+    Recalculation Recalculate();
     void Synchronize();
     void ApplyAxisShift(size_t sheet, SheetAxisShift shift, Sheet replacement, bool replay);
-    void ReadNative();
+    void ReadNative() { ReadNative(nullptr); }
     FormulonWorkbook& Native();
     const FormulonWorkbook& Native() const;
 
 private:
     std::shared_ptr<FormulonWorkbook> native_;
+    bool manual_calculation_ = false;
+    bool pending_calculation_ = false;
     std::vector<Sheet> projection_;
+    void ReadNative(bool* results_changed);
     void ReadNativePivots();
     static uint64_t NextSheetId();
     std::vector<Sheet> sheets_;

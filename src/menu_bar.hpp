@@ -33,6 +33,7 @@ public:
     void RefreshShortcutLabels();
     void SetSheetMenuVisible(bool visible);
     void SetPivotRefreshVisible(bool visible);
+    void SetRecalculateVisible(bool visible);
     void SetNotesMenuVisible(bool visible);
     void SetActionsMenuVisible(bool visible);
     void SetConnectMenuVisible(bool visible);
@@ -99,6 +100,7 @@ private:
     bool connect_menu_visible_ = true;
     bool sheet_menu_visible_ = false;
     bool pivot_refresh_visible_ = false;
+    bool recalculate_visible_ = false;
     bool text_view_active_ = true;
     bool notes_trash_selected_ = false;
 

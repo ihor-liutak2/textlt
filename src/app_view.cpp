@@ -161,6 +161,7 @@ ftxui::Element TextltApp::Render() {
         const auto sheet = workspace_mode_ == WorkspaceMode::Documents ? ActiveSpreadsheet() : nullptr;
         menu_bar_->SetSheetMenuVisible(static_cast<bool>(sheet));
         menu_bar_->SetPivotRefreshVisible(sheet && sheet->CanRefreshPivot());
+        menu_bar_->SetRecalculateVisible(sheet && sheet->BoundDocument()->spreadsheet->IsManualCalculation());
         base_rows.push_back(menu_bar_->Render());
     } else {
         menu_bar_->ClearHitboxes();

@@ -105,8 +105,8 @@ bool ShortcutRegistry::SetOverride(ShortcutContext context, const std::string& a
         return false;
     }
     if (parsed->modifier == ShortcutKeyModifier::None &&
-        (context != ShortcutContext::Text || parsed->key != "ESCAPE")) {
-        error = "Only Escape can be used without a modifier, and only for text actions.";
+        (parsed->key == "ESCAPE" ? context != ShortcutContext::Text : context != ShortcutContext::Menu)) {
+        error = "Use Escape for text actions or a function key for menu commands.";
         return false;
     }
     if (parsed->modifier == ShortcutKeyModifier::Shift) {

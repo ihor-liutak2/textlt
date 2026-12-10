@@ -487,6 +487,7 @@ void MenuBarComponent::SetFileMenuLabels(bool is_favorite, bool comparing) {
 void MenuBarComponent::SetSheetMenuVisible(bool visible) {
     SetContextualMenu("Sheet", {
         {" Insert Function... ", "sheet.insert_function", false, false, " Insert Function... "},
+        {" Recalculate Workbook ", "sheet.recalculate", false, false, " Recalculate Workbook "},
         {" Pivot Table... ", "sheet.pivot_table", false, false, " Pivot Table... "},
         {" Refresh Pivot Table ", "sheet.refresh_pivot", false, false, " Refresh Pivot Table "},
         {" Spreadsheet View Settings... ", "sheet.view_settings", false, false, " Spreadsheet View Settings... "},
@@ -500,6 +501,12 @@ void MenuBarComponent::SetSheetMenuVisible(bool visible) {
 void MenuBarComponent::SetPivotRefreshVisible(bool visible) {
     if (pivot_refresh_visible_ == visible) return;
     pivot_refresh_visible_ = visible;
+    RefreshCurrentDropdownEntries();
+}
+
+void MenuBarComponent::SetRecalculateVisible(bool visible) {
+    if (recalculate_visible_ == visible) return;
+    recalculate_visible_ = visible;
     RefreshCurrentDropdownEntries();
 }
 
@@ -523,6 +530,7 @@ void MenuBarComponent::SetTextViewActive(bool active) {
 
 bool MenuBarComponent::IsItemVisible(const DropdownItem& item) const {
     if (item.command_id == "sheet.refresh_pivot") return pivot_refresh_visible_;
+    if (item.command_id == "sheet.recalculate") return recalculate_visible_;
     return !item.text_view_only || text_view_active_;
 }
 

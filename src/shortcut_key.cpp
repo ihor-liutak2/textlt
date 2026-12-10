@@ -49,7 +49,7 @@ bool IsDigitKey(const std::string& key) {
 }
 
 bool IsFunctionKey(const std::string& key, int* number = nullptr) {
-    if (key.size() < 2 || key[0] != 'F') {
+    if (key.size() < 2 || key.size() > 3 || key[0] != 'F') {
         return false;
     }
     int value = 0;
@@ -249,9 +249,14 @@ std::vector<ShortcutKeyModifier> ShortcutModifierChoices() {
     };
 }
 
-std::vector<std::string> ShortcutKeyChoices(ShortcutKeyModifier modifier) {
+std::vector<std::string> ShortcutKeyChoices(ShortcutKeyModifier modifier, ShortcutContext context) {
     if (modifier == ShortcutKeyModifier::None) {
-        return {"Escape"};
+        if (context == ShortcutContext::Text) return {"Escape"};
+        std::vector<std::string> keys;
+        for (int number = 1; number <= 12; ++number) {
+            keys.push_back("F" + std::to_string(number));
+        }
+        return keys;
     }
     if (modifier == ShortcutKeyModifier::Shift) {
         return {"Left", "Right", "Up", "Down", "Home", "End", "PageUp", "PageDown", "Tab"};
@@ -299,6 +304,10 @@ std::optional<ShortcutKey> ParseShortcutKey(const std::string& shortcut) {
 
     if (EqualsIgnoreCase(normalized, "Escape") || EqualsIgnoreCase(normalized, "Esc")) {
         return ShortcutKey{ShortcutKeyModifier::None, "ESCAPE"};
+    }
+    int function_key = 0;
+    if (IsFunctionKey(UppercaseAscii(normalized), &function_key)) {
+        return ShortcutKey{ShortcutKeyModifier::None, "F" + std::to_string(function_key)};
     }
 
     const std::vector<std::pair<std::string, ShortcutKeyModifier>> prefixes = {
@@ -354,7 +363,8 @@ bool ShortcutKeyMatchesEvent(const ShortcutKey& shortcut, const ftxui::Event& ev
 
     const std::string key = UppercaseAscii(shortcut.key);
     if (shortcut.modifier == ShortcutKeyModifier::None) {
-        return MatchesModifiedSpecialKey(shortcut, event);
+        return MatchesFunctionKey(key, event) ||
+            (IsFunctionKey(key) && IsNamedEvent(event, key)) || MatchesModifiedSpecialKey(shortcut, event);
     }
     if (IsLetterKey(key)) {
         const char letter = static_cast<char>(std::tolower(static_cast<unsigned char>(key[0])));
