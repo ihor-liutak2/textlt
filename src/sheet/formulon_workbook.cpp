@@ -3,6 +3,13 @@
 #include "sheet/spreadsheet_session.hpp"
 
 #include <c_api/formulon_c.h>
+#include <c_api/parts/common.h>
+#include <c_api/parts/pivot_internal.h>
+#include <pivot/calculated.h>
+#include <pivot/field_lookup.h>
+#include <pivot/field_remap.h>
+#include <pivot/filter_engine.h>
+#include <pivot/pivot_locale.h>
 
 #include <algorithm>
 #include <iterator>
@@ -178,7 +185,7 @@ std::vector<PivotValueSetting> FormulonWorkbook::PivotValueSettings(size_t sheet
         settings.push_back({field.name ? field.name : "", static_cast<PivotSummary>(aggregation - std::begin(kAggregations)),
             field.field_index, field.show_as,
             field.has_show_as_base_field ? std::optional<uint32_t>{field.show_as_base_field} : std::nullopt,
-            field.has_show_as_base_item ? std::optional<uint32_t>{field.show_as_base_item} : std::nullopt});
+            field.has_show_as_base_item ? std::optional<uint32_t>{field.show_as_base_item} : std::nullopt, index});
     }
     return settings;
 }
@@ -253,47 +260,127 @@ PivotSettings FormulonWorkbook::ReadPivotSettings(size_t sheet, size_t pivot) co
     return settings;
 }
 
+namespace {
+
+template <typename Format>
+void RemapValueFormats(std::vector<Format>& formats, const std::vector<std::optional<size_t>>& positions) {
+    formats.erase(std::remove_if(formats.begin(), formats.end(), [&](Format& format) {
+        for (auto& reference : format.area.references) {
+            if (reference.field != kPivotValuesField) continue;
+            for (auto& item : reference.items) {
+                if (item >= positions.size()) continue;
+                if (!positions[item]) return true;
+                item = static_cast<uint32_t>(*positions[item]);
+            }
+        }
+        return false;
+    }), formats.end());
+}
+
+void EditPivotValues(fm_workbook* handle, size_t sheet, size_t pivot,
+    const std::vector<PivotValueSetting>& values) {
+    namespace native = formulon::c_api::parts;
+    namespace model = formulon::pivot;
+    auto& workbook = handle->workbook();
+    auto& current = workbook.sheet(sheet).mutable_pivot_tables().at(pivot);
+    const auto& original = current->data_fields();
+    const auto* cache = native::find_cache(workbook, current->pivot_cache_id());
+    auto updated = current->clone();
+    auto& data_fields = updated->mutable_data_fields();
+    data_fields.clear();
+    data_fields.reserve(values.size());
+    std::vector<std::optional<size_t>> positions(original.size());
+    bool changed = values.size() != original.size();
+
+    for (size_t index = 0; index < values.size(); ++index) {
+        const auto& value = values[index];
+        if (value.field >= updated->fields().size() ||
+            (value.base_field && *value.base_field >= updated->fields().size()) ||
+            value.show_as < FM_PIVOT_SHOW_VALUES_AS_NORMAL ||
+            value.show_as > FM_PIVOT_SHOW_VALUES_AS_RANK_DESCENDING) {
+            throw std::runtime_error("Invalid pivot value settings.");
+        }
+        model::PivotDataField field;
+        if (value.original_index) {
+            const auto old_index = *value.original_index;
+            if (old_index >= original.size() || positions[old_index]) {
+                throw std::runtime_error("The pivot's value fields have changed.");
+            }
+            field = original[old_index];
+            positions[old_index] = index;
+        }
+
+        const auto aggregation = native::pivot_agg_from_fm(
+            static_cast<fm_pivot_aggregation_t>(FormulonAggregation(value.summary)));
+        if (cache && (!value.original_index || aggregation != field.aggregation)) {
+            const auto valid = model::check_aggregation_with_calculated_items(*cache, aggregation);
+            if (!valid) throw std::runtime_error(valid.error().message);
+        }
+        const auto show_as = native::pivot_show_as_from_fm(static_cast<fm_pivot_show_values_as_t>(value.show_as));
+        changed = changed || value.original_index != index || field.field_index != value.field ||
+            field.aggregation != aggregation || field.show_as != show_as ||
+            field.show_as_base_field != value.base_field || field.show_as_base_item != value.base_item;
+        field.field_index = static_cast<uint32_t>(value.field);
+        field.aggregation = aggregation;
+        field.show_as = show_as;
+        field.show_as_base_field = value.base_field;
+        field.show_as_base_item = value.base_item;
+        data_fields.push_back(std::move(field));
+    }
+    if (!changed) return;
+
+    for (size_t index = 0; index < values.size(); ++index) {
+        if (values[index].original_index) continue;
+        auto& field = data_fields[index];
+        field.name = cache
+            ? model::data_field_default_name(*updated, *cache, field.aggregation, field.field_index,
+                  workbook.excel_profile(), index)
+            : model::data_field_display_name(field.aggregation,
+                  model::pivot_field_display_name(updated->fields()[field.field_index]), workbook.excel_profile());
+    }
+
+    // Filters and formatting target measure positions, while value sorts target their captions.
+    updated->erase_active_filters_if([&](model::PivotFilter& filter) {
+        const auto index = filter.data_field_index;
+        if (!model::is_value_filter_type(filter.type) || index >= positions.size()) return false;
+        if (!positions[index]) return true;
+        filter.data_field_index = static_cast<uint32_t>(*positions[index]);
+        return false;
+    });
+    RemapValueFormats(updated->mutable_formats(), positions);
+    RemapValueFormats(updated->mutable_chart_formats(), positions);
+    for (auto& field : updated->mutable_fields()) {
+        if (field.sort.by_field.empty()) continue;
+        if (const auto old = model::find_value_sort_data_field(*current, field.sort.by_field)) {
+            field.sort.by_field = positions[*old] ? data_fields[*positions[*old]].name : "";
+        }
+    }
+    if (data_fields.size() < 2) {
+        updated->set_row_values_position(std::nullopt);
+        updated->set_col_values_position(std::nullopt);
+    }
+
+    // Project once from the complete list so intermediate orderings never touch the sheet.
+    model::clear_derived_state(*updated);
+    updated->runtime_id().assign(current->runtime_id().value());
+    auto previous = std::exchange(current, std::move(updated));
+    const auto projected = native::project_pivot(workbook, sheet, pivot, formulon::ReportPlacement::kRefuse);
+    if (!projected) {
+        current = std::move(previous);
+        throw std::runtime_error(projected.error().message);
+    }
+    workbook.mark_all_formulas_dirty();
+}
+
+} // namespace
+
 void FormulonWorkbook::EditPivot(size_t sheet, size_t pivot, const PivotEdit& edit) {
     const auto original = ReadPivotSettings(sheet, pivot);
     const auto& settings = edit.settings;
     switch (edit.page) {
     case PivotEdit::Page::Values:
-        if (settings.values.size() < original.values.size()) {
-            throw std::runtime_error("The pivot's value fields have changed.");
-        }
-        for (size_t index = 0; index < settings.values.size(); ++index) {
-            const auto& desired = settings.values[index];
-            fm_pivot_data_field_t field{};
-            field.struct_size = sizeof(field);
-            std::string name, format;
-            if (index < original.values.size()) {
-                const auto& old = original.values[index];
-                if (old.summary == desired.summary && old.field == desired.field && old.show_as == desired.show_as &&
-                    old.base_field == desired.base_field && old.base_item == desired.base_item) continue;
-                RequireFormulon(fm_sheet_get_pivot_data_field_at(Get(), sheet, pivot, index, &field),
-                    "Read pivot value field");
-                name = field.name ? field.name : "";
-                if (field.number_format) format = field.number_format;
-                field.name = name.c_str();
-                field.number_format = format.empty() ? nullptr : format.c_str();
-            }
-            field.field_index = desired.field;
-            field.aggregation = FormulonAggregation(desired.summary);
-            field.show_as = desired.show_as;
-            field.has_show_as_base_field = desired.base_field.has_value();
-            field.show_as_base_field = desired.base_field.value_or(0);
-            field.has_show_as_base_item = desired.base_item.has_value();
-            field.show_as_base_item = desired.base_item.value_or(0);
-            if (index < original.values.size()) {
-                RequireFormulon(fm_sheet_set_pivot_data_field(Get(), sheet, pivot, index, &field),
-                    "Change pivot value field");
-            } else {
-                size_t added = 0;
-                RequireFormulon(fm_sheet_add_pivot_data_field(Get(), sheet, pivot, &field, &added),
-                    "Add pivot value field");
-            }
-        }
-        break;
+        EditPivotValues(Get(), sheet, pivot, settings.values);
+        return;
     case PivotEdit::Page::Layout: {
         std::set<uint32_t> seen;
         for (size_t axis = 0; axis < settings.axes.size(); ++axis) {

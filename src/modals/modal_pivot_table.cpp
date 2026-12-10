@@ -94,15 +94,31 @@ public:
             if (!edit_.settings.values.empty()) edit_.settings.values.at(saved_value_index_).field = value_source_;
         });
         add_saved_value_ = Button("Add value", [this] {
-            PivotValueSetting value{"(New value)", PivotSummary::Sum};
+            PivotValueSetting value{"New value " + std::to_string(++added_saved_values_), PivotSummary::Sum};
             value.field = value_source_;
             edit_.settings.values.push_back(std::move(value));
             saved_value_names_.push_back(edit_.settings.values.back().name);
             saved_value_index_ = static_cast<int>(saved_value_names_.size() - 1);
             ReadValueControls();
         });
-        auto saved_values = Container::Vertical({saved_value_, saved_summary_, show_as_control_, base_field_control_,
-            base_item_control_, value_source_control_, add_saved_value_});
+        move_saved_up_ = Maybe(Button("Move up", [this] { MoveSavedValue(-1); }),
+            [this] { return saved_value_index_ > 0; });
+        move_saved_down_ = Maybe(Button("Move down", [this] { MoveSavedValue(1); }),
+            [this] { return static_cast<size_t>(saved_value_index_ + 1) < saved_value_names_.size(); });
+        remove_saved_value_ = Maybe(Button("Remove value", [this] {
+            auto& values = edit_.settings.values;
+            values.erase(values.begin() + saved_value_index_);
+            saved_value_names_.erase(saved_value_names_.begin() + saved_value_index_);
+            saved_value_index_ = std::min(saved_value_index_, std::max(0, static_cast<int>(values.size()) - 1));
+            ReadValueControls();
+            error.clear();
+            (values.empty() ? value_source_control_ : saved_value_)->TakeFocus();
+        }), [this] { return !saved_value_names_.empty(); });
+        auto saved_values = Container::Vertical({
+            Maybe(Container::Vertical({saved_value_, saved_summary_, show_as_control_, base_field_control_,
+                base_item_control_, Container::Horizontal({move_saved_up_, move_saved_down_, remove_saved_value_})}),
+                [this] { return !saved_value_names_.empty(); }),
+            value_source_control_, add_saved_value_});
 
         layout_control_ = dropdown(layout_names_, edit_.settings.layout);
         row_totals_ = Checkbox("Row grand totals", &edit_.settings.row_totals);
@@ -166,7 +182,8 @@ public:
             base_fields_ = {"None"};
             base_fields_.insert(base_fields_.end(), field_names_.begin(), field_names_.end());
             for (const auto& value : edit_.settings.values) saved_value_names_.push_back(value.name);
-            saved_value_index_ = field_index_ = calculated_index_ = 0;
+            saved_value_index_ = value_source_ = field_index_ = calculated_index_ = 0;
+            added_saved_values_ = 0;
             ReadValueControls();
             ReadFieldControls();
             ReadCalculatedFormula();
@@ -177,7 +194,7 @@ public:
                     axis_order_[axis] += field == kPivotValuesField ? "Values" : std::to_string(field + 1);
                 }
             }
-            saved_value_->TakeFocus();
+            (saved_value_names_.empty() ? value_source_control_ : saved_value_)->TakeFocus();
             return;
         }
         sheets_.clear();
@@ -350,6 +367,8 @@ public:
                     gap();
                     elements.push_back(field("Show as", show_as_control_));
                     pair(field("Base field", base_field_control_), field("Base item", base_item_control_));
+                    elements.push_back(hbox({move_saved_up_->Render(), text("  "), move_saved_down_->Render(),
+                        text("  "), remove_saved_value_->Render()}));
                     gap();
                 }
                 pair(field("Source field", value_source_control_), add_saved_value_->Render());
@@ -466,6 +485,16 @@ private:
             }
         }
         return output;
+    }
+
+    void MoveSavedValue(int offset) {
+        const auto next = saved_value_index_ + offset;
+        std::swap(edit_.settings.values.at(saved_value_index_), edit_.settings.values.at(next));
+        std::swap(saved_value_names_.at(saved_value_index_), saved_value_names_.at(next));
+        saved_value_index_ = next;
+        ReadValueControls();
+        error.clear();
+        saved_value_->TakeFocus();
     }
 
     void ReadValueControls() {
@@ -626,6 +655,7 @@ private:
     Component controls_, source_, range_, rows_, columns_, values_, summaries_, filters_, filter_values_;
     Component destinations_, destination_detail_, address_, name_, filter_detail_, new_destination_, placement_;
     int native_mode_ = 0, edit_page_ = 0, saved_value_index_ = 0, saved_aggregation_ = 0;
+    size_t added_saved_values_ = 0;
     int show_as_ = 0, base_field_ = 0, value_source_ = 0, field_index_ = 0, field_sort_ = 0;
     int item_index_ = 0, group_index_ = 0, calculated_index_ = 0, calculated_existing_ = 0;
     bool field_subtotal_ = false, item_visible_ = false;
@@ -645,6 +675,7 @@ private:
         value_source_control_, add_saved_value_, layout_control_, row_totals_, column_totals_, field_control_,
         sort_control_, subtotal_control_, item_control_, visibility_control_, group_control_, interval_control_,
         calculated_field_control_, calculated_name_control_, formula_control_;
+    Component move_saved_up_, move_saved_down_, remove_saved_value_;
     std::array<Component, 3> axis_controls_;
     Component more_values_, extra_controls_, extra_value_, extra_summary_, add_value_, remove_value_;
 };

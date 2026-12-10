@@ -138,6 +138,50 @@ void CheckPivotRoundTrip() {
     if (settings.values.size() != 3 || settings.fields.back().calculated_formula.empty()) {
         throw std::runtime_error("The calculated pivot field is missing.");
     }
+
+    fm_pivot_data_field_t measure{};
+    measure.struct_size = sizeof(measure);
+    RequireFormulon(fm_sheet_get_pivot_data_field_at(reloaded.Get(), 0, *saved_pivot, 0, &measure), "Read measure");
+    measure.number_format = "0.00";
+    RequireFormulon(fm_sheet_set_pivot_data_field(reloaded.Get(), 0, *saved_pivot, 0, &measure), "Format measure");
+
+    fm_pivot_filter_t filter{};
+    filter.struct_size = sizeof(filter);
+    filter.field_index = 0;
+    filter.kind = FM_PIVOT_FILTER_KIND_VALUE_GREATER_THAN;
+    filter.value_kind = FM_PIVOT_FILTER_OPERAND_KIND_INT;
+    filter.value_int = 0;
+    filter.value_high_kind = FM_PIVOT_FILTER_OPERAND_KIND_ABSENT;
+    size_t filter_index = 0;
+    RequireFormulon(fm_sheet_add_pivot_filter(reloaded.Get(), 0, *saved_pivot, &filter, &filter_index), "Filter by measure");
+
+    edit = {};
+    edit.settings = reloaded.ReadPivotSettings(0, *saved_pivot);
+    std::swap(edit.settings.values[0], edit.settings.values[1]);
+    edit.settings.values.pop_back();
+    reloaded.EditPivot(0, *saved_pivot, edit);
+
+    FormulonWorkbook reordered(reloaded.SaveXlsx());
+    const auto reordered_pivot = *reordered.FindPivot(0, report.name);
+    RequireFormulon(fm_sheet_get_pivot_data_field_at(reordered.Get(), 0, reordered_pivot, 1, &measure),
+        "Read reordered measure");
+    RequireFormulon(fm_sheet_get_pivot_filter_at(reordered.Get(), 0, reordered_pivot, 0, &filter),
+        "Read filter on reordered measure");
+    if (std::string_view(measure.name) != "Sum of Sales" || !measure.number_format ||
+        std::string_view(measure.number_format) != "0.00" || filter.data_field_index != 1) {
+        throw std::runtime_error("Reordering pivot measures changed their format or filter.");
+    }
+
+    edit.settings = reordered.ReadPivotSettings(0, reordered_pivot);
+    edit.settings.values.pop_back();
+    reordered.EditPivot(0, reordered_pivot, edit);
+    size_t filters = 0;
+    RequireFormulon(fm_sheet_get_pivot_filter_count(reordered.Get(), 0, reordered_pivot, &filters),
+        "Count filters after removing a measure");
+    const auto remaining = reordered.ReadPivotSettings(0, reordered_pivot);
+    if (filters != 0 || remaining.values.size() != 1 || remaining.values.front().name != "Average of Sales") {
+        throw std::runtime_error("Removing a pivot measure did not update the report and its filters.");
+    }
 }
 
 } // namespace

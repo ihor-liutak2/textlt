@@ -210,6 +210,69 @@ def main(binary):
             numbers = sheet_numbers(read_sheet(book, "Pivot"))
             assert 104 in numbers and 48 in numbers, numbers
 
+        def data_fields():
+            with ZipFile(path) as book:
+                report, = [ET.fromstring(book.read(part)) for part in book.namelist()
+                           if "/pivotTables/" in part and part.endswith(".xml")]
+                fields = report.findall(f"{tag('dataFields')}/{tag('dataField')}")
+                return [(field.get("name"), field.get("subtotal", "sum")) for field in fields]
+
+        with Terminal(binary, root, path, env) as term:
+            def open_editor():
+                term.click(" Sheet ")
+                term.click("Pivot Table...")
+                term.wait_for("Edit Pivot Table")
+
+            term.click("Pivot┊")
+            open_editor()
+            term.click("Move down")
+            term.click("Move up")
+            term.click("Move down")
+            term.click("Apply")
+            term.wait_for("Pivot*┊")
+            term.send("\x13")
+            assert data_fields() == [("Average of Sales", "max"), ("Sum of Sales", "sum")]
+
+            open_editor()
+            term.click("Remove value")
+            term.click("Cancel")
+            term.send("\x13")
+            assert data_fields() == [("Average of Sales", "max"), ("Sum of Sales", "sum")]
+
+            open_editor()
+            term.click("Remove value")
+            term.click("Apply")
+            term.wait_for("Pivot*┊")
+            term.send("\x13")
+            assert data_fields() == [("Sum of Sales", "sum")]
+            with ZipFile(path) as book:
+                numbers = sheet_numbers(read_sheet(book, "Pivot"))
+                assert 104 in numbers and 48 not in numbers, numbers
+
+        with Terminal(binary, root, path, env) as term:
+            term.click("Pivot┊")
+            term.click(" Sheet ")
+            term.click("Pivot Table...")
+            term.wait_for("Edit Pivot Table")
+            term.position("Sum of Sales")
+            assert all("Move up" not in row and "Move down" not in row for row in term.rows)
+            term.click("Remove value")
+            assert all("Summarize" not in row for row in term.rows)
+            term.click("Apply")
+            term.wait_for("Pivot*┊")
+            term.send("\x13")
+            assert data_fields() == []
+
+            term.click(" Sheet ")
+            term.click("Pivot Table...")
+            term.wait_for("Edit Pivot Table")
+            choose(term, "Source field", "Sales")
+            term.click("Add value")
+            term.click("Apply")
+            term.wait_for("Pivot*┊")
+            term.send("\x13")
+            assert data_fields() == [("Sum of Sales", "sum")]
+
 
 def run_migration_and_protection(binary):
     with tempfile.TemporaryDirectory() as directory:

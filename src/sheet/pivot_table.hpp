@@ -25,6 +25,7 @@ struct PivotValueSetting {
     int show_as = 0;
     std::optional<uint32_t> base_field;
     std::optional<uint32_t> base_item;
+    std::optional<size_t> original_index;
 };
 
 struct PivotFieldSetting {

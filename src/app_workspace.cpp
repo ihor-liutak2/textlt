@@ -282,9 +282,11 @@ void TextltApp::ApplyPivotSettings(size_t pivot, const PivotEdit& edit) {
     try {
         workbook.Native().EditPivot(sheet, *index, edit);
     } catch (...) {
-        workbook.ReadNative();
-        workbook.MarkUntrackedEdit(workbook.At(sheet).Id());
-        document->is_dirty = true;
+        if (edit.page != PivotEdit::Page::Values) {
+            workbook.ReadNative();
+            workbook.MarkUntrackedEdit(workbook.At(sheet).Id());
+            document->is_dirty = true;
+        }
         throw;
     }
     workbook.ReadNative();
