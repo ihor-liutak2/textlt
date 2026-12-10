@@ -32,6 +32,7 @@ DistractionTopBarState TextltApp::CurrentDistractionTopBarState() const {
 
 
 void TextltApp::ApplyDistractionSettings(DistractionModeSettings settings) {
+    if (distraction_controller_.Enabled() && !CommitSpreadsheetEdits()) return;
     distraction_controller_.SetSettings(settings);
     editor_config_.distraction_mode = distraction_controller_.Settings();
     SaveConfig();
@@ -45,6 +46,7 @@ void TextltApp::ApplyDistractionSettings(DistractionModeSettings settings) {
 }
 
 void TextltApp::SetDistractionEnabled(bool enabled) {
+    if (enabled && !CommitSpreadsheetEdits()) return;
     if (enabled) CloseGitCompare();
     distraction_controller_.SetEnabled(enabled);
     editor_config_.distraction_mode = distraction_controller_.Settings();

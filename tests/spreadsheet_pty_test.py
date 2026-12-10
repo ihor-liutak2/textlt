@@ -55,7 +55,7 @@ def read_xlsx(path):
     return sheets
 
 
-def write_excel_style_fixture(path, *, short_name="Q", far_row=1_048_576):
+def write_excel_style_fixture(path, *, first_name=LONG_SHEET_NAME, short_name="Q", far_row=1_048_576):
     # Exercise relationships, shared strings, cached results and ignored workbook features.
     def relationships(*entries):
         links = "".join(f'<Relationship Id="{key}" Type="{OFFICE_RELS}/{kind}" Target="{part}"/>'
@@ -87,7 +87,7 @@ def write_excel_style_fixture(path, *, short_name="Q", far_row=1_048_576):
             ("styles", "styles", "styles.xml")))
         book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:r="{OFFICE_RELS}">'
                       '<workbookPr date1904="1"/>'
-                      f'<sheets><sheet name="{LONG_SHEET_NAME}" sheetId="8" r:id="rId8"/>'
+                      f'<sheets><sheet name="{first_name}" sheetId="8" r:id="rId8"/>'
                       f'<sheet name="{short_name}" sheetId="9" r:id="rId5"/>'
                       '<sheet name="Sheet 4" sheetId="12" r:id="rId9"/></sheets></workbook>')
         book.writestr("xl/strings.xml", f'<sst xmlns="{SHEET_NS}"><si>'
@@ -631,6 +631,77 @@ def run_tabs(binary):
             term.position("Sheet 1┊")
 
 
+def run_edit_conflict(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-conflict-") as directory:
+        root = Path(directory)
+        source = root / "conflict.xlsx"
+        write_excel_style_fixture(source, first_name="Input")
+        original = source.read_bytes()
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, source, env) as term:
+            term.wait_for("● 1: conflict.xlsx")
+            term.click("Options")
+            term.click_at(term.wait_for("View Layout..."))
+            term.click_at(term.wait_for("Two columns"))
+            term.send(ESC)
+            term.send(f"{ESC}[1;3C")
+            term.click("conflict.xlsx")
+            term.wait_for("● 2: conflict.xlsx")
+            term.send(f"{ESC}[1;3D")
+            term.wait_for("● 1: conflict.xlsx")
+            term.send("draft")
+            term.send(f"{ESC}[1;3C")
+            term.wait_for("● 2: conflict.xlsx")
+            term.send("winner\r")
+            term.wait_for("winner")
+
+            term.send("\x13")
+            term.wait_for("changed while you were editing")
+            term.position("● 1: conflict.xlsx")
+            assert source.read_bytes() == original
+
+            term.send("!")
+            term.position("draft!")
+            term.send("\r")
+            term.position("draft!")
+
+            term.click("Q  ┊")
+            term.position("draft!")
+            assert all("12.50%" not in row for row in term.rows), term.rows
+
+            for action in (" Save As... ", " Save All ", " Close All "):
+                term.click("File")
+                term.click_at(term.wait_for(action))
+                term.position("draft!")
+                term.position("● 1: conflict.xlsx")
+                assert source.read_bytes() == original
+
+            term.send("\x17")
+            term.position("draft!")
+            assert all("before closing?" not in row for row in term.rows), term.rows
+
+            term.send(ESC)
+            assert all("draft!" not in row for row in term.rows), term.rows
+            term.send("\x13")
+            assert read_xlsx(source)["Input"]["A1"] == ("inlineStr", "winner")
+            term.send("updated")
+            term.send(f"{ESC}[1;3C")
+            term.wait_for("● 2: conflict.xlsx")
+            term.send("another\r")
+            term.send(f"{ESC}[1;3D")
+            term.send("\r")
+            term.send("\x13")
+            cells = read_xlsx(source)["Input"]
+            assert cells["A1"] == ("inlineStr", "updated")
+            assert cells["A2"] == ("inlineStr", "another")
+
+            term.click("Q  ┊")
+            term.wait_for("12.50%")
+
+
 def check_range_workbook(path, expected_locks):
     with ZipFile(path) as book:
         ns = {"s": SHEET_NS}
@@ -1170,6 +1241,8 @@ if __name__ == "__main__":
         run_fill(binary)
     elif sys.argv[2:] == ["tabs"]:
         run_tabs(binary)
+    elif sys.argv[2:] == ["conflict"]:
+        run_edit_conflict(binary)
     elif sys.argv[2:] == ["sort"]:
         run_sort(binary)
         run_sort_regressions(binary)

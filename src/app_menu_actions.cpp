@@ -84,7 +84,7 @@ void TextltApp::RunDropdownAction(int menu_index, int item_index) {
 }
     
 void TextltApp::CommandFileNew(DocumentFileController::NewDocumentKind kind) {
-    if (auto sheet = ActiveSpreadsheet()) sheet->CommitEdit();
+    if (!CommitSpreadsheetEdits()) return;
     document_file_controller_.NewSession(kind);
     CloseGitCompare();
     BindEditorComponentsToWorkspace();
@@ -101,6 +101,8 @@ void TextltApp::CommandFileOpen() {
 }
 
 void TextltApp::CommandFileSaveAs() {
+    const auto document = PendingSaveDocument();
+    if (document && !CommitSpreadsheetEdits(document.get())) return;
     OpenFilesModal(FilesModalMode::SaveAs);
 }
 

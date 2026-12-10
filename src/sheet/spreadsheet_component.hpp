@@ -45,7 +45,7 @@ public:
     void SetFillAlphabet(std::string alphabet) { fill_alphabet_ = std::move(alphabet); }
 
     void Bind(std::shared_ptr<DocumentSession> document);
-    void CommitEdit();
+    bool CommitEdit();
     bool CanInsertFunction();
     bool InsertFunction(std::string expression);
     void BeginFormulaRangePick();
@@ -54,7 +54,7 @@ public:
     bool IsEditing() const { return editing_; }
     bool SelectContextCellAt(int x, int y);
     std::optional<SheetAxisRange> AxisHeaderAt(int x, int y) const;
-    void SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection);
+    bool SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection);
     std::optional<SheetAxisRange> AxisSelection() const { return axis_selection_; }
     void UpdateAfterAxisEdit();
     void SetPendingAxisCut(std::optional<SheetAxisRange> cut) { pending_axis_cut_ = cut; }
@@ -158,7 +158,7 @@ private:
     Sheet& CurrentSheet();
     CellRange Selection() const;
     void MarkChanged();
-    static bool EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t sheet, CellAddress address,
+    static std::optional<bool> EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t sheet, CellAddress address,
         std::string text, const std::function<void(std::string)>& report_error, const RecordCellEdit& record);
     static bool SyncWorkbook(DocumentSession& document, const std::function<void(std::string)>& report_error);
     int RowHeight(size_t row);
@@ -192,7 +192,7 @@ private:
     size_t axis_anchor_ = 0;
     ftxui::Component input_;
     std::string draft_;
-    std::string original_;
+    Cell original_;
     int cursor_ = 0;
     bool editing_ = false;
     bool compact_grid_ = false;

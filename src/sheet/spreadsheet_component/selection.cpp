@@ -110,7 +110,7 @@ bool SpreadsheetComponent::CanEditSelectionBorder(CellSide side) {
 
 void SpreadsheetComponent::SetSelectionWrap(bool wrap) {
     if (!CanEditSelection()) return;
-    CommitEdit();
+    if (!CommitEdit()) return;
     auto& sheet = CurrentSheet();
     bool changed = false;
     Selection().ForEach([&](CellAddress cell) { changed |= sheet.SetCellWrap(cell, wrap); });
@@ -119,13 +119,13 @@ void SpreadsheetComponent::SetSelectionWrap(bool wrap) {
 
 void SpreadsheetComponent::SetSelectionLocked(bool locked) {
     if (!CanChangeSheetLayout()) return;
-    CommitEdit();
+    if (!CommitEdit()) return;
     if (CurrentSheet().SetRangeLocked(Selection(), locked)) MarkChanged();
 }
 
 void SpreadsheetComponent::ToggleSelectionBorder(CellSide side) {
     if (!CanEditSelectionBorder(side)) return;
-    CommitEdit();
+    if (!CommitEdit()) return;
     const bool hide = !SelectionBorderHidden(side);
     auto& sheet = CurrentSheet();
     bool changed = false;
@@ -163,13 +163,13 @@ std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
 
 void SpreadsheetComponent::UnmergeSelection() {
     if (!CanUnmergeSelection()) return;
-    CommitEdit();
+    if (!CommitEdit()) return;
     if (CurrentSheet().UnmergeCells(Selection())) MarkChanged();
 }
 
 void SpreadsheetComponent::ApplyCellFormat(NumberFormat format, std::optional<CellBorderEdit> border) {
     if (!CanEditSelection()) return;
-    CommitEdit();
+    if (!CommitEdit()) return;
     auto& sheet = CurrentSheet();
     const bool date1904 = document_->spreadsheet->date1904;
     bool changed = false;
@@ -186,7 +186,7 @@ void SpreadsheetComponent::ApplyCellFormat(NumberFormat format, std::optional<Ce
 }
 
 void SpreadsheetComponent::ClearSelectedCell() {
-    if (EditCell(document_, active_sheet_id_, viewport_.selected, {}, report_error_, record_cell_edit_)) {
+    if (EditCell(document_, active_sheet_id_, viewport_.selected, {}, report_error_, record_cell_edit_).value_or(false)) {
         reveal_active_sheet_ = true;
     }
 }

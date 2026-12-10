@@ -28,8 +28,9 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
             const auto& sheet = spreadsheet_panes_[pane];
             const auto tab = sheet->SheetTabAt(x, y);
             const auto header = tab ? std::nullopt : sheet->AxisHeaderAt(x, y);
-            if (!tab && !header && !sheet->SelectContextCellAt(x, y)) continue;
-            SetActiveEditorPane(pane);
+            if (!sheet->Bounds().Contain(x, y)) continue;
+            if (!SetActiveEditorPane(pane)) return true;
+            if (!tab && !header && !sheet->SelectContextCellAt(x, y)) return sheet->IsEditing();
             if (find_panel_focus_) {
                 find_panel_focus_ = false;
                 find_replace_panel_->SetFocused(false);
@@ -39,7 +40,7 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
                 return true;
             }
             if (header) {
-                sheet->SelectAxisHeader(*header, false, true);
+                if (!sheet->SelectAxisHeader(*header, false, true)) return true;
                 OpenSpreadsheetAxisMenu(x, y, sheet, *sheet->AxisSelection());
                 return true;
             }
@@ -96,8 +97,7 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
     }
     if (pane == pane_count) return false;
 
-    if (pane != document_workspace_.ActiveEditorPaneIndex()) SetActiveEditorPane(pane);
-    else FocusEditor();
+    if (!SetActiveEditorPane(pane)) return true;
     if (find_panel_focus_) {
         find_panel_focus_ = false;
         find_replace_panel_->SetFocused(false);
@@ -160,7 +160,7 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
         auto& workbook = *document->spreadsheet;
         const auto index = workbook.FindSheet(sheet_id);
         if (!index) return;
-        CommitSpreadsheetEdits(document.get());
+        if (!CommitSpreadsheetEdits(document.get())) return;
         if (command == "copy") {
             copied_sheet_ = CopiedSheet{workbook.At(*index), workbook.date1904};
             return;
@@ -189,7 +189,7 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
                 auto& workbook = *document->spreadsheet;
                 const auto index = workbook.FindSheet(sheet_id);
                 if (!index) return;
-                CommitSpreadsheetEdits(document.get());
+                if (!CommitSpreadsheetEdits(document.get())) return;
                 if (workbook.DeleteSheet(*index)) refresh(document);
             });
             return;
@@ -216,7 +216,7 @@ void TextltApp::OpenSpreadsheetCellFormat() {
     const auto sheet = ActiveSpreadsheet();
     const auto document = ActiveSessionPtr();
     if (!sheet || !document || !sheet->CanEditSelection()) return;
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     SetActiveLayer(UiLayer::SpreadsheetCellFormat);
     spreadsheet_cell_format_.Open(sheet->SelectedCellFormat(), sheet->AddressLabel());
 }
@@ -229,7 +229,7 @@ void TextltApp::CloseSpreadsheetCellFormat() {
 void TextltApp::MergeSpreadsheetCells() {
     const auto sheet = ActiveSpreadsheet();
     if (!sheet || !sheet->CanMergeSelection()) return;
-    sheet->CommitEdit();
+    if (!sheet->CommitEdit()) return;
     auto merge = sheet->MergeSelectionTarget();
     if (sheet->MergeWouldDiscardValues()) {
         ConfirmSpreadsheetChange("Merge Cells",
@@ -273,7 +273,7 @@ void TextltApp::PresentSpreadsheetFill(SpreadsheetComponent::FillRequest request
 void TextltApp::UseSelectedCellAsFillAlphabet() {
     const auto sheet = ActiveSpreadsheet();
     if (!sheet || sheet->HasCellRange()) return;
-    sheet->CommitEdit();
+    if (!sheet->CommitEdit()) return;
     const auto alphabet = sheet->SelectedCellText();
     if (!IsValidCellFillAlphabet(alphabet)) {
         NotifyWarning("Use a cell containing 2 to 128 distinct characters in the desired order, with no spaces.");

@@ -234,7 +234,7 @@ void TextltApp::CloseCurrentFile() {
 
 
 void TextltApp::CloseAllOpenedFiles() {
-    CommitSpreadsheetEdits();
+    if (!CommitSpreadsheetEdits()) return;
     for (size_t index = 0; index < document_workspace_.SessionCount(); ++index) {
         const auto* document = document_workspace_.SessionAt(index);
         if (document && document->spreadsheet && document->is_dirty) {
@@ -257,7 +257,7 @@ void TextltApp::CloseAllOpenedFiles() {
 void TextltApp::RequestCloseOpenSession(size_t index) {
     const auto document = document_workspace_.SessionPtrAt(index);
     if (!document) return;
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
 
     if (document->is_dirty) {
         pending_close_session_ = document;
@@ -300,6 +300,8 @@ void TextltApp::RestoreOpenedSessions() {
 
 
 void TextltApp::ActivateOpenSession(size_t index) {
+    const auto current = ActiveSpreadsheet();
+    if (current && !current->Edits(document_workspace_.SessionAt(index)) && !current->CommitEdit()) return;
     if (!document_file_controller_.ActivateSession(index, VisibleEditorPaneCount())) {
         return;
     }

@@ -123,7 +123,7 @@ void TextltApp::RecalculateSpreadsheet() {
     auto& workbook = *document->spreadsheet;
     if (!workbook.IsManualCalculation()) return;
     CloseDropdown();
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     try {
         const auto [changed, circular] = workbook.Recalculate();
         if (changed && !document->read_only) {
@@ -168,7 +168,7 @@ void TextltApp::OpenPivotTable() {
         NotifyWarning("Pivot tables require a build with Formulon enabled.");
         return;
     }
-    component->CommitEdit();
+    if (!component->CommitEdit()) return;
     const auto editing = component->SelectedPivot();
     std::optional<PivotSettings> native_settings;
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
@@ -304,7 +304,7 @@ void TextltApp::RefreshPivotTable() {
     const auto component = ActiveSpreadsheet();
     if (!component || !component->CanRefreshPivot()) return;
     CloseDropdown();
-    component->CommitEdit();
+    if (!component->CommitEdit()) return;
     const auto index = component->SelectedPivot();
     if (!index) return;
     const auto document = component->BoundDocument();
@@ -342,10 +342,16 @@ void TextltApp::CloseSpreadsheetViewSettings() {
     FocusEditor();
 }
 
-void TextltApp::CommitSpreadsheetEdits(const DocumentSession* document) {
-    for (const auto& sheet : spreadsheet_panes_) {
-        if (sheet && (!document || sheet->Edits(document))) sheet->CommitEdit();
+bool TextltApp::CommitSpreadsheetEdits(const DocumentSession* document) {
+    for (size_t index = 0; index < spreadsheet_panes_.size(); ++index) {
+        const auto& sheet = spreadsheet_panes_[index];
+        if (sheet && (!document || sheet->Edits(document)) && !sheet->CommitEdit()) {
+            layout_controller_.ActivatePane(index);
+            if (ActiveLayer() == UiLayer::Main) CloseDropdown();
+            return false;
+        }
     }
+    return true;
 }
 
 size_t TextltApp::VisibleEditorPaneCount() const {
@@ -361,6 +367,7 @@ int TextltApp::EditorLayoutModeIndex() const {
 }
 
 void TextltApp::SetEditorLayoutMode(EditorLayoutMode mode) {
+    if (!CommitSpreadsheetEdits()) return;
     if (mode != EditorLayoutMode::TwoColumns) EndGitCompare();
     layout_controller_.SetMode(mode);
     BindEditorComponentsToWorkspace();
@@ -456,15 +463,22 @@ bool TextltApp::MainViewCanActivateEditorPane() const {
         !unsaved_changes_dialog_.IsOpen();
 }
 
-void TextltApp::SetActiveEditorPane(size_t pane_index) {
+bool TextltApp::SetActiveEditorPane(size_t pane_index) {
     if (editor_pane_components_.empty() || !layout_controller_.HasVisiblePane(pane_index)) {
-        return;
+        return false;
     }
 
-    if (pane_index != document_workspace_.ActiveEditorPaneIndex()) CommitSpreadsheetEdits();
+    const auto current = document_workspace_.ActiveEditorPaneIndex();
+    // Panes showing the same workbook keep independent drafts.
+    if (pane_index != current) {
+        const auto& sheet = spreadsheet_panes_[current];
+        if (sheet->BoundDocument() != spreadsheet_panes_[pane_index]->BoundDocument() && !sheet->CommitEdit()) {
+            return false;
+        }
+    }
     const bool editor_layer_is_active = ActiveLayer() == UiLayer::Main;
     if (!layout_controller_.ActivatePane(pane_index)) {
-        return;
+        return false;
     }
     BindEditorComponentsToWorkspace();
     sidebar_has_focus_ = false;
@@ -475,29 +489,26 @@ void TextltApp::SetActiveEditorPane(size_t pane_index) {
     }
     if (editor_layer_is_active) FocusActiveDocumentPane();
     UpdateFileMenuLabels();
+    return true;
 }
 
 void TextltApp::FocusNextEditorPane() {
-    CommitSpreadsheetEdits();
-    if (!layout_controller_.FocusNextPane()) {
+    const auto count = VisibleEditorPaneCount();
+    if (count <= 1) {
         active_action_ = "Only one editor pane is visible";
-        screen_.PostEvent(ftxui::Event::Custom);
-        return;
+    } else if (SetActiveEditorPane((layout_controller_.ActivePaneIndex() + 1) % count)) {
+        active_action_ = "Active pane: " + std::to_string(layout_controller_.ActivePaneIndex() + 1);
     }
-    SetActiveEditorPane(layout_controller_.ActivePaneIndex());
-    active_action_ = "Active pane: " + std::to_string(layout_controller_.ActivePaneIndex() + 1);
     screen_.PostEvent(ftxui::Event::Custom);
 }
 
 void TextltApp::FocusPreviousEditorPane() {
-    CommitSpreadsheetEdits();
-    if (!layout_controller_.FocusPreviousPane()) {
+    const auto count = VisibleEditorPaneCount();
+    if (count <= 1) {
         active_action_ = "Only one editor pane is visible";
-        screen_.PostEvent(ftxui::Event::Custom);
-        return;
+    } else if (SetActiveEditorPane((layout_controller_.ActivePaneIndex() + count - 1) % count)) {
+        active_action_ = "Active pane: " + std::to_string(layout_controller_.ActivePaneIndex() + 1);
     }
-    SetActiveEditorPane(layout_controller_.ActivePaneIndex());
-    active_action_ = "Active pane: " + std::to_string(layout_controller_.ActivePaneIndex() + 1);
     screen_.PostEvent(ftxui::Event::Custom);
 }
 
@@ -509,6 +520,7 @@ void TextltApp::EqualizeEditorPaneWidths() {
 
 void TextltApp::AssignSessionToEditorPane(size_t pane_index, size_t session_index) {
     if (pane_index >= editor_pane_components_.size() ||
+        !CommitSpreadsheetEdits() ||
         !document_workspace_.AssignSessionToPane(pane_index, session_index)) {
         return;
     }
@@ -525,6 +537,7 @@ void TextltApp::AssignSessionToEditorPane(size_t pane_index, size_t session_inde
 }
 
 void TextltApp::SplitActiveSessionToNextPane() {
+    if (!CommitSpreadsheetEdits()) return;
     if (document_workspace_.Empty()) {
         EnsureOneOpenSession();
     }

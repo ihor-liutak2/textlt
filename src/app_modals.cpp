@@ -651,6 +651,11 @@ bool TextltApp::OpenGitCompareDocuments(
         return false;
     }
 
+    if (!CommitSpreadsheetEdits()) {
+        error = "Resolve the pending cell edit before changing the editor layout.";
+        return false;
+    }
+
     auto make_git_doc = [](const std::string& title, const std::string& content) {
         const size_t revision_separator = title.find(" @ ");
         const std::string source_path = revision_separator == std::string::npos
@@ -1078,7 +1083,7 @@ void TextltApp::CancelUnsavedChanges() {
 
 
 void TextltApp::RequestExit() {
-    CommitSpreadsheetEdits();
+    if (!CommitSpreadsheetEdits()) return;
     for (const auto& document : document_workspace_.OpenSessions()) {
         if (document && document->spreadsheet && document->is_dirty &&
             std::find(acknowledged_exit_spreadsheets_.begin(),

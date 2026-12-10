@@ -134,7 +134,7 @@ Element SpreadsheetComponent::RenderSheetTabs() {
 }
 
 void SpreadsheetComponent::SelectSheet(size_t index) {
-    CommitEdit();
+    if (!CommitEdit()) return;
     scrollbar_drag_.reset();
     resize_drag_.reset();
     selection_drag_.reset();
@@ -162,7 +162,7 @@ bool SpreadsheetComponent::HandleSheetTabs(int x, int y) {
     if (!sheet_tabs_box_.Contain(x, y)) return false;
     auto& session = *document_->spreadsheet;
     if (add_sheet_box_.Contain(x, y) && !document_->read_only) {
-        CommitEdit();
+        if (!CommitEdit()) return true;
         const size_t added = session.AddSheet();
         if (SyncWorkbook(*document_, report_error_)) SelectSheet(added);
     } else if (previous_sheet_box_.Contain(x, y) && visible_sheet_tabs_ > 0 && first_sheet_tab_ > 0) {

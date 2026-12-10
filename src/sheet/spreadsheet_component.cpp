@@ -38,7 +38,7 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
         }
         return;
     }
-    CommitEdit();
+    if (!CommitEdit()) return;
     scrollbar_drag_.reset();
     resize_drag_.reset();
     selection_drag_.reset();
@@ -132,9 +132,9 @@ void SpreadsheetComponent::BeginEdit() {
     axis_selection_.reset();
     viewport_.anchor = viewport_.selected;
     viewport_.follow_selection = true;
-    draft_ = SelectedCellText();
-    original_ = draft_;
     draft_address_ = CurrentSheet().ContentAddress(viewport_.selected);
+    original_ = CurrentSheet().CellAt(draft_address_);
+    draft_ = original_.formula.empty() ? original_.text : original_.formula;
     cursor_ = static_cast<int>(std::min(draft_.size(), static_cast<size_t>(std::numeric_limits<int>::max())));
     editing_ = true;
     input_->TakeFocus();
@@ -185,17 +185,21 @@ CellRange SpreadsheetComponent::EndFormulaRangePick() {
     return range;
 }
 
-bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t id,
+std::optional<bool> SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t id,
     CellAddress address, std::string text, const std::function<void(std::string)>& report_error,
     const RecordCellEdit& record) {
-    if (!document || document->read_only || !document->spreadsheet) return false;
+    const auto unavailable = [&]() -> std::optional<bool> {
+        if (report_error) report_error("The cell is no longer editable.");
+        return std::nullopt;
+    };
+    if (!document || document->read_only || !document->spreadsheet) return unavailable();
     auto& book = *document->spreadsheet;
     const auto index = book.FindSheet(id);
-    if (!index) return false;
+    if (!index) return unavailable();
     auto& sheet = book.At(*index);
     address = sheet.ContentAddress(address);
     const CellRange cell(address, address);
-    if (book.HasPivotOutput(id, cell)) return false;
+    if (!sheet.CanEditCell(address) || book.HasPivotOutput(id, cell)) return unavailable();
     const auto previous = sheet.CellAt(address);
     const bool sheet_was_dirty = sheet.dirty;
     const bool document_was_dirty = document->is_dirty;
@@ -203,7 +207,7 @@ bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& docu
     if (!SyncWorkbook(*document, report_error)) {
         book.At(*index).LoadCell(address, previous);
         book.At(*index).dirty = sheet_was_dirty;
-        return false;
+        return std::nullopt;
     }
     auto& updated = book.At(*index);
     const auto& current = updated.CellAt(address);
@@ -218,15 +222,35 @@ bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& docu
     return true;
 }
 
-void SpreadsheetComponent::CommitEdit() {
-    if (!editing_ || formula_range_pick_) return;
-    editing_ = false;
-    if (draft_ != original_ && EditCell(document_, active_sheet_id_, draft_address_, draft_, report_error_,
-        record_cell_edit_)) {
-        if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
+bool SpreadsheetComponent::CommitEdit() {
+    if (!editing_) return true;
+    if (formula_range_pick_) return false;
+
+    const auto& original_text = original_.formula.empty() ? original_.text : original_.formula;
+    if (draft_ != original_text) {
+        const auto& workbook = *document_->spreadsheet;
+        const auto index = workbook.FindSheet(active_sheet_id_);
+        if (!index || !(workbook.At(*index).ContentAddress(viewport_.selected) == draft_address_) ||
+            !(workbook.At(*index).CellAt(draft_address_) == original_)) {
+            if (report_error_) {
+                report_error_(CellLabel(draft_address_) +
+                    " changed while you were editing. Press Esc to discard the draft.");
+            }
+            input_->TakeFocus();
+            return false;
+        }
+        const auto changed = EditCell(document_, active_sheet_id_, draft_address_, draft_, report_error_,
+            record_cell_edit_);
+        if (!changed.has_value()) {
+            input_->TakeFocus();
+            return false;
+        }
+        if (*changed && active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
             reveal_active_sheet_ = true;
         }
     }
+    editing_ = false;
+    return true;
 }
 
 bool SpreadsheetComponent::OnEvent(Event event) {
@@ -243,7 +267,7 @@ bool SpreadsheetComponent::OnEvent(Event event) {
             return true;
         }
         if (event == Event::Return || event == Event::Tab || event == Event::TabReverse) {
-            CommitEdit();
+            if (!CommitEdit()) return true;
             MoveSelection(event == Event::Return ? 1 : 0,
                 event == Event::Tab ? 1 : event == Event::TabReverse ? -1 : 0);
             return true;

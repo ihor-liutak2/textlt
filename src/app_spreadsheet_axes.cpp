@@ -83,7 +83,7 @@ void TextltApp::OpenSpreadsheetAxisMenu(int x, int y, const std::shared_ptr<Spre
 
 void TextltApp::CopySpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t id,
     SheetAxisRange range, bool cut) {
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     const auto& book = *document->spreadsheet;
     const auto index = book.FindSheet(id);
     if (!index || !range.Valid() || (cut && (document->read_only || !book.CanEditAxis(id, range, SheetAxisEdit::Replace)))) return;
@@ -112,7 +112,7 @@ void TextltApp::CopySpreadsheetCell(bool cut) {
         return;
     }
     if (cut && !pane->CanEditSelection()) return;
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     const bool single = !pane->HasCellRange();
     if (single && pane->SelectedCellText().find_first_of("\t\r\n") == std::string::npos) {
         if (!clipboard_controller_.WriteText(pane->SelectedCellText())) {
@@ -189,7 +189,7 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
         return;
     }
     const bool editing = pane->IsEditing() && paste_plain_text_as_draft;
-    if (!editing) CommitSpreadsheetEdits(document.get());
+    if (!editing && !CommitSpreadsheetEdits(document.get())) return;
     const auto index = document->spreadsheet->FindSheet(id);
     if (!index) return;
     const auto start = pane->SelectedAddress();
@@ -222,7 +222,7 @@ void TextltApp::PasteSpreadsheetCell(std::optional<std::string> supplied, bool p
             } else if (plain) {
                 single_cell(std::move(*text));
             } else {
-                CommitSpreadsheetEdits(document.get());
+                if (!CommitSpreadsheetEdits(document.get())) return;
                 const auto parsed = CsvCodec::DecodeClipboardTsv(*text);
                 if (!parsed.RowCount() || !parsed.ColumnCount()) {
                     throw std::runtime_error("Clipboard has no cells.");
@@ -290,7 +290,7 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
             if (generation != axis_clipboard_generation_) return;
             const auto target = destination.lock();
             if (!target || !target->spreadsheet || target->read_only) return;
-            CommitSpreadsheetEdits(target.get());
+            if (!CommitSpreadsheetEdits(target.get())) return;
             auto& book = *target->spreadsheet;
             const auto index = book.FindSheet(id);
             if (!index) return;
@@ -330,7 +330,7 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
                 if (!origin || origin->read_only || !origin->spreadsheet) {
                     throw std::runtime_error("The cut source is unavailable. Copy the cells again.");
                 }
-                CommitSpreadsheetEdits(origin.get());
+                if (!CommitSpreadsheetEdits(origin.get())) return;
                 auto& source_book = *origin->spreadsheet;
                 const auto source_index = source_book.FindSheet(payload->sheet);
                 if (!source_index || !source_book.CanEditAxis(payload->sheet, payload->range, SheetAxisEdit::Replace) ||
@@ -383,7 +383,7 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
 void TextltApp::EditSpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t id,
     SheetAxisRange range, SheetAxisEdit edit) {
     if (document->read_only || !document->spreadsheet) return;
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     auto& book = *document->spreadsheet;
     const auto index = book.FindSheet(id);
     if (!index || !book.CanEditAxis(id, range, edit)) {
@@ -433,7 +433,7 @@ void TextltApp::SortSpreadsheet(std::optional<bool> descending) {
         NotifyWarning("Select the full range of cells you want to sort.");
         return;
     }
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     const uint64_t id = pane->ActiveSheetId();
     const SheetSortKey key{pane->SelectedAddress().column, descending.value_or(false)};
     if (!descending.has_value()) {
@@ -690,7 +690,7 @@ void TextltApp::UndoSpreadsheetEdit(bool redo) {
     if (!pane) return;
     const auto active = pane->BoundDocument();
     if (active->read_only) return;
-    CommitSpreadsheetEdits(active.get());
+    if (!CommitSpreadsheetEdits(active.get())) return;
     auto& from = redo ? spreadsheet_redo_ : spreadsheet_undo_;
     auto& to = redo ? spreadsheet_undo_ : spreadsheet_redo_;
     const auto involves_active = [&](const auto& entry) {

@@ -26,7 +26,10 @@ namespace textlt {
 bool TextltApp::SaveFile(const std::shared_ptr<DocumentSession>& document,
     const std::filesystem::path& path, std::string& error) {
     try {
-        if (document) CommitSpreadsheetEdits(document.get());
+        if (document && !CommitSpreadsheetEdits(document.get())) {
+            error = "Resolve the pending cell edit before saving.";
+            return false;
+        }
         if (!document_file_controller_.SaveSessionAs(document, path, error)) {
             throw std::runtime_error(error);
         }
@@ -45,7 +48,10 @@ bool TextltApp::SaveFile(const std::shared_ptr<DocumentSession>& document,
 
 bool TextltApp::OpenFile(const std::string& path, std::string& error, FileOpenMode mode) {
     try {
-        CommitSpreadsheetEdits();
+        if (!CommitSpreadsheetEdits()) {
+            error = "Resolve the pending cell edit before opening another file.";
+            return false;
+        }
         if (!document_file_controller_.OpenSession(PathFromUtf8(path), error, mode)) {
             throw std::runtime_error(error);
         }
@@ -258,7 +264,7 @@ void TextltApp::DeleteSidebarItem() {
 
 void TextltApp::SaveCurrentFile() {
     const auto document = document_workspace_.ActiveSessionPtr();
-    if (document) CommitSpreadsheetEdits(document.get());
+    if (document && !CommitSpreadsheetEdits(document.get())) return;
     const DocumentSession* session = document_workspace_.ActiveSession();
     if (!document || DocumentWorkspace::IsMemoryOnlySession(session) ||
         (session->spreadsheet && !FileManager::IsXlsxPath(session->path) && !FileManager::CanSaveCsv(*session))) {
@@ -284,7 +290,7 @@ void TextltApp::OpenSheetCsvExport() {
     if (!pane) return;
     CloseDropdown();
     const auto document = pane->BoundDocument();
-    CommitSpreadsheetEdits(document.get());
+    if (!CommitSpreadsheetEdits(document.get())) return;
     const auto sheet = pane->ActiveSheetId();
     const auto index = document->spreadsheet->FindSheet(sheet);
     if (!index) return;
@@ -305,7 +311,7 @@ void TextltApp::OpenSheetCsvExport() {
 
 
 void TextltApp::SaveAllOpenedFiles() {
-    CommitSpreadsheetEdits();
+    if (!CommitSpreadsheetEdits()) return;
     const auto result = document_file_controller_.SaveAllDirtySessions();
 
     git_manager_.Invalidate();

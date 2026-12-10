@@ -420,7 +420,7 @@ TextltApp::TextltApp()
           [this] { screen_.PostEvent(ftxui::Event::Custom); },
           {
               [this](const std::filesystem::path& root) {
-                  CommitSpreadsheetEdits();
+                  if (!CommitSpreadsheetEdits()) return std::string("Pending cell edit");
                   return document_file_controller_.UnsavedDocumentUnder(root);
               },
               [this](const std::filesystem::path& root) {

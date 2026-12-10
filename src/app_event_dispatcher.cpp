@@ -164,7 +164,7 @@ bool AppEventDispatcher::HandleEditorPaneEvent(size_t pane_index, ftxui::Event e
             app_.MainViewCanActivateEditorPane() && !app_.sidebar_has_focus_) {
             auto sheet = app_.spreadsheet_panes_[pane_index];
             if (sheet->Bounds().Contain(event.mouse().x, event.mouse().y)) {
-                if (IsPrimaryMousePress(event)) app_.SetActiveEditorPane(pane_index);
+                if (IsPrimaryMousePress(event) && !app_.SetActiveEditorPane(pane_index)) return true;
                 return sheet->OnEvent(event);
             }
         }
@@ -209,7 +209,7 @@ bool AppEventDispatcher::HandleEditorPaneEvent(size_t pane_index, ftxui::Event e
         !app_.sidebar_has_focus_) {
         const EditorViewport* viewport = app_.document_workspace_.PaneViewport(pane_index);
         if (!viewport || !viewport->box.Contain(event.mouse().x, event.mouse().y)) return false;
-        app_.SetActiveEditorPane(pane_index);
+        if (!app_.SetActiveEditorPane(pane_index)) return true;
         auto editor = std::static_pointer_cast<EditorComponent>(app_.editor_pane_components_[pane_index]);
         if (editor) {
             editor->TakeFocus();

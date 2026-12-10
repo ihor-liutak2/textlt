@@ -54,7 +54,7 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
     auto capture = CaptureMouse(event);
     if (!capture) return false;
 
-    CommitEdit();
+    if (!CommitEdit()) return true;
     viewport_.follow_selection = false;
     const int initial = column ? sheet.column_widths.At(span->index) : sheet.row_heights.At(span->index);
     resize_drag_ = ResizeDrag{column, span->index, column ? mouse.x : mouse.y, initial,
@@ -87,7 +87,7 @@ bool SpreadsheetComponent::HandleScrollbarMouse(const Event& event) {
         !bar.box.Contain(mouse.x, mouse.y)) return false;
     if (metrics.Travel() <= 0 || metrics.max_offset == 0) return true;
 
-    CommitEdit();
+    if (!formula_range_pick_ && !CommitEdit()) return true;
     viewport_.follow_selection = false;
     const int relative = position - metrics.thumb_start;
     if (relative >= 0 && relative < metrics.thumb_length) {
@@ -112,7 +112,7 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
     const bool vertical_wheel = mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelDown;
     const bool horizontal_wheel = mouse.button == Mouse::WheelLeft || mouse.button == Mouse::WheelRight;
     if (vertical_wheel || horizontal_wheel) {
-        CommitEdit();
+        if (!formula_range_pick_ && !CommitEdit()) return true;
         auto& offset = horizontal_wheel || mouse.shift ? viewport_.first_column : viewport_.first_row;
         offset = Shift(offset, mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelLeft ? -3 : 3);
         viewport_.follow_selection = false;
@@ -203,7 +203,7 @@ bool SpreadsheetComponent::SelectGridPosition(int x, int y, bool context_menu) {
     const bool column_header = y == grid_box_.y_min && column != grid_columns_.end();
     if (!column_header && row == grid_rows_.end()) return false;
 
-    CommitEdit();
+    if (!CommitEdit()) return false;
     axis_selection_.reset();
     auto address = viewport_.selected;
     if (row != grid_rows_.end()) address.row = row->index;
@@ -227,11 +227,11 @@ std::optional<SheetAxisRange> SpreadsheetComponent::AxisHeaderAt(int x, int y) c
     return {};
 }
 
-void SpreadsheetComponent::SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection) {
-    CommitEdit();
+bool SpreadsheetComponent::SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection) {
+    if (!CommitEdit()) return false;
     const bool same_axis = axis_selection_ && header.axis == axis_selection_->axis;
     if (same_axis && keep_selection && header.first >= axis_selection_->first &&
-        header.first < axis_selection_->first + axis_selection_->count) return;
+        header.first < axis_selection_->first + axis_selection_->count) return true;
     if (!extend) axis_anchor_ = header.first;
     else if (!same_axis) axis_anchor_ = header.Position(viewport_.selected);
     const auto first = std::min(axis_anchor_, header.first);
@@ -240,6 +240,7 @@ void SpreadsheetComponent::SelectAxisHeader(SheetAxisRange header, bool extend, 
     viewport_.anchor = viewport_.selected;
     viewport_.follow_selection = true;
     CurrentSheet().cursor = viewport_.selected;
+    return true;
 }
 
 void SpreadsheetComponent::UpdateAfterAxisEdit() {

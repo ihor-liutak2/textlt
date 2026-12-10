@@ -267,7 +267,7 @@ private:
     std::shared_ptr<EditorComponent> ActiveEditor() const;
     std::shared_ptr<SpreadsheetComponent> ActiveSpreadsheet() const;
     void FocusActiveDocumentPane();
-    void CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
+    bool CommitSpreadsheetEdits(const DocumentSession* document = nullptr);
     void OpenSpreadsheetAxisMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         SheetAxisRange range);
     void CopySpreadsheetAxis(const std::shared_ptr<DocumentSession>& document, uint64_t sheet,
@@ -310,7 +310,7 @@ private:
     std::string EditorLayoutModeLabel(EditorLayoutMode mode) const;
     int EditorLayoutModeIndex() const;
     void SetEditorLayoutMode(EditorLayoutMode mode);
-    void SetActiveEditorPane(size_t pane_index);
+    bool SetActiveEditorPane(size_t pane_index);
     void FocusNextEditorPane();
     void FocusPreviousEditorPane();
     void EqualizeEditorPaneWidths();
