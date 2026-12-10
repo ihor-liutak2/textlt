@@ -46,12 +46,18 @@ bool ClipboardController::IsPasteEvent(const ftxui::Event& event) {
         input[kPasteEvent.size()] == '\0';
 }
 
-std::optional<std::string> ClipboardController::PastedText(
-    const ftxui::Event& event, bool multiline) {
+std::optional<std::string_view> ClipboardController::RawPastedText(const ftxui::Event& event) {
     if (!IsPasteEvent(event)) {
         return std::nullopt;
     }
-    return NormalizeText(std::string_view(event.input()).substr(kPasteEvent.size() + 1), multiline);
+    return std::string_view(event.input()).substr(kPasteEvent.size() + 1);
+}
+
+std::optional<std::string> ClipboardController::PastedText(
+    const ftxui::Event& event, bool multiline) {
+    const auto text = RawPastedText(event);
+    if (!text) return std::nullopt;
+    return NormalizeText(*text, multiline);
 }
 
 ftxui::Component ClipboardController::WithPaste(ftxui::Component input, bool multiline) {

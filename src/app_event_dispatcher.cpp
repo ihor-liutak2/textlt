@@ -377,18 +377,15 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
         if (!app_.open_files_bar_.IsFileListOpen() && app_.open_files_bar_.OnEvent(event)) {
             return true;
         }
-        if (const auto text = ClipboardController::PastedText(event)) {
+        if (const auto text = ClipboardController::RawPastedText(event)) {
             if (!app_.find_panel_focus_) {
                 app_.FocusEditor();
-                if (auto sheet = app_.ActiveSpreadsheet()) {
-                    if (const auto headers = sheet->AxisSelection()) {
-                        app_.PasteSpreadsheetAxis(sheet->BoundDocument(), sheet->ActiveSheetId(), *headers, *text);
-                    } else {
-                        sheet->PasteText(*text);
-                    }
+                if (app_.ActiveSpreadsheet()) {
+                    app_.PasteSpreadsheetCell(std::string(*text), true);
                 } else {
                     auto editor = std::static_pointer_cast<EditorComponent>(app_.text_editor_);
-                    app_.active_action_ = ClipboardController::PasteIntoEditor(*editor, *text).message;
+                    app_.active_action_ = ClipboardController::PasteIntoEditor(
+                        *editor, ClipboardController::NormalizeText(*text)).message;
                 }
             }
             return true;

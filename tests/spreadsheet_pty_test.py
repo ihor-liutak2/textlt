@@ -721,6 +721,85 @@ def run_ranges(binary):
         assert read_xlsx(xlsx_path)["Sheet 1"]["B2"] == ("n", "510")
 
 
+def run_range_clipboard(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-clipboard-") as directory:
+        root = Path(directory)
+        path = root / "clipboard.csv"
+        original = [
+            ["tab\tinside", 'quote "inside"', "", "keep 1"],
+            ["line\r\nbreak", "=literal", "", "keep 2"],
+            ["target", "replace", "clear", "keep 3"],
+            ["other", "replace", "clear", "keep 4"],
+        ]
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream).writerows(original)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor",
+                   TEXTLT_TERMINAL_CLIPBOARD="1")
+        shift_right, shift_down = (f"{ESC}[1;2{key}" for key in "CB")
+        tsv = '"tab\tinside"\t"quote ""inside"""\t\n"line\r\nbreak"\t=literal\t'
+        pasted = original[0][:3] + ["keep 3"], original[1][:3] + ["keep 4"]
+        after_cut = [["", "", "", "keep 1"], ["", "", "", "keep 2"], *pasted]
+
+        def saved_rows():
+            with path.open(encoding="utf-8", newline="") as stream:
+                return list(csv.reader(stream))
+
+        with Terminal(binary, root, path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", path.name)
+            term.wait_for("clipboard.csv | CSV")
+            column_a, header_y = term.position(" A ")
+            a1 = column_a + 1, header_y + 2
+            destination = term.position("target")
+            term.click_at(a1)
+            term.send(shift_right * 2 + shift_down)
+            term.position("A1:C2")
+            assert base64.b64encode(tsv.encode()) in choose_cell_action(term, a1, "Copy")
+
+            assert b"52;c;?" in choose_cell_action(term, destination, "Paste")
+            terminal_clipboard_reply(term, tsv)
+            term.wait_for("clipboard.csv * | CSV")
+            term.send("\x13")
+            assert saved_rows() == [*original[:2], *pasted]
+
+            term.click_at(a1)
+            term.send(shift_right * 2 + shift_down)
+            assert base64.b64encode(tsv.encode()) in term.send("\x18")
+            term.wait_for("clipboard.csv * | CSV")
+            term.send("\x13")
+            assert saved_rows() == after_cut
+
+            term.click_at(a1)
+            term.send(f"{ESC}[200~partial\t=1+{ESC}[201~")
+            term.wait_for("Write formula:")
+            assert all("partial" not in row for row in term.rows)
+            term.send("\x13")
+            assert saved_rows() == after_cut
+
+            external = 'new\t"tab\tagain"\t\r\n"line\r\nbreak"\t"say ""yes"""\t'
+            term.send(f"{ESC}[200~{external}{ESC}[201~")
+            term.wait_for("clipboard.csv * | CSV")
+            term.send("\x13")
+            assert saved_rows() == [
+                ["new", "tab\tagain", "", "keep 1"],
+                ["line\r\nbreak", 'say "yes"', "", "keep 2"],
+                *pasted,
+            ]
+            term.send("\x1a")
+            term.wait_for("clipboard.csv * | CSV")
+            term.send("\x13")
+            assert saved_rows() == after_cut
+
+            term.click_at(a1)
+            assert b"52;c;?" in term.send("\x16")
+            term.send(f"{ESC}[C")
+            terminal_clipboard_reply(term, "unexpected\tchange")
+            term.send("\x13")
+            assert saved_rows() == after_cut
+
+
 def run_merge(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-sheet-merge-") as directory:
         root = Path(directory)
@@ -1034,6 +1113,7 @@ if __name__ == "__main__":
     if sys.argv[2:] == ["ranges"]:
         run_ranges(binary)
         run_merge(binary)
+        run_range_clipboard(binary)
     elif sys.argv[2:] == ["fill"]:
         run_fill(binary)
     elif sys.argv[2:] == ["tabs"]:

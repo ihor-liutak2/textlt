@@ -205,6 +205,8 @@ public:
     bool LoadMergedRange(const CellRange& range);
     void LoadCell(CellAddress address, Cell cell);
     SheetCells CopyAxisCells(SheetAxisRange range) const;
+    SheetCells CellsIn(const CellRange& range) const;
+    uint64_t AxisRevision() const { return axis_revision_; }
     std::optional<SheetSortOrder> GetSortOrder(const CellRange& data, const SheetSortOptions& options, bool date1904) const;
     bool ApplySortOrder(const SheetSortOrder& order, bool undo);
     void ReplaceCells(const CellRange& range, const SheetCells& cells);
@@ -232,7 +234,6 @@ public:
 private:
     friend class SpreadsheetSession;
     void UpdateCellExtents();
-    SheetCells CellsIn(const CellRange& range) const;
     uint64_t id_ = 0;
     uint64_t axis_revision_ = 0;
     std::map<CellAddress, Cell> cells_;

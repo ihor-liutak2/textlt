@@ -471,7 +471,8 @@ bool TextltApp::HandleGlobalEvent(ftxui::Event event) {
         return true;
     }
     if (MatchesPasteShortcut(event)) {
-        clipboard_controller_.ReadText(deliver);
+        if (documents && ActiveSpreadsheet()) PasteSpreadsheetCell({}, true);
+        else clipboard_controller_.ReadText(deliver);
         return true;
     }
     return !documents && app_event_dispatcher_.Handle(std::move(event));

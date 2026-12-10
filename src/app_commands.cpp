@@ -464,17 +464,15 @@ bool TextltApp::RunCommand(const std::string& command_id) {
                 UndoSpreadsheetAxis(command_id == "edit.redo");
                 return true;
             }
-            if (sheet->AxisSelection()) {
-                if (command_id == "edit.copy" || command_id == "edit.cut") {
-                    CloseDropdown();
-                    CopySpreadsheetCell(command_id == "edit.cut");
-                    return true;
-                }
-                if (command_id == "edit.paste") {
-                    CloseDropdown();
-                    PasteSpreadsheetCell();
-                    return true;
-                }
+            if (command_id == "edit.copy" || command_id == "edit.cut") {
+                CloseDropdown();
+                CopySpreadsheetCell(command_id == "edit.cut");
+                return true;
+            }
+            if (command_id == "edit.paste") {
+                CloseDropdown();
+                PasteSpreadsheetCell({}, true);
+                return true;
             }
         }
     }

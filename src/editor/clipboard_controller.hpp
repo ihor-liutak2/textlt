@@ -39,6 +39,7 @@ public:
     static ftxui::Event PasteEvent(std::string text);
     static bool IsPasteEvent(const ftxui::Event& event);
     static std::optional<std::string> PastedText(const ftxui::Event& event, bool multiline = true);
+    static std::optional<std::string_view> RawPastedText(const ftxui::Event& event);
     static std::string NormalizeText(std::string_view text, bool multiline = true);
     static ftxui::Component WithPaste(ftxui::Component input, bool multiline);
     static ftxui::Component MakeInput(

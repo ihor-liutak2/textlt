@@ -46,16 +46,16 @@ bool TextltApp::OpenEditorContextMenu(int x, int y) {
             using State = SpreadsheetComponent::SelectionState;
             const bool editable = sheet->CanEditSelection();
             const bool range = sheet->HasCellRange();
-            const bool has_text = !range && !sheet->SelectedCellText().empty();
+            const bool can_copy = range || !sheet->SelectedCellText().empty();
             const auto border = [&](const char* command, const char* label, CellSide side) {
                 return ContextMenuComponent::Item{command,
                     (sheet->SelectionBorderHidden(side) ? "Show " : "Hide ") + std::string(label),
                     sheet->CanEditSelectionBorder(side)};
             };
             std::vector<ContextMenuComponent::Item> items{
-                {"sheet.cut", "Cut", editable && has_text},
-                {"sheet.copy", "Copy", has_text},
-                {"sheet.paste", "Paste", editable && !range},
+                {"sheet.cut", "Cut", editable && can_copy},
+                {"sheet.copy", "Copy", can_copy},
+                {"sheet.paste", "Paste", editable || (range && !sheet->BoundDocument()->read_only)},
                 {},
                 {"sheet.format_cell", "Format Cell...", editable},
             };
@@ -322,45 +322,6 @@ bool TextltApp::HandleSpreadsheetConfirmationEvent(ftxui::Event event) {
         if (confirm && apply) apply();
     }
     return true;
-}
-
-void TextltApp::CopySpreadsheetCell(bool cut) {
-    const auto sheet = ActiveSpreadsheet();
-    const auto document = ActiveSessionPtr();
-    if (!sheet || !document) return;
-    if (const auto headers = sheet->AxisSelection()) {
-        CopySpreadsheetAxis(document, sheet->ActiveSheetId(), *headers, cut);
-        return;
-    }
-    if (sheet->HasCellRange() || (cut && !sheet->CanEditSelection())) return;
-    CommitSpreadsheetEdits(document.get());
-    if (!clipboard_controller_.WriteText(sheet->SelectedCellText())) {
-        NotifyError(ClipboardController::kWriteFailed);
-        return;
-    }
-    axis_clipboard_.reset();
-    ++axis_clipboard_generation_;
-    if (cut) sheet->ClearSelectedCell();
-}
-
-void TextltApp::PasteSpreadsheetCell() {
-    const auto sheet = ActiveSpreadsheet();
-    const auto document = ActiveSessionPtr();
-    if (!sheet || !document) return;
-    if (const auto headers = sheet->AxisSelection()) {
-        PasteSpreadsheetAxis(document, sheet->ActiveSheetId(), *headers);
-        return;
-    }
-    if (sheet->HasCellRange() || !sheet->CanEditSelection()) return;
-    CommitSpreadsheetEdits(document.get());
-    clipboard_controller_.ReadText([this, paste = sheet->CellPasteTarget()](std::optional<std::string> text) {
-        if (text && !text->empty()) {
-            paste(std::move(*text));
-        } else {
-            active_action_ = text ? "Clipboard has no text." : "Could not read the clipboard.";
-        }
-        screen_.PostEvent(ftxui::Event::Custom);
-    });
 }
 
 void TextltApp::CommandEditChangeCase(transform::CaseMode mode) {

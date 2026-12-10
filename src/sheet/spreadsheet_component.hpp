@@ -51,6 +51,7 @@ public:
     void BeginFormulaRangePick();
     CellRange EndFormulaRangePick();
     void PasteText(std::string text);
+    bool IsEditing() const { return editing_; }
     bool SelectContextCellAt(int x, int y);
     std::optional<SheetAxisRange> AxisHeaderAt(int x, int y) const;
     void SelectAxisHeader(SheetAxisRange header, bool extend, bool keep_selection);

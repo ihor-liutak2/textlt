@@ -305,7 +305,7 @@ private:
     bool HandleSpreadsheetConfirmationEvent(ftxui::Event event);
     ftxui::Element RenderSpreadsheetConfirmation();
     void CopySpreadsheetCell(bool cut);
-    void PasteSpreadsheetCell();
+    void PasteSpreadsheetCell(std::optional<std::string> supplied = {}, bool paste_plain_text_as_draft = false);
     size_t VisibleEditorPaneCount() const;
     std::string EditorLayoutModeLabel(EditorLayoutMode mode) const;
     int EditorLayoutModeIndex() const;
@@ -699,10 +699,15 @@ private:
         std::variant<AxisSnapshot, SheetSortOrder, FormulaChange> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
+    struct CellClipboard {
+        std::string text;
+        SheetCells cells;
+    };
     void RememberSpreadsheetEdit(AxisTransaction transaction);
     void CommitAxisTransaction(AxisTransaction transaction);
     bool ApplyAxisTransaction(AxisTransaction& transaction, bool undo);
     std::optional<AxisClipboard> axis_clipboard_;
+    std::optional<CellClipboard> cell_clipboard_;
     uint64_t axis_clipboard_generation_ = 0;
     std::vector<AxisTransaction> axis_undo_;
     std::vector<AxisTransaction> axis_redo_;
