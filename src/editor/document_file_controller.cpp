@@ -14,6 +14,9 @@
 #include "json_utils.hpp"
 #include "path_utils.hpp"
 #include "sheet/pivot_calculation.hpp"
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+#include "sheet/formulon_workbook.hpp"
+#endif
 #include "windows_environment_path.hpp"
 
 namespace textlt {
@@ -90,7 +93,15 @@ void ReadRangesDraft(const Json& item, const char* key, LoadRange load) {
     }
 }
 
-Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
+Json WorkbookDraftToJson(SpreadsheetSession& workbook) {
+    if (SpreadsheetSession::NativeAvailable()) {
+        Json cursors = Json::array();
+        for (size_t index = 0; index < workbook.SheetCount(); ++index) {
+            const auto cursor = workbook.At(index).cursor;
+            cursors.push_back({cursor.row, cursor.column});
+        }
+        return {{"xlsx", workbook.SaveXlsx()}, {"cursors", std::move(cursors)}};
+    }
     Json sheets = Json::array();
     for (size_t index = 0; index < workbook.SheetCount(); ++index) {
         const auto& sheet = workbook.At(index);
@@ -115,27 +126,29 @@ Json WorkbookDraftToJson(const SpreadsheetSession& workbook) {
         if (!sheet.MergedRanges().empty()) item["merged_ranges"] = RangesDraftToJson(sheet.MergedRanges());
         sheets.push_back(std::move(item));
     }
-    if (workbook.pivots.empty() && !workbook.date1904) return sheets;
-    Json pivots = Json::array();
-    for (const auto& pivot : workbook.pivots) {
-        const auto source = workbook.FindSheet(pivot.source_sheet);
-        const auto output = workbook.FindSheet(pivot.output_sheet);
-        if (!source || !output) continue;
-        Json item = {{"name", pivot.name}, {"source", *source}, {"output", *output},
-            {"source_range", PivotRangeLabel(pivot.source)}, {"output_range", PivotRangeLabel(pivot.output)},
-            {"values", pivot.fields.values}, {"summary", static_cast<unsigned>(pivot.fields.summary)}};
-        if (pivot.fields.rows) item["rows"] = *pivot.fields.rows;
-        if (pivot.fields.columns) item["columns"] = *pivot.fields.columns;
-        if (pivot.fields.filter) item["filter"] = *pivot.fields.filter;
-        if (pivot.fields.filter_item) item["filter_item"] = *pivot.fields.filter_item;
-        if (!pivot.fields.row_grand_totals) item["row_grand_totals"] = false;
-        if (!pivot.fields.column_grand_totals) item["column_grand_totals"] = false;
-        pivots.push_back(std::move(item));
-    }
-    return Json{{"sheets", std::move(sheets)}, {"pivots", std::move(pivots)}, {"date1904", workbook.date1904}};
+    return sheets;
 }
 
 std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
+    if (value.is_object()) {
+        const auto bytes = value.find("xlsx");
+        if (bytes != value.end()) {
+            try {
+                auto workbook = SpreadsheetSession::LoadXlsx(bytes->get<std::vector<uint8_t>>());
+                const auto cursors = value.find("cursors");
+                if (cursors != value.end() && cursors->is_array()) {
+                    for (size_t i = 0; i < std::min(cursors->size(), workbook.SheetCount()); ++i) {
+                        const auto& cell = cursors->at(i);
+                        workbook.At(i).cursor = {std::min(cell.at(0).get<size_t>(), Sheet::kMaxRows - 1),
+                            std::min(cell.at(1).get<size_t>(), Sheet::kMaxColumns - 1)};
+                    }
+                }
+                return workbook;
+            } catch (const std::exception&) {
+                return std::nullopt;
+            }
+        }
+    }
     const auto saved_sheets = value.find("sheets");
     const auto& sheet_values = saved_sheets == value.end() ? value : *saved_sheets;
     if (!sheet_values.is_array()) return std::nullopt;
@@ -187,33 +200,51 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
     SpreadsheetSession workbook(std::move(sheets));
     if (!value.is_object()) return workbook;
     workbook.date1904 = JsonBool(value, "date1904", false);
-    const auto saved_pivots = value.find("pivots");
-    if (saved_pivots == value.end() || !saved_pivots->is_array()) return workbook;
-    for (const auto& item : *saved_pivots) {
-        if (!item.is_object()) continue;
-        const auto source = JsonSize(item, "source", workbook.SheetCount());
-        const auto output = JsonSize(item, "output", workbook.SheetCount());
-        const auto source_range = ParsePivotRange(JsonString(item, "source_range"));
-        const auto output_range = ParsePivotRange(JsonString(item, "output_range"));
-        const auto summary = JsonSize(item, "summary", 0);
-        if (!source_range || !output_range || source >= workbook.SheetCount() || output >= workbook.SheetCount() ||
-            summary > static_cast<size_t>(PivotSummary::Max)) continue;
-        const auto item_index = [&](const char* key) -> std::optional<size_t> {
-            const auto value = JsonSize(item, key, std::numeric_limits<size_t>::max());
-            return value == std::numeric_limits<size_t>::max() ? std::nullopt : std::optional<size_t>(value);
-        };
-        PivotTable pivot;
-        pivot.name = JsonString(item, "name");
-        pivot.source_sheet = workbook.At(source).Id();
-        pivot.output_sheet = workbook.At(output).Id();
-        pivot.source = *source_range;
-        pivot.output = *output_range;
-        pivot.fields = {item_index("rows"), item_index("columns"), JsonSize(item, "values", 0),
-            item_index("filter"), item_index("filter_item"), static_cast<PivotSummary>(summary),
-            JsonBool(item, "row_grand_totals", true), JsonBool(item, "column_grand_totals", true)};
-        workbook.pivots.push_back(std::move(pivot));
+    const auto pivots = value.find("pivots");
+    if (pivots == value.end() || pivots->empty()) return workbook;
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    if (!pivots->is_array()) return std::nullopt;
+    try {
+        for (const auto& item : *pivots) {
+            const auto source = JsonSize(item, "source", workbook.SheetCount());
+            const auto output = JsonSize(item, "output", workbook.SheetCount());
+            const auto source_range = ParsePivotRange(JsonString(item, "source_range"));
+            const auto output_range = ParsePivotRange(JsonString(item, "output_range"));
+            const auto name = JsonString(item, "name");
+            const auto summary = JsonSize(item, "summary", 0);
+            if (!source_range || !output_range || name.empty() || source >= workbook.SheetCount() ||
+                output >= workbook.SheetCount() || summary >= PivotSummaryCount()) return std::nullopt;
+            const auto width = source_range->Last().column - source_range->First().column + 1;
+            const auto index = [&](const char* key) -> std::optional<size_t> {
+                if (!item.contains(key)) return std::nullopt;
+                const auto field = JsonSize(item, key, width);
+                if (field >= width) throw std::runtime_error("Invalid pivot field in the saved draft.");
+                return field;
+            };
+            PivotFields fields{index("rows"), index("columns"), index("values").value_or(0), index("filter"),
+                std::nullopt, static_cast<PivotSummary>(summary), JsonBool(item, "row_grand_totals", true),
+                JsonBool(item, "column_grand_totals", true)};
+            std::optional<Cell> filter;
+            if (fields.filter && item.contains("filter_item")) {
+                const auto entries = PivotFilterItems(workbook.At(source), *source_range, *fields.filter);
+                filter = entries.at(JsonSize(item, "filter_item", entries.size()));
+            }
+            auto anchor = output_range->First();
+            if (fields.filter) anchor.row += 2;
+            if (anchor.row >= Sheet::kMaxRows) return std::nullopt;
+            workbook.At(output).ReplaceCells(*output_range, {});
+            workbook.Synchronize();
+            workbook.Native().CreatePivot(source, *source_range, output, anchor, name, fields,
+                {{fields.values, fields.summary}}, filter ? &*filter : nullptr);
+            workbook.ReadNative();
+        }
+    } catch (const std::exception&) {
+        return std::nullopt;
     }
     return workbook;
+#else
+    return std::nullopt;
+#endif
 }
 
 } // namespace
@@ -249,7 +280,10 @@ size_t DocumentFileController::NewSession(NewDocumentKind kind) {
     PersistActiveFavoriteCursor();
     auto document = std::make_shared<DocumentSession>();
     document->Reset();
-    if (kind == NewDocumentKind::Spreadsheet) document->spreadsheet.emplace();
+    if (kind == NewDocumentKind::Spreadsheet) {
+        document->spreadsheet = std::make_shared<SpreadsheetSession>();
+        document->spreadsheet->Synchronize();
+    }
     const size_t session_index = AddSession(std::move(document));
     PersistOpenedSessions();
     return session_index;
@@ -314,7 +348,7 @@ bool DocumentFileController::OpenSession(const std::filesystem::path& path, std:
         const auto index = static_cast<size_t>(open_index);
         const auto* current = workspace_.SessionAt(index);
         const bool spreadsheet = FileManager::IsXlsxPath(normalized_path) || mode == FileOpenMode::CsvSheet;
-        if (current->spreadsheet.has_value() != spreadsheet) {
+        if (static_cast<bool>(current->spreadsheet) != spreadsheet) {
             if (current->is_dirty) {
                 error = "Save or close the open document before switching between text and sheet.";
                 return false;
@@ -347,7 +381,7 @@ bool DocumentFileController::OpenOrCreateSession(
     auto document = std::make_shared<DocumentSession>();
     document->Reset();
     document->SetPath(path);
-    if (FileManager::IsXlsxPath(path)) document->spreadsheet.emplace();
+    if (FileManager::IsXlsxPath(path)) document->spreadsheet = std::make_shared<SpreadsheetSession>();
     AddSession(document);
     PersistOpenedSessions();
     return true;
@@ -474,7 +508,7 @@ std::string DocumentFileController::RefreshSessionsFromDisk(const std::filesyste
             for (size_t tab = 0; tab < std::min(refreshed.SheetCount(), document->spreadsheet->SheetCount()); ++tab) {
                 refreshed.At(tab).cursor = document->spreadsheet->At(tab).cursor;
             }
-            document->spreadsheet = std::move(refreshed);
+            document->spreadsheet = std::make_shared<SpreadsheetSession>(std::move(refreshed));
             continue;
         }
         // A removed path stays open as an empty buffer so a later apply/pop
@@ -506,7 +540,11 @@ void DocumentFileController::CloseAllSessions(size_t visible_pane_count) {
 }
 
 void DocumentFileController::PersistOpenedSessions() {
-    opened_config_ = CurrentOpenedConfig();
+    try {
+        opened_config_ = CurrentOpenedConfig();
+    } catch (const std::exception&) {
+        return;
+    }
     SaveState();
 }
 
@@ -516,6 +554,7 @@ bool DocumentFileController::RestoreOpenedSessions(size_t visible_pane_count) {
     }
 
     workspace_.ClearSessions();
+    unrestored_workbook_drafts_.clear();
     for (const OpenedFileState& entry : opened_config_.files) {
         AddRestoredSession(entry);
     }
@@ -728,6 +767,7 @@ bool DocumentFileController::LoadState() {
     recent_files_.clear();
     favorite_files_.clear();
     opened_config_ = {};
+    unrestored_workbook_drafts_.clear();
 
     const bool loaded_state = LoadUnifiedState();
     if (RemoveMissingRecentFiles()) {
@@ -762,8 +802,8 @@ bool DocumentFileController::SaveState() const {
             {"row", entry.row},
             {"column", entry.column},
         };
-        if (entry.draft_workbook) {
-            file["workbook"] = WorkbookDraftToJson(*entry.draft_workbook);
+        if (!entry.draft_workbook.empty()) {
+            file["workbook"] = Json::parse(entry.draft_workbook);
         } else if (entry.memory_only) {
             file["content"] = entry.content;
         }
@@ -782,11 +822,16 @@ void DocumentFileController::AddRestoredSession(const OpenedFileState& entry) {
     if (entry.memory_only) {
         auto document = std::make_shared<DocumentSession>();
         document->Reset();
-        if (entry.draft_workbook) {
-            document->spreadsheet = entry.draft_workbook;
+        if (!entry.draft_workbook.empty()) {
+            auto restored = WorkbookDraftFromJson(Json::parse(entry.draft_workbook));
+            if (!restored) {
+                unrestored_workbook_drafts_.push_back(entry);
+                return;
+            }
+            document->spreadsheet = std::make_shared<SpreadsheetSession>(std::move(*restored));
         } else if (entry.spreadsheet) {
             try {
-                document->spreadsheet.emplace(CsvCodec::Decode(entry.content));
+                document->spreadsheet = std::make_shared<SpreadsheetSession>(CsvCodec::Decode(entry.content));
             } catch (const std::runtime_error&) {
                 return;
             }
@@ -910,14 +955,14 @@ DocumentFileController::OpenedConfig DocumentFileController::CurrentOpenedConfig
         }
 
         OpenedFileState entry;
-        entry.spreadsheet = session->spreadsheet.has_value();
+        entry.spreadsheet = static_cast<bool>(session->spreadsheet);
         entry.row = session->spreadsheet ? session->spreadsheet->At(0).cursor.row : session->CursorRow();
         entry.column = session->spreadsheet ? session->spreadsheet->At(0).cursor.column : session->CursorCol();
 
         if (DocumentWorkspace::IsMemoryOnlySession(session)) {
             if (session->spreadsheet) {
                 if (!session->is_dirty) continue;
-                entry.draft_workbook = session->spreadsheet;
+                entry.draft_workbook = WorkbookDraftToJson(*document->spreadsheet).dump();
             } else {
                 entry.content = session->ToContent();
                 if (entry.content.empty()) continue;
@@ -947,6 +992,8 @@ DocumentFileController::OpenedConfig DocumentFileController::CurrentOpenedConfig
     if (!active_index_saved || opened_config.active_index >= opened_config.files.size()) {
         opened_config.active_index = opened_config.files.empty() ? 0 : opened_config.files.size() - 1;
     }
+    opened_config.files.insert(opened_config.files.end(), unrestored_workbook_drafts_.begin(),
+        unrestored_workbook_drafts_.end());
     return opened_config;
 }
 
@@ -1047,8 +1094,8 @@ void DocumentFileController::LoadOpenedFilesFromJson(const std::filesystem::path
 
         if (entry.memory_only) {
             const auto workbook = object.find("workbook");
-            if (workbook != object.end()) entry.draft_workbook = WorkbookDraftFromJson(*workbook);
-            if (entry.draft_workbook || !entry.content.empty()) {
+            if (workbook != object.end()) entry.draft_workbook = workbook->dump();
+            if (!entry.draft_workbook.empty() || !entry.content.empty()) {
                 config.files.push_back(std::move(entry));
             }
             continue;

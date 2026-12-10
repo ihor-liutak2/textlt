@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,10 @@
 struct fm_workbook;
 
 namespace textlt {
+
+struct Cell;
+struct CellAddress;
+class CellRange;
 
 struct FormulonPivotCell {
     uint32_t row;
@@ -31,17 +36,22 @@ public:
     FormulonWorkbook();
     explicit FormulonWorkbook(const std::vector<uint8_t>& bytes);
     std::vector<uint8_t> SaveXlsx();
+    void SetCell(size_t sheet, CellAddress address, const Cell& cell);
     std::optional<size_t> FindSheet(const std::string& name) const;
     std::optional<size_t> FindPivot(size_t sheet, const std::string& name) const;
     std::vector<FormulonPivotCell> ReadPivot(size_t sheet, size_t pivot) const;
     std::vector<PivotValueSetting> PivotValueSettings(size_t sheet, size_t pivot) const;
-    void UpdatePivotValueSummaries(size_t sheet, size_t pivot, const std::vector<PivotSummary>& summaries);
+    PivotSettings ReadPivotSettings(size_t sheet, size_t pivot) const;
+    void EditPivot(size_t sheet, size_t pivot, const PivotEdit& edit);
     void AddPivotValueFields(size_t sheet, size_t pivot, const std::vector<PivotValueField>& fields);
+    void CreatePivot(size_t source, const CellRange& range, size_t destination, CellAddress anchor,
+        const std::string& name, const PivotFields& fields, const std::vector<PivotValueField>& values,
+        const Cell* filter, const std::function<void(const CellRange&)>& validate_output = {});
     void RefreshPivot(size_t sheet, size_t pivot);
+    CellRange CheckPivotFits(size_t sheet, size_t pivot) const;
     fm_workbook* Get() const { return workbook_.get(); }
 
 private:
-    void CheckPivotFits(size_t sheet, size_t pivot) const;
 
     struct Destroy {
         void operator()(fm_workbook* workbook) const;

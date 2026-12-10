@@ -13,8 +13,10 @@ namespace textlt {
 
 using namespace ftxui;
 
-SpreadsheetComponent::SpreadsheetComponent(const Theme& theme, RequestFill request_fill)
-    : theme_(theme), request_fill_(std::move(request_fill)) {
+SpreadsheetComponent::SpreadsheetComponent(const Theme& theme, RequestFill request_fill,
+    std::function<void(std::string)> report_error, RecordFormulaEdit record_formula_edit)
+    : theme_(theme), request_fill_(std::move(request_fill)), report_error_(std::move(report_error)),
+      record_formula_edit_(std::move(record_formula_edit)) {
     InputOption options;
     options.multiline = true;
     options.cursor_position = &cursor_;
@@ -73,12 +75,7 @@ std::optional<size_t> SpreadsheetComponent::SelectedPivot() const {
 
 bool SpreadsheetComponent::CanRefreshPivot() const {
     const auto index = SelectedPivot();
-    if (!index || document_->read_only) return false;
-    const auto& workbook = *document_->spreadsheet;
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
-    if (workbook.PreservesOriginalXlsx()) return true;
-#endif
-    return workbook.pivots[*index].editable;
+    return index && !document_->read_only && document_->spreadsheet->pivots[*index].source_sheet;
 }
 
 void SpreadsheetComponent::UseCompactGrid() {
@@ -109,17 +106,27 @@ Sheet& SpreadsheetComponent::CurrentSheet() {
     return document_->spreadsheet->At(active_sheet_);
 }
 
+bool SpreadsheetComponent::SyncWorkbook(DocumentSession& document,
+    const std::function<void(std::string)>& report_error) {
+    try {
+        document.spreadsheet->Synchronize();
+    } catch (const std::exception& failure) {
+        if (report_error) report_error(failure.what());
+        return false;
+    }
+    document.is_dirty = true;
+    return true;
+}
+
 void SpreadsheetComponent::MarkChanged() {
-    document_->is_dirty = true;
+    if (!SyncWorkbook(*document_, report_error_)) return;
     reveal_active_sheet_ = true;
 }
 
 void SpreadsheetComponent::BeginEdit() {
     const CellRange cell(viewport_.selected, viewport_.selected);
     if (document_->read_only || editing_ || !CurrentSheet().CanEditCell(viewport_.selected) ||
-        document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell) ||
-        (document_->spreadsheet->PreservesOriginalXlsx() &&
-            document_->spreadsheet->HasOriginalFormula(active_sheet_id_, cell))) return;
+        document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell)) return;
     axis_selection_.reset();
     viewport_.anchor = viewport_.selected;
     viewport_.follow_selection = true;
@@ -131,22 +138,36 @@ void SpreadsheetComponent::BeginEdit() {
     input_->TakeFocus();
 }
 
+bool SpreadsheetComponent::EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t id,
+    CellAddress address, std::string text, const std::function<void(std::string)>& report_error,
+    const RecordFormulaEdit& record) {
+    if (!document || document->read_only || !document->spreadsheet) return false;
+    auto& book = *document->spreadsheet;
+    const auto index = book.FindSheet(id);
+    if (!index) return false;
+    auto& sheet = book.At(*index);
+    address = sheet.ContentAddress(address);
+    const CellRange cell(address, address);
+    if (book.HasPivotOutput(id, cell)) return false;
+    const auto previous = sheet.CellAt(address);
+    if (!sheet.SetCell(address, std::move(text), book.date1904) || !SyncWorkbook(*document, report_error)) return false;
+    book.MarkPivotSourceChanged(id, cell);
+    const auto& current = book.At(*index).CellAt(address);
+    if (record && (!previous.formula.empty() || !current.formula.empty())) {
+        record(document, id, address, previous, current);
+    }
+    return true;
+}
+
 void SpreadsheetComponent::CommitEdit() {
     if (!editing_) return;
-    auto& workbook = *document_->spreadsheet;
-    const auto index = workbook.FindSheet(active_sheet_id_);
-    if (index && !document_->read_only && draft_ != original_ &&
-        !workbook.HasPivotOutput(active_sheet_id_, {draft_address_, draft_address_}) &&
-        !(workbook.PreservesOriginalXlsx() &&
-            workbook.HasOriginalFormula(active_sheet_id_, {draft_address_, draft_address_})) &&
-        workbook.At(*index).SetCell(draft_address_, std::move(draft_), workbook.date1904)) {
-        document_->is_dirty = true;
-        workbook.MarkPivotSourceChanged(active_sheet_id_, {draft_address_, draft_address_});
+    editing_ = false;
+    if (draft_ != original_ && EditCell(document_, active_sheet_id_, draft_address_, draft_, report_error_,
+        record_formula_edit_)) {
         if (active_sheet_ >= first_sheet_tab_ && active_sheet_ < first_sheet_tab_ + visible_sheet_tabs_) {
             reveal_active_sheet_ = true;
         }
     }
-    editing_ = false;
 }
 
 bool SpreadsheetComponent::OnEvent(Event event) {

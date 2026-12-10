@@ -5,7 +5,7 @@
 #include <string>
 
 #include "ftxui/component/component.hpp"
-#include "sheet/cell_number_format.hpp"
+#include "sheet/spreadsheet_session.hpp"
 
 namespace textlt {
 
@@ -14,7 +14,7 @@ struct Theme;
 
 class SpreadsheetCellFormatModal {
 public:
-    SpreadsheetCellFormatModal(const Theme& theme, std::function<void(NumberFormat)> apply,
+    SpreadsheetCellFormatModal(const Theme& theme, std::function<void(NumberFormat, std::optional<CellBorderEdit>)> apply,
         std::function<void()> close);
 
     ftxui::Component View() const;
@@ -28,6 +28,11 @@ private:
     std::string code_;
     std::string address_;
     NumberFormat original_;
+    bool edit_border_ = false;
+    int side_ = 0;
+    int style_ = 1;
+    std::string color_;
+    std::string error_;
     std::shared_ptr<ModalWindow> window_;
 };
 

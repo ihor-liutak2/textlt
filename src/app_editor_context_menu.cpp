@@ -168,10 +168,17 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
         if (document->read_only) return;
 
         const auto refresh = [this](const std::shared_ptr<DocumentSession>& document) {
+            try {
+                document->spreadsheet->Synchronize();
+            } catch (const std::exception& failure) {
+                NotifyWarning(failure.what());
+                return false;
+            }
             document->is_dirty = true;
             for (const auto& pane : spreadsheet_panes_) {
                 if (pane->Edits(document.get())) pane->Bind(document);
             }
+            return true;
         };
         if (command == "delete") {
             if (!workbook.CanDeleteSheet(*index)) return;
@@ -201,8 +208,7 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
         } else {
             return;
         }
-        refresh(document);
-        if (inserted) pane->SelectSheet(*inserted);
+        if (refresh(document) && inserted) pane->SelectSheet(*inserted);
     });
 }
 

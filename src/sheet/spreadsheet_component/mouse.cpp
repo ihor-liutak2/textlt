@@ -31,7 +31,7 @@ bool SpreadsheetComponent::HandleResizeMouse(const Event& event) {
             const int size = position == drag.start ? drag.initial_size : drag.displayed_size + position - drag.start;
             if (sizes.Set(drag.index, size)) {
                 sheet.dirty = true;
-                document_->is_dirty = true;
+                MarkChanged();
             }
         }
         if (mouse.motion == Mouse::Released) resize_drag_.reset();

@@ -25,6 +25,7 @@ std::optional<double> ParseSpreadsheetNumber(std::string_view text);
 std::optional<double> CellNumericValue(const Cell& cell, bool date1904);
 std::string FormatSpreadsheetNumber(double value);
 NumberFormatCategory FormatCategory(const NumberFormat& format);
+std::string NativeNumberFormatCode(const NumberFormat& format);
 NumberFormat PresetFormat(NumberFormatCategory category);
 std::optional<std::string> ParseCellNumber(std::string_view text, const NumberFormat& format, bool date1904);
 std::optional<std::string> DisplayCellValue(const Cell& cell, bool date1904);

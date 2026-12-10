@@ -1,7 +1,9 @@
 #include "modals/modal_pivot_table.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <tuple>
 
@@ -63,35 +65,115 @@ public:
             controls.push_back(extra_controls_);
         }
         controls.insert(controls.end(), {filters_, filter_detail_, placement_});
-        saved_value_ = dropdown(saved_value_names_, saved_value_index_, [this] {
-            saved_aggregation_ = static_cast<int>(edited_summaries_.at(static_cast<size_t>(saved_value_index_)));
-        });
+        saved_value_ = dropdown(saved_value_names_, saved_value_index_, [this] { ReadValueControls(); });
         saved_summary_ = dropdown(summaries, saved_aggregation_, [this] {
-            edited_summaries_.at(static_cast<size_t>(saved_value_index_)) =
+            if (!edit_.settings.values.empty()) edit_.settings.values.at(saved_value_index_).summary =
                 static_cast<PivotSummary>(saved_aggregation_);
         });
-        controls_ = Container::Tab({Container::Vertical(std::move(controls)),
-            Container::Vertical({saved_value_, saved_summary_})}, &native_mode_);
+        show_as_control_ = dropdown(show_modes_, show_as_, [this] {
+            if (!edit_.settings.values.empty()) edit_.settings.values.at(saved_value_index_).show_as = show_as_;
+        });
+        base_field_control_ = dropdown(base_fields_, base_field_, [this] {
+            if (!edit_.settings.values.empty()) edit_.settings.values.at(saved_value_index_).base_field =
+                base_field_ > 0 ? std::optional<uint32_t>(base_field_ - 1) : std::nullopt;
+        });
+        InputOption base_item_option;
+        base_item_option.on_change = [this] {
+            if (edit_.settings.values.empty()) return;
+            try {
+                edit_.settings.values.at(saved_value_index_).base_item = ParseBaseItem(base_item_);
+                error.clear();
+            } catch (const std::runtime_error& failure) {
+                error = failure.what();
+            }
+        };
+        base_item_control_ = Input(&base_item_, "Index, previous or next", std::move(base_item_option));
+        value_source_control_ = dropdown(field_names_, value_source_, [this] {
+            if (!edit_.settings.values.empty()) edit_.settings.values.at(saved_value_index_).field = value_source_;
+        });
+        add_saved_value_ = Button("Add value", [this] {
+            PivotValueSetting value{"(New value)", PivotSummary::Sum};
+            value.field = value_source_;
+            edit_.settings.values.push_back(std::move(value));
+            saved_value_names_.push_back(edit_.settings.values.back().name);
+            saved_value_index_ = static_cast<int>(saved_value_names_.size() - 1);
+            ReadValueControls();
+        });
+        auto saved_values = Container::Vertical({saved_value_, saved_summary_, show_as_control_, base_field_control_,
+            base_item_control_, value_source_control_, add_saved_value_});
 
+        layout_control_ = dropdown(layout_names_, edit_.settings.layout);
+        row_totals_ = Checkbox("Row grand totals", &edit_.settings.row_totals);
+        column_totals_ = Checkbox("Column grand totals", &edit_.settings.column_totals);
+        for (size_t axis = 0; axis < axis_controls_.size(); ++axis) {
+            axis_controls_[axis] = Input(&axis_order_[axis], "Field numbers, comma-separated");
+        }
+        auto layout = Container::Vertical({layout_control_, row_totals_, column_totals_,
+            axis_controls_[0], axis_controls_[1], axis_controls_[2]});
+
+        field_control_ = dropdown(field_names_, field_index_, [this] { ReadFieldControls(); });
+        sort_control_ = dropdown(sort_names_, field_sort_);
+        subtotal_control_ = Checkbox("Automatic subtotal", &field_subtotal_);
+        item_control_ = dropdown(item_names_, item_index_, [this] { ReadItemVisibility(); });
+        CheckboxOption visibility_option;
+        visibility_option.on_change = [this] {
+            if (!item_names_.empty()) edit_.settings.fields.at(field_index_).visible.at(item_index_) = item_visible_;
+        };
+        visibility_control_ = Checkbox("Show item", &item_visible_, std::move(visibility_option));
+        group_control_ = dropdown(group_names_, group_index_);
+        interval_control_ = Input(&interval_, "Numeric group interval");
+        auto field = Container::Vertical({field_control_, sort_control_, subtotal_control_, item_control_,
+            visibility_control_, group_control_, interval_control_});
+
+        calculated_field_control_ = dropdown(calculated_fields_, calculated_index_, [this] { ReadCalculatedFormula(); });
+        calculated_name_control_ = Input(&edit_.calculated_name, "Field name");
+        const auto new_calculated = Container::Tab({calculated_name_control_, Renderer([] { return emptyElement(); })},
+            &calculated_existing_);
+        formula_control_ = Input(&edit_.calculated_formula, "=Sales-Cost");
+        auto calculated = Container::Vertical({calculated_field_control_, new_calculated, formula_control_});
+        edit_section_ = dropdown(edit_sections_, edit_page_);
+        auto existing = Container::Vertical({edit_section_, Container::Tab({saved_values, layout, field, calculated},
+            &edit_page_)});
+        controls_ = Container::Tab({Container::Vertical(std::move(controls)), existing}, &native_mode_);
     }
 
     void Open(const SpreadsheetSession& workbook, uint64_t sheet, CellRange selection, std::optional<size_t> edit,
-        std::vector<PivotValueSetting> native_values) {
+        std::optional<PivotSettings> native_settings) {
         book_ = &workbook;
         replacing = edit;
         editing_ = edit.has_value();
-        native_mode_ = native_values.empty() ? 0 : 1;
+        native_mode_ = native_settings.has_value();
         error.clear();
         if (native_mode_) {
+            edit_ = {};
+            edit_.settings = std::move(*native_settings);
+            edit_page_ = 0;
             saved_value_names_.clear();
-            original_summaries_.clear();
-            for (auto& field : native_values) {
-                saved_value_names_.push_back(std::move(field.name));
-                original_summaries_.push_back(field.summary);
+            field_names_.clear();
+            calculated_fields_ = {"New calculated field"};
+            calculated_indices_.clear();
+            for (size_t i = 0; i < edit_.settings.fields.size(); ++i) {
+                const auto& field = edit_.settings.fields[i];
+                field_names_.push_back(std::to_string(i + 1) + " · " + field.name);
+                if (!field.calculated_formula.empty()) {
+                    calculated_fields_.push_back(field.name);
+                    calculated_indices_.push_back(i);
+                }
             }
-            edited_summaries_ = original_summaries_;
-            saved_value_index_ = 0;
-            saved_aggregation_ = static_cast<int>(edited_summaries_.front());
+            base_fields_ = {"None"};
+            base_fields_.insert(base_fields_.end(), field_names_.begin(), field_names_.end());
+            for (const auto& value : edit_.settings.values) saved_value_names_.push_back(value.name);
+            saved_value_index_ = field_index_ = calculated_index_ = 0;
+            ReadValueControls();
+            ReadFieldControls();
+            ReadCalculatedFormula();
+            for (size_t axis = 0; axis < edit_.settings.axes.size(); ++axis) {
+                axis_order_[axis].clear();
+                for (const auto field : edit_.settings.axes[axis]) {
+                    if (!axis_order_[axis].empty()) axis_order_[axis] += ", ";
+                    axis_order_[axis] += field == kPivotValuesField ? "Values" : std::to_string(field + 1);
+                }
+            }
             saved_value_->TakeFocus();
             return;
         }
@@ -118,30 +200,56 @@ public:
         field_key_ = {};
         preview_key_.reset();
         error.clear();
-        if (edit) {
-            const auto& existing = book_->pivots.at(*edit);
-            source_index_ = static_cast<int>(book_->FindSheet(existing.source_sheet).value_or(0));
-            range = PivotRangeLabel(existing.source);
-            row_ = ToChoice(existing.fields.rows);
-            column_ = ToChoice(existing.fields.columns);
-            value_ = static_cast<int>(existing.fields.values);
-            filter_ = ToChoice(existing.fields.filter);
-            summary_ = static_cast<int>(existing.fields.summary);
-            summary_field_ = value_;
-            UpdatePreview();
-            filter_item_ = existing.filter_value
-                ? ToChoice(FindPivotFilterItem(filter_cells_, *existing.filter_value))
-                : ToChoice(existing.fields.filter_item);
-        }
         UpdatePreview();
         source_->TakeFocus();
     }
 
-    void Apply(const PivotTableModal::Apply& apply, const PivotTableModal::ApplySummaries& apply_summaries) {
+    void Apply(const PivotTableModal::Apply& apply, const PivotTableModal::ApplySettings& apply_settings) {
         if (native_mode_) {
             try {
-                apply_summaries(*replacing, edited_summaries_ == original_summaries_
-                    ? std::vector<PivotSummary>{} : edited_summaries_);
+                auto edit = edit_;
+                edit.page = static_cast<PivotEdit::Page>(edit_page_);
+                switch (edit.page) {
+                case PivotEdit::Page::Values:
+                    if (!edit.settings.values.empty()) {
+                        auto& value = edit.settings.values.at(saved_value_index_);
+                        value.base_item = ParseBaseItem(base_item_);
+                    }
+                    break;
+                case PivotEdit::Page::Layout:
+                    for (size_t axis = 0; axis < axis_order_.size(); ++axis) {
+                        edit.settings.axes[axis] = ParseAxis(axis_order_[axis]);
+                    }
+                    break;
+                case PivotEdit::Page::Fields:
+                    edit.field = field_index_;
+                    if (!edit.settings.fields.empty()) {
+                        auto& field = edit.settings.fields.at(edit.field);
+                        field.sort_order = field_sort_;
+                        field.subtotal = field_subtotal_;
+                        if (!field.visible.empty()) field.visible.at(item_index_) = item_visible_;
+                        if (group_index_ == 1) {
+                            field.numeric_interval = ParseSpreadsheetNumber(interval_);
+                            if (!field.numeric_interval || *field.numeric_interval <= 0) {
+                                throw std::runtime_error("Enter a positive numeric grouping interval.");
+                            }
+                        } else if (group_index_ >= 2) {
+                            constexpr uint32_t periods[] = {0, 0, 8, 16, 32, 64};
+                            field.date_periods = periods[group_index_];
+                        }
+                    }
+                    break;
+                case PivotEdit::Page::Calculated:
+                    if (calculated_existing_) {
+                        edit.field = calculated_indices_.at(calculated_index_ - 1);
+                        edit.calculated_name.clear();
+                    } else if (edit.calculated_name.empty()) {
+                        throw std::runtime_error("Enter a name for the calculated field.");
+                    }
+                    if (edit.calculated_formula.empty()) throw std::runtime_error("Enter a calculated field formula.");
+                    break;
+                }
+                apply_settings(*replacing, edit);
             } catch (const std::exception& failure) {
                 error = failure.what();
             }
@@ -149,10 +257,10 @@ public:
         }
         UpdatePreview();
         if (!result_) return;
-        auto pivot = replacing ? book_->pivots.at(*replacing) : PivotTable{};
+        PivotLocation pivot;
         pivot.source_sheet = book_->At(source_index_).Id();
         pivot.source = *ParsePivotRange(range);
-        pivot.fields = Fields();
+        const auto fields = Fields();
         if (!replacing && destination_) {
             const auto parsed = ParsePivotRange(address);
             if (!parsed || !parsed->IsSingleCell()) {
@@ -163,7 +271,7 @@ public:
             pivot.output = *parsed;
         }
         try {
-            apply(std::move(pivot), *result_, replacing, destination_ ? std::string{} : name, extra_values_);
+            apply(std::move(pivot), fields, SelectedFilter(), destination_ ? std::string{} : name, extra_values_);
         } catch (const std::exception& failure) {
             error = failure.what();
         }
@@ -174,8 +282,7 @@ public:
         native_mode_ = 0;
         result_.reset();
         saved_value_names_.clear();
-        original_summaries_.clear();
-        edited_summaries_.clear();
+        edit_ = {};
     }
 
     Component GetMainComponent() override { return controls_; }
@@ -199,7 +306,41 @@ public:
             }
         };
         if (native_mode_) {
-            pair(field("Value field", saved_value_), field("Summarize", saved_summary_));
+            elements.push_back(field("Edit", edit_section_));
+            switch (static_cast<PivotEdit::Page>(edit_page_)) {
+            case PivotEdit::Page::Values:
+                if (!saved_value_names_.empty()) {
+                    pair(field("Value field", saved_value_), field("Summarize", saved_summary_));
+                    pair(field("Show as", show_as_control_), field("Base field", base_field_control_));
+                    elements.push_back(field("Base item", base_item_control_));
+                }
+                pair(field("Source field", value_source_control_), add_saved_value_->Render());
+                break;
+            case PivotEdit::Page::Layout:
+                elements.push_back(field("Layout", layout_control_));
+                pair(row_totals_->Render(), column_totals_->Render());
+                elements.push_back(field("Rows", axis_controls_[0]));
+                elements.push_back(field("Columns", axis_controls_[1]));
+                elements.push_back(field("Filters", axis_controls_[2]));
+                if (!field_names_.empty()) {
+                    std::string options;
+                    for (const auto& label : field_names_) options += (options.empty() ? "" : "   ") + label;
+                    elements.push_back(paragraph(options));
+                }
+                break;
+            case PivotEdit::Page::Fields:
+                pair(field("Field", field_control_), field("Sort", sort_control_));
+                elements.push_back(subtotal_control_->Render());
+                if (!item_names_.empty()) pair(field("Filter item", item_control_), visibility_control_->Render());
+                elements.push_back(field("Group by", group_control_));
+                if (group_index_ == 1) elements.push_back(field("Interval", interval_control_));
+                break;
+            case PivotEdit::Page::Calculated:
+                elements.push_back(field("Field", calculated_field_control_));
+                if (!calculated_existing_) elements.push_back(field("Name", calculated_name_control_));
+                elements.push_back(field("Formula", formula_control_));
+                break;
+            }
             if (!error.empty()) elements.push_back(paragraph(error));
             return vbox(std::move(elements));
         }
@@ -224,9 +365,8 @@ public:
         elements.push_back(text(""));
         if (result_) {
             elements.push_back(text(extra_values_.empty() ? "Preview" : "Preview of first value") | bold);
-            const auto& matrix = result_->cells;
-            for (size_t row = result_->filter_rows;
-                row < matrix.size() && row < result_->filter_rows + 5; ++row) {
+            const auto& matrix = *result_;
+            for (size_t row = 0; row < matrix.size(); ++row) {
                 Elements cells;
                 for (size_t col = 0; col < matrix[row].size() && col < 5; ++col) {
                     const auto& cell = matrix[row][col];
@@ -244,24 +384,98 @@ public:
     }
 
 private:
+    static std::optional<uint32_t> ParseBaseItem(const std::string& input) {
+        if (input.empty()) return std::nullopt;
+        if (input == "previous") return 1048828;
+        if (input == "next") return 1048829;
+        uint32_t item = 0;
+        const auto end = input.data() + input.size();
+        const auto parsed = std::from_chars(input.data(), end, item);
+        if (parsed.ec != std::errc{} || parsed.ptr != end) {
+            throw std::runtime_error("Enter the base item's zero-based index, previous or next.");
+        }
+        return item;
+    }
+
+    static std::vector<uint32_t> ParseAxis(const std::string& input) {
+        std::vector<uint32_t> output;
+        std::istringstream stream(input);
+        for (std::string token; std::getline(stream, token, ',');) {
+            const auto first = token.find_first_not_of(" \t");
+            if (first == token.npos) continue;
+            token = token.substr(first, token.find_last_not_of(" \t") - first + 1);
+            if (token == "Values") {
+                output.push_back(kPivotValuesField);
+            } else {
+                uint32_t value = 0;
+                const auto end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, value);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !value) {
+                    throw std::runtime_error("Enter field numbers separated by commas, or Values.");
+                }
+                output.push_back(value - 1);
+            }
+        }
+        return output;
+    }
+
+    void ReadValueControls() {
+        if (edit_.settings.values.empty()) return;
+        const auto& value = edit_.settings.values.at(saved_value_index_);
+        saved_aggregation_ = static_cast<int>(value.summary);
+        show_as_ = value.show_as;
+        base_field_ = value.base_field ? *value.base_field + 1 : 0;
+        base_item_.clear();
+        if (value.base_item) {
+            base_item_ = *value.base_item == 1048828 ? "previous" : *value.base_item == 1048829 ? "next"
+                : std::to_string(*value.base_item);
+        }
+        value_source_ = value.field;
+    }
+
+    void ReadFieldControls() {
+        if (edit_.settings.fields.empty()) return;
+        const auto& field = edit_.settings.fields.at(field_index_);
+        field_sort_ = field.sort_order;
+        field_subtotal_ = field.subtotal;
+        item_names_ = field.items;
+        item_index_ = 0;
+        ReadItemVisibility();
+        group_index_ = 0;
+        if (field.numeric_interval) group_index_ = 1;
+        else if (field.date_periods == 8) group_index_ = 2;
+        else if (field.date_periods == 16) group_index_ = 3;
+        else if (field.date_periods == 32) group_index_ = 4;
+        else if (field.date_periods == 64) group_index_ = 5;
+        interval_ = field.numeric_interval ? FormatSpreadsheetNumber(*field.numeric_interval) : "";
+    }
+
+    void ReadItemVisibility() {
+        item_visible_ = !item_names_.empty() && edit_.settings.fields.at(field_index_).visible.at(item_index_);
+    }
+
+    void ReadCalculatedFormula() {
+        calculated_existing_ = calculated_index_ > 0;
+        edit_.calculated_formula = calculated_existing_
+            ? edit_.settings.fields.at(calculated_indices_.at(calculated_index_ - 1)).calculated_formula : "";
+    }
+
     static bool HasAdditionalValues() {
         return PivotSummaryCount() > static_cast<size_t>(PivotSummary::Product);
     }
 
-    static int ToChoice(std::optional<size_t> field) { return field ? static_cast<int>(*field + 1) : 0; }
     static std::optional<size_t> FromChoice(int field) {
         return field > 0 ? std::optional<size_t>(field - 1) : std::nullopt;
     }
 
+    const Cell* SelectedFilter() const {
+        const auto index = FromChoice(filter_item_);
+        return index && *index < filter_cells_.size() ? &filter_cells_[*index] : nullptr;
+    }
+
     PivotFields Fields() const {
-        PivotFields fields{FromChoice(row_), FromChoice(column_), static_cast<size_t>(value_), FromChoice(filter_),
+        return {FromChoice(row_), FromChoice(column_), static_cast<size_t>(value_), FromChoice(filter_),
             FromChoice(filter_item_), static_cast<PivotSummary>(summary_)};
-        if (replacing) {
-            const auto& existing = book_->pivots.at(*replacing).fields;
-            fields.row_grand_totals = existing.row_grand_totals;
-            fields.column_grand_totals = existing.column_grand_totals;
-        }
-        return fields;
     }
 
     void UpdatePreview() {
@@ -336,7 +550,7 @@ private:
             return;
         }
         try {
-            result_ = CalculatePivot(source, *parsed, Fields());
+            result_ = PreviewPivot(source, *parsed, Fields(), SelectedFilter());
         } catch (const std::exception& failure) {
             error = failure.what();
         }
@@ -344,7 +558,7 @@ private:
 
     const SpreadsheetSession* book_ = nullptr;
     std::optional<size_t> replacing;
-    std::optional<PivotResult> result_;
+    std::optional<std::vector<std::vector<Cell>>> result_;
     std::string range, address, name, error;
     std::vector<std::string> sheets_, axis_fields_, value_fields_, filter_items_;
     std::vector<Cell> filter_cells_;
@@ -362,14 +576,31 @@ private:
     std::optional<std::tuple<int, std::string, int, int, int, int, int, int>> preview_key_;
     Component controls_, source_, range_, rows_, columns_, values_, summaries_, filters_, filter_values_;
     Component destinations_, destination_detail_, address_, name_, filter_detail_, new_destination_, placement_;
-    int native_mode_ = 0, saved_value_index_ = 0, saved_aggregation_ = 0;
-    std::vector<std::string> saved_value_names_;
-    std::vector<PivotSummary> original_summaries_, edited_summaries_;
-    Component saved_value_, saved_summary_;
+    int native_mode_ = 0, edit_page_ = 0, saved_value_index_ = 0, saved_aggregation_ = 0;
+    int show_as_ = 0, base_field_ = 0, value_source_ = 0, field_index_ = 0, field_sort_ = 0;
+    int item_index_ = 0, group_index_ = 0, calculated_index_ = 0, calculated_existing_ = 0;
+    bool field_subtotal_ = false, item_visible_ = false;
+    std::string base_item_, interval_;
+    std::array<std::string, 3> axis_order_;
+    std::vector<size_t> calculated_indices_;
+    std::vector<std::string> saved_value_names_, field_names_, base_fields_, item_names_, calculated_fields_;
+    std::vector<std::string> edit_sections_{"Values", "Layout and totals", "Fields and filters", "Calculated fields"};
+    std::vector<std::string> layout_names_{"Compact", "Tabular", "Outline"};
+    std::vector<std::string> sort_names_{"Manual", "Ascending", "Descending"};
+    std::vector<std::string> group_names_{"Keep grouping", "Numeric interval", "Days", "Months", "Quarters", "Years"};
+    std::vector<std::string> show_modes_{"Normal", "% of row", "% of column", "% of total", "Running total in row",
+        "Running total in column", "Index", "Difference from", "% difference from", "% of parent row",
+        "% of parent column", "% of parent", "% of", "% of running total", "Rank ascending", "Rank descending"};
+    PivotEdit edit_;
+    Component edit_section_, saved_value_, saved_summary_, show_as_control_, base_field_control_, base_item_control_,
+        value_source_control_, add_saved_value_, layout_control_, row_totals_, column_totals_, field_control_,
+        sort_control_, subtotal_control_, item_control_, visibility_control_, group_control_, interval_control_,
+        calculated_field_control_, calculated_name_control_, formula_control_;
+    std::array<Component, 3> axis_controls_;
     Component more_values_, extra_controls_, extra_value_, extra_summary_, add_value_, remove_value_;
 };
 
-PivotTableModal::PivotTableModal(const Theme& theme, Apply apply, ApplySummaries apply_summaries,
+PivotTableModal::PivotTableModal(const Theme& theme, Apply apply, ApplySettings apply_settings,
     std::function<void()> close)
     : content_(std::make_shared<PivotTableContent>()),
       window_(Make<ModalWindow>(content_, &theme, close)) {
@@ -379,8 +610,8 @@ PivotTableModal::PivotTableModal(const Theme& theme, Apply apply, ApplySummaries
     window_->SetCycleBodyWithFooter(true);
     window_->SetFooterButtons({
         {"Cancel", std::move(close), ButtonRole::Default, {}},
-        {"Apply", [this, apply = std::move(apply), apply_summaries = std::move(apply_summaries)] {
-            content_->Apply(apply, apply_summaries);
+        {"Apply", [this, apply = std::move(apply), apply_settings = std::move(apply_settings)] {
+            content_->Apply(apply, apply_settings);
         }, ButtonRole::Primary, {}},
     });
 }
@@ -388,8 +619,8 @@ PivotTableModal::PivotTableModal(const Theme& theme, Apply apply, ApplySummaries
 Component PivotTableModal::View() const { return window_; }
 
 void PivotTableModal::Open(const SpreadsheetSession& workbook, uint64_t sheet, CellRange selection,
-    std::optional<size_t> editing, std::vector<PivotValueSetting> native_values) {
-    content_->Open(workbook, sheet, selection, editing, std::move(native_values));
+    std::optional<size_t> editing, std::optional<PivotSettings> native_settings) {
+    content_->Open(workbook, sheet, selection, editing, std::move(native_settings));
     open_ = true;
     window_->TakeFocus();
 }

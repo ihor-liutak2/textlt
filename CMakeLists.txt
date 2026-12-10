@@ -8,7 +8,7 @@ endif()
 
 project(textlt VERSION 1.1.2 LANGUAGES C CXX)
 
-option(TEXTLT_ENABLE_SHEET_FORMULAS "Link the Formulon spreadsheet library" OFF)
+option(TEXTLT_ENABLE_SHEET_FORMULAS "Enable Formulon XLSX, formulas and pivot tables" ON)
 if(TEXTLT_ENABLE_SHEET_FORMULAS AND CMAKE_VERSION VERSION_LESS 4.2.3)
   message(FATAL_ERROR "Building TextLT with Formulon requires CMake 4.2.3 or newer.")
 endif()
@@ -378,7 +378,7 @@ add_executable(textlt
   src/app_spreadsheet_axes.cpp
   src/sheet/cell_fill_series.cpp
   src/sheet/cell_number_format.cpp
-  src/sheet/xlsx_codec.cpp
+  src/sheet/spreadsheet_native.cpp
   src/sheet/pivot_calculation.cpp
   src/modals/modal_pivot_table.cpp
   src/modals/modal_sheet_sort.cpp
@@ -439,17 +439,11 @@ if(TEXTLT_ENABLE_SHEET_FORMULAS)
     endif()
   endblock()
 
-  add_library(textlt_sheet_formulas STATIC
+  target_sources(textlt PRIVATE
     src/sheet/formulon_check.cpp
-    src/sheet/formulon_pivot.cpp
-    src/sheet/formulon_workbook.cpp
-    src/sheet/formulon_xlsx.cpp)
-  target_include_directories(textlt_sheet_formulas PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(textlt_sheet_formulas PRIVATE formulon_static)
-  target_link_libraries(textlt PRIVATE textlt_sheet_formulas)
-  set_property(SOURCE src/main.cpp src/app_workspace.cpp src/sheet/pivot_calculation.cpp
-    src/sheet/spreadsheet_component.cpp src/sheet/xlsx_codec.cpp
-    APPEND PROPERTY COMPILE_DEFINITIONS TEXTLT_ENABLE_SHEET_FORMULAS)
+    src/sheet/formulon_workbook.cpp)
+  target_link_libraries(textlt PRIVATE formulon_static)
+  target_compile_definitions(textlt PRIVATE TEXTLT_ENABLE_SHEET_FORMULAS)
   add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
 endif()
 
@@ -1067,34 +1061,36 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/open_files_bar_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_open_files_bar_pty_test PROPERTIES TIMEOUT 60)
-    add_test(NAME textlt_spreadsheet_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
-    set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
-    add_test(NAME textlt_spreadsheet_axis_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_axis_pty_test.py $<TARGET_FILE:textlt>)
-    set_tests_properties(textlt_spreadsheet_axis_pty_test PROPERTIES TIMEOUT 45)
-    add_test(NAME textlt_spreadsheet_pivot_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt> ${TEXTLT_ENABLE_SHEET_FORMULAS})
-    set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
-    add_test(NAME textlt_spreadsheet_sort_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> sort)
-    set_tests_properties(textlt_spreadsheet_sort_pty_test PROPERTIES TIMEOUT 45)
-    add_test(NAME textlt_spreadsheet_ranges_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> ranges)
-    set_tests_properties(textlt_spreadsheet_ranges_pty_test PROPERTIES TIMEOUT 45)
-    add_test(NAME textlt_spreadsheet_fill_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> fill)
-    set_tests_properties(textlt_spreadsheet_fill_pty_test PROPERTIES TIMEOUT 45)
-    add_test(NAME textlt_spreadsheet_tabs_pty_test
-      COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> tabs)
-    set_tests_properties(textlt_spreadsheet_tabs_pty_test PROPERTIES TIMEOUT 45)
+    if(TEXTLT_ENABLE_SHEET_FORMULAS)
+      add_test(NAME textlt_spreadsheet_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
+      set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_axis_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_axis_pty_test.py $<TARGET_FILE:textlt>)
+      set_tests_properties(textlt_spreadsheet_axis_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_pivot_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)
+      set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_sort_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> sort)
+      set_tests_properties(textlt_spreadsheet_sort_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_ranges_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> ranges)
+      set_tests_properties(textlt_spreadsheet_ranges_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_fill_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> fill)
+      set_tests_properties(textlt_spreadsheet_fill_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_tabs_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> tabs)
+      set_tests_properties(textlt_spreadsheet_tabs_pty_test PROPERTIES TIMEOUT 45)
+    endif()
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)

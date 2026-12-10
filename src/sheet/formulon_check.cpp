@@ -30,12 +30,40 @@ void CheckTextltPivotProjection() {
     fields.summary = PivotSummary::Product;
     const CellRange range{{0, 0}, {2, 1}};
     fields.rows = 0;
-    const auto by_row = CalculatePivot(source, range, fields);
-    fields.rows.reset();
-    fields.columns = 0;
-    const auto by_column = CalculatePivot(source, range, fields);
-    if (by_row.cells.at(1).at(1).text != "12" || by_column.cells.at(2).at(1).text != "12") {
+    const auto preview = PreviewPivot(source, range, fields, nullptr);
+    if (preview.size() < 2 || preview[1].size() < 2 || preview[1][1].text != "12") {
         throw std::runtime_error("TextLT pivot projection returned an unexpected product.");
+    }
+}
+
+void CheckWorkbookCalculationAndFormat() {
+    SpreadsheetSession session;
+    session.Synchronize();
+    auto& sheet = session.At(0);
+    sheet.SetCell({0, 0}, "2");
+    sheet.SetCell({0, 1}, "=A1*3");
+    sheet.SetCellFormat({0, 1}, PresetFormat(NumberFormatCategory::Number), false);
+    sheet.SetCellWrap({0, 1}, true);
+    sheet.SetCellBorder({0, 1}, CellSide::Top, {FM_BORDER_STYLE_DOUBLE, 0xFF114477});
+    sheet.MergeCells({{0, 1}, {0, 2}}, false);
+    session.Synchronize();
+    const auto& result = session.At(0).CellAt({0, 1});
+    if (result.text != "6" || result.display != "6.00") throw std::runtime_error("Automatic formula result is wrong.");
+
+    auto* native = session.Native().Get();
+    RequireFormulon(fm_workbook_set_calc_mode(native, FM_CALC_MODE_MANUAL), "Set manual calculation");
+    RequireFormulon(fm_workbook_set_calc_on_save(native, 0), "Disable save-time calculation");
+    session.At(0).SetCell({0, 0}, "7");
+    session.Synchronize();
+    auto loaded = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
+    int32_t mode = 0;
+    RequireFormulon(fm_workbook_get_calc_mode(loaded.Native().Get(), &mode), "Read saved calculation mode");
+    const auto& restored = loaded.At(0);
+    const auto& cell = restored.CellAt({0, 1});
+    if (mode != FM_CALC_MODE_MANUAL || cell.text != "6" || cell.formula != "=A1*3" || !cell.layout.wrap ||
+        !(restored.ContentAddress({0, 2}) == CellAddress{0, 1}) ||
+        !(restored.BorderAt({0, 1}, CellSide::Top) == CellBorder{FM_BORDER_STYLE_DOUBLE, 0xFF114477})) {
+        throw std::runtime_error("Manual calculation, merged range or cell styles changed after reopening XLSX.");
     }
 }
 
@@ -90,6 +118,26 @@ void CheckPivotRoundTrip() {
     RequireFormulon(fm_sheet_set_number(reloaded.Get(), 0, 2, 1, 40), "Edit the saved source value");
     reloaded.RefreshPivot(0, *saved_pivot);
     expect_totals(50, 25);
+
+    PivotEdit edit;
+    edit.page = PivotEdit::Page::Layout;
+    edit.settings = reloaded.ReadPivotSettings(0, *saved_pivot);
+    edit.settings.layout = FM_PIVOT_REPORT_LAYOUT_TABULAR;
+    edit.settings.row_totals = false;
+    reloaded.EditPivot(0, *saved_pivot, edit);
+    auto settings = reloaded.ReadPivotSettings(0, *saved_pivot);
+    if (settings.layout != FM_PIVOT_REPORT_LAYOUT_TABULAR || settings.row_totals) {
+        throw std::runtime_error("Pivot layout or grand-total changes were not applied.");
+    }
+    edit = {};
+    edit.page = PivotEdit::Page::Calculated;
+    edit.calculated_name = "DoubleSales";
+    edit.calculated_formula = "=Sales*2";
+    reloaded.EditPivot(0, *saved_pivot, edit);
+    settings = reloaded.ReadPivotSettings(0, *saved_pivot);
+    if (settings.values.size() != 3 || settings.fields.back().calculated_formula.empty()) {
+        throw std::runtime_error("The calculated pivot field is missing.");
+    }
 }
 
 } // namespace
@@ -136,8 +184,9 @@ bool CheckFormulon() {
     try {
         CheckPivotRoundTrip();
         CheckTextltPivotProjection();
+        CheckWorkbookCalculationAndFormat();
     } catch (const std::exception& error) {
-        std::cerr << "Formulon pivot check failed: " << error.what() << '\n';
+        std::cerr << "Formulon check failed: " << error.what() << '\n';
         return false;
     }
     std::cout << "Pivot creation, XLSX round trip, and source refresh passed.\n";

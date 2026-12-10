@@ -29,6 +29,18 @@ struct CellAddress {
 
 enum class CellSide { Left, Right, Top, Bottom };
 
+struct CellBorder {
+    int32_t style = 0;
+    uint32_t color = 0;
+
+    bool operator==(const CellBorder& other) const { return style == other.style && color == other.color; }
+};
+
+struct CellBorderEdit {
+    CellSide side;
+    CellBorder border;
+};
+
 class CellRange {
 public:
     CellRange(CellAddress first, CellAddress last);
@@ -109,9 +121,11 @@ struct CellLayout {
 
     bool wrap = false;
     HiddenBorders hidden_borders{};
+    std::array<CellBorder, 4> borders{};
 
     bool operator==(const CellLayout& other) const {
-        return wrap == other.wrap && hidden_borders == other.hidden_borders;
+        return wrap == other.wrap && hidden_borders == other.hidden_borders &&
+            borders == other.borders;
     }
     bool IsDefault() const { return *this == CellLayout{}; }
     bool Hidden(CellSide side) const { return hidden_borders[static_cast<size_t>(side)]; }
@@ -124,9 +138,12 @@ struct Cell {
     Kind kind = Kind::Text;
     NumberFormat format{};
     CellLayout layout{};
+    std::string formula;
+    std::optional<std::string> display;
 
     bool operator==(const Cell& other) const {
-        return text == other.text && kind == other.kind && format == other.format && layout == other.layout;
+        return formula == other.formula && (!formula.empty() || (text == other.text && kind == other.kind)) &&
+            format == other.format && layout == other.layout;
     }
 };
 
@@ -164,6 +181,8 @@ public:
     bool SetCellFormat(CellAddress address, NumberFormat format, bool date1904);
     bool SetCellWrap(CellAddress address, bool wrap);
     bool BorderHidden(CellAddress address, CellSide side) const;
+    CellBorder BorderAt(CellAddress address, CellSide side) const;
+    bool SetCellBorder(CellAddress address, CellSide side, CellBorder border);
     bool CanEditBorder(CellAddress address, CellSide side) const;
     bool SetCellBorderHidden(CellAddress address, CellSide side, bool hide);
     bool IsLocked(CellAddress address) const;
@@ -219,30 +238,26 @@ private:
     size_t column_count_ = 0;
 };
 
-struct PivotResult;
-
-struct PivotTable {
+struct PivotLocation {
     std::string name;
     uint64_t source_sheet = 0;
     CellRange source{{}, {}};
     uint64_t output_sheet = 0;
     CellRange output{{}, {}};
-    PivotFields fields;
-    bool editable = true;
-    bool modified = true;
     bool needs_refresh = false;
-    std::optional<Cell> filter_value;
-    std::string part;
-    std::shared_ptr<const PivotResult> cache;
 };
 
-struct XlsxOriginal;
+class FormulonWorkbook;
 
 class SpreadsheetSession {
 public:
     SpreadsheetSession();
     explicit SpreadsheetSession(Sheet sheet);
-    explicit SpreadsheetSession(std::vector<Sheet> sheets, const SpreadsheetSession* previous = nullptr);
+    explicit SpreadsheetSession(std::vector<Sheet> sheets);
+    SpreadsheetSession(const SpreadsheetSession&) = delete;
+    SpreadsheetSession& operator=(const SpreadsheetSession&) = delete;
+    SpreadsheetSession(SpreadsheetSession&&) noexcept = default;
+    SpreadsheetSession& operator=(SpreadsheetSession&&) noexcept = default;
 
     Sheet& At(size_t index) { return sheets_.at(index); }
     const Sheet& At(size_t index) const { return sheets_.at(index); }
@@ -252,12 +267,11 @@ public:
     bool CanEditAxis(uint64_t sheet, SheetAxisRange range, SheetAxisEdit edit) const;
     bool HasPivotOutput(uint64_t sheet, const CellRange& range) const;
     bool SheetUsedByPivot(uint64_t sheet) const;
-    bool PreservesOriginalXlsx() const;
     bool CanChangeSheetLayout(uint64_t sheet) const;
     bool CanInsertSheetAt(size_t index) const;
     bool CanMoveSheet(size_t from, size_t to) const;
     bool CanDeleteSheet(size_t index) const;
-    bool HasOriginalFormula(uint64_t sheet, const CellRange& range) const;
+    bool HasFormula(uint64_t sheet, const CellRange& range) const;
     void MarkPivotSourceChanged(uint64_t sheet, const CellRange& range);
     size_t AddSheet();
     size_t InsertSheet(size_t index);
@@ -266,10 +280,21 @@ public:
     bool DeleteSheet(size_t index);
     void MarkSaved();
     bool date1904 = false;
-    std::vector<PivotTable> pivots;
-    std::shared_ptr<const XlsxOriginal> original_xlsx;
+    std::vector<PivotLocation> pivots;
+    static bool NativeAvailable();
+    static SpreadsheetSession LoadXlsx(const std::vector<uint8_t>& bytes);
+    std::vector<uint8_t> SaveXlsx();
+    void Synchronize();
+    void ApplyAxisShift(size_t sheet, SheetAxisShift shift, Sheet replacement, bool replay);
+    void ReadNative();
+    FormulonWorkbook& Native();
+    const FormulonWorkbook& Native() const;
 
 private:
+    std::shared_ptr<FormulonWorkbook> native_;
+    std::vector<Sheet> projection_;
+    void ReadNativePivots();
+    static uint64_t NextSheetId();
     std::vector<Sheet> sheets_;
 };
 

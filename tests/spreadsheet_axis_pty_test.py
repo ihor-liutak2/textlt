@@ -6,8 +6,8 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from editor_context_menu_pty_test import ESC, Terminal, mouse
-from spreadsheet_pivot_pty_test import tag, write_source
-from spreadsheet_pty_test import LOCKS_NS, read_xlsx
+from spreadsheet_pivot_pty_test import tag, write_formula_source, write_source
+from spreadsheet_pty_test import OFFICE_RELS, SHEET_NS, read_xlsx
 
 
 def column_header(term, column):
@@ -133,11 +133,13 @@ def run_paste_and_undo_regressions(binary):
         write_source(path)
         with ZipFile(path) as book:
             parts = {name: book.read(name) for name in book.namelist()}
-        sheet = ET.fromstring(parts["xl/worksheets/short.xml"])
-        extension = ET.SubElement(ET.SubElement(sheet, tag("extLst")), tag("ext"), {"uri": LOCKS_NS})
-        locks = ET.SubElement(extension, f"{{{LOCKS_NS}}}lockedRanges")
-        ET.SubElement(locks, f"{{{LOCKS_NS}}}range", {"ref": "ZZ3"})
-        parts["xl/worksheets/short.xml"] = ET.tostring(sheet)
+        workbook = ET.fromstring(parts["xl/workbook.xml"])
+        names = ET.SubElement(workbook, tag("definedNames"))
+        ET.SubElement(names, tag("definedName"), {"name": "_textlt_LockedRanges", "localSheetId": "1",
+            "hidden": "1", "comment": "ZZ3"}).text = "TRUE"
+        ET.register_namespace("", SHEET_NS)
+        ET.register_namespace("r", OFFICE_RELS)
+        parts["xl/workbook.xml"] = ET.tostring(workbook)
         with ZipFile(path, "w", ZIP_DEFLATED) as book:
             for name, contents in parts.items():
                 book.writestr(name, contents)
@@ -166,7 +168,7 @@ def run_paste_and_undo_regressions(binary):
             assert data["A3"] == ("inlineStr", 'He said "hi"'), data
             assert data["B3"] == ("inlineStr", "tab\tinside") and data["C3"] == ("n", "7"), data
             with ZipFile(path) as book:
-                assert any(b'ref="ZZ3"' in book.read(name) for name in book.namelist() if "/worksheets/" in name)
+                assert b'comment="ZZ3"' in book.read("xl/workbook.xml")
 
             column_c, _ = column_header(term, "C")
             term.click_at((column_c, row3[1]))
@@ -174,7 +176,7 @@ def run_paste_and_undo_regressions(binary):
             term.send("\x1a")
             term.send("\x13")
             data = read_xlsx(path)["Data"]
-            assert data["A3"] == ("inlineStr", "South") and data["B3"] == ("n", "1.0"), data
+            assert data["A3"] == ("inlineStr", "South") and data["B3"] == ("n", "1"), data
             assert data["C3"] == ("inlineStr", "Outside"), data
 
             paste_terminal(term, row5, "Older edit")
@@ -191,6 +193,34 @@ def run_paste_and_undo_regressions(binary):
             assert data["A3"] == ("inlineStr", "Newer cell edit") and data["A5"] == ("inlineStr", "South"), data
 
 
+def run_native_failure_regressions(binary):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        path = root / "references.xlsx"
+        write_formula_source(path)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, path, env) as term:
+            term.wait_for("Data┊")
+            paste_terminal(term, row_header(term, "North"), "Changed\t=1+")
+            term.wait_for("Write formula:")
+            assert not any("Changed" in row for row in term.rows)
+            assert not any("references.xlsx *" in row for row in term.rows)
+            action(term, column_header(term, "B"), "Delete Column")
+            term.wait_for("#REF!")
+            term.send("\x1a")
+            term.wait_for("Units")
+            term.send("\x13")
+            term.wait_for("Data┊")
+            data = read_xlsx(path)["Data"]
+            assert data["B2"] == ("n", "12")
+            assert data["C2"] == ("formula", "B2*2")
+            assert data["A2"] == ("inlineStr", "North")
+
+
 if __name__ == "__main__":
     run(sys.argv[1])
     run_paste_and_undo_regressions(sys.argv[1])
+    run_native_failure_regressions(sys.argv[1])

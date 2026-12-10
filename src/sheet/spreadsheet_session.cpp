@@ -1,5 +1,4 @@
 #include "sheet/spreadsheet_session.hpp"
-#include "sheet/xlsx_original.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -13,11 +12,6 @@ namespace textlt {
 namespace {
 
 constexpr std::string_view kBom = "\xEF\xBB\xBF";
-
-uint64_t NextSheetId() {
-    static std::atomic<uint64_t> next{1};
-    return next.fetch_add(1, std::memory_order_relaxed);
-}
 
 std::string UpperSheetName(std::string_view name) {
     std::string upper;
@@ -149,7 +143,7 @@ void Sheet::LoadCell(CellAddress address, Cell cell) {
     if (address.row >= kMaxRows || address.column >= kMaxColumns) {
         throw std::runtime_error("Cell is outside the Excel worksheet limits.");
     }
-    if (cell.text.empty() && cell.format.IsGeneral() && cell.layout.IsDefault()) {
+    if (cell.text.empty() && cell.formula.empty() && cell.format.IsGeneral() && cell.layout.IsDefault()) {
         cells_.erase(address);
     } else {
         cells_.insert_or_assign(address, std::move(cell));
@@ -162,12 +156,24 @@ bool Sheet::SetCell(CellAddress address, std::string text, bool date1904) {
     if (!CanEditCell(address)) return false;
     address = ContentAddress(address);
     const auto& original = CellAt(address);
-    if (original.text == text) return false;
+    const auto& input = original.formula.empty() ? original.text : original.formula;
+    if (input == text) return false;
     Cell cell{std::move(text), Cell::Kind::Text, original.format, original.layout};
-    if (!cell.format.IsGeneral() || original.kind == Cell::Kind::Number) {
+    const bool text_format = FormatCategory(cell.format) == NumberFormatCategory::Text;
+    const bool leading_zero = cell.text.size() > 1 && cell.text.front() == '0' &&
+        cell.text[1] >= '0' && cell.text[1] <= '9';
+    if (SpreadsheetSession::NativeAvailable() && !cell.text.empty() && cell.text.front() == '\'') {
+        cell.text.erase(0, 1);
+    } else if (SpreadsheetSession::NativeAvailable() && !text_format && cell.text.size() > 1 && cell.text.front() == '=') {
+        cell.formula = std::move(cell.text);
+    } else if (!cell.format.IsGeneral() || original.kind == Cell::Kind::Number ||
+               (SpreadsheetSession::NativeAvailable() && !leading_zero)) {
         if (auto number = ParseCellNumber(cell.text, cell.format, date1904)) {
             cell.kind = Cell::Kind::Number;
             cell.text = std::move(*number);
+        } else if (SpreadsheetSession::NativeAvailable() && cell.format.IsGeneral() &&
+                   (cell.text == "TRUE" || cell.text == "FALSE")) {
+            cell.kind = Cell::Kind::Boolean;
         }
     }
     LoadCell(address, std::move(cell));
@@ -182,7 +188,7 @@ std::optional<bool> Sheet::ApplyFill(std::vector<std::pair<CellAddress, std::str
         if (address.row >= kMaxRows || address.column >= kMaxColumns || IsLocked(address) ||
             MergedRangeAt(address)) return std::nullopt;
         const auto& original = CellAt(address);
-        if (original.text != value || original.kind != kind) {
+        if (!original.formula.empty() || original.text != value || original.kind != kind) {
             staged.emplace(address, Cell{std::move(value), kind, original.format, original.layout});
         }
     }
@@ -203,7 +209,7 @@ bool Sheet::SetCellFormat(CellAddress address, NumberFormat format, bool date190
     Cell cell = CellAt(address);
     if (cell.format == format) return false;
     cell.format = std::move(format);
-    if (cell.kind == Cell::Kind::Text && !cell.format.IsGeneral()) {
+    if (cell.formula.empty() && cell.kind == Cell::Kind::Text && !cell.format.IsGeneral()) {
         if (auto number = ParseCellNumber(cell.text, cell.format, date1904)) {
             cell.kind = Cell::Kind::Number;
             cell.text = std::move(*number);
@@ -232,6 +238,27 @@ bool Sheet::BorderHidden(CellAddress address, CellSide side) const {
     return neighbor && CellAt(neighbor->first).layout.Hidden(neighbor->second);
 }
 
+CellBorder Sheet::BorderAt(CellAddress address, CellSide side) const {
+    if (BorderHidden(address, side)) return {};
+    const auto border = CellAt(address).layout.borders[static_cast<size_t>(side)];
+    if (border.style) return border;
+    const auto neighbor = Neighbor(address, side);
+    return neighbor ? CellAt(neighbor->first).layout.borders[static_cast<size_t>(neighbor->second)] : CellBorder{};
+}
+
+bool Sheet::SetCellBorder(CellAddress address, CellSide side, CellBorder border) {
+    if (!CanEditBorder(address, side)) return false;
+    bool changed = false;
+    if (BorderHidden(address, side)) changed = SetCellBorderHidden(address, side, false);
+    Cell cell = CellAt(address);
+    auto& edge = cell.layout.borders[static_cast<size_t>(side)];
+    if (edge == border) return changed;
+    edge = border;
+    LoadCell(address, std::move(cell));
+    dirty = true;
+    return true;
+}
+
 bool Sheet::CanEditBorder(CellAddress address, CellSide side) const {
     const auto neighbor = Neighbor(address, side);
     if (neighbor) {
@@ -245,6 +272,7 @@ bool Sheet::SetCellBorderHidden(CellAddress address, CellSide side, bool hide) {
     if (BorderHidden(address, side) == hide || !CanEditBorder(address, side)) return false;
     Cell cell = CellAt(address);
     cell.layout.SetHidden(side, hide);
+    if (hide) cell.layout.borders[static_cast<size_t>(side)] = {};
     LoadCell(address, std::move(cell));
     // Either cell can restore their shared edge.
     if (!hide) {
@@ -328,6 +356,8 @@ bool Sheet::MergeCells(const CellRange& range, bool discard_covered_values) {
         if (current->first == range.First() || !range.Contains(current->first)) continue;
         auto& cell = current->second;
         cell.text.clear();
+        cell.formula.clear();
+        cell.display.reset();
         cell.kind = Cell::Kind::Text;
         if (cell.format.IsGeneral() && cell.layout.IsDefault()) cells_.erase(current);
     }
@@ -355,6 +385,11 @@ bool Sheet::LoadMergedRange(const CellRange& range) {
     return true;
 }
 
+uint64_t SpreadsheetSession::NextSheetId() {
+    static std::atomic<uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 SpreadsheetSession::SpreadsheetSession() : SpreadsheetSession(Sheet{}) {}
 
 SpreadsheetSession::SpreadsheetSession(Sheet sheet) {
@@ -362,26 +397,9 @@ SpreadsheetSession::SpreadsheetSession(Sheet sheet) {
     sheets_.push_back(std::move(sheet));
 }
 
-SpreadsheetSession::SpreadsheetSession(std::vector<Sheet> sheets, const SpreadsheetSession* previous)
-    : sheets_(std::move(sheets)) {
+SpreadsheetSession::SpreadsheetSession(std::vector<Sheet> sheets) : sheets_(std::move(sheets)) {
     if (sheets_.empty()) sheets_.emplace_back();
-    if (previous && previous->SheetCount() != sheets_.size()) {
-        throw std::runtime_error("The refreshed workbook has a different worksheet list.");
-    }
-    for (size_t index = 0; index < sheets_.size(); ++index) {
-        auto& sheet = sheets_[index];
-        if (!previous) {
-            sheet.id_ = NextSheetId();
-            continue;
-        }
-        const auto& old = previous->At(index);
-        if (sheet.name != old.name) {
-            throw std::runtime_error("The refreshed workbook changed its worksheet names or order.");
-        }
-        sheet.id_ = old.id_;
-        sheet.axis_revision_ = old.axis_revision_;
-        sheet.cursor = old.cursor;
-    }
+    for (auto& sheet : sheets_) sheet.id_ = NextSheetId();
 }
 
 std::optional<size_t> SpreadsheetSession::FindSheet(uint64_t id) const {
@@ -403,22 +421,12 @@ bool SpreadsheetSession::SheetUsedByPivot(uint64_t sheet) const {
     });
 }
 
-const XlsxOriginal::Worksheet* XlsxOriginal::FindSheet(uint64_t id) const {
-    const auto found = std::find_if(worksheets.begin(), worksheets.end(),
-        [id](const auto& original) { return original.sheet.Id() == id; });
-    return found == worksheets.end() ? nullptr : &*found;
-}
-
-bool SpreadsheetSession::PreservesOriginalXlsx() const {
-    return original_xlsx && (original_xlsx->contains_pivots || !pivots.empty());
-}
-
 bool SpreadsheetSession::CanChangeSheetLayout(uint64_t sheet) const {
-    return !PreservesOriginalXlsx() || !original_xlsx->FindSheet(sheet);
+    return FindSheet(sheet).has_value();
 }
 
 bool SpreadsheetSession::CanInsertSheetAt(size_t index) const {
-    return !PreservesOriginalXlsx() || index >= original_xlsx->worksheets.size();
+    return index <= sheets_.size();
 }
 
 bool SpreadsheetSession::CanMoveSheet(size_t from, size_t to) const {
@@ -431,20 +439,19 @@ bool SpreadsheetSession::CanDeleteSheet(size_t index) const {
         CanChangeSheetLayout(sheets_[index].Id()) && !SheetUsedByPivot(sheets_[index].Id());
 }
 
-bool SpreadsheetSession::HasOriginalFormula(uint64_t sheet, const CellRange& range) const {
-    const auto* original = original_xlsx ? original_xlsx->FindSheet(sheet) : nullptr;
-    if (!original) return false;
-    const auto& formulas = original->formulas;
-    auto cell = formulas.lower_bound({range.First().row, range.First().column});
-    for (; cell != formulas.end() && cell->row <= range.Last().row; ++cell) {
-        if (range.Contains(*cell)) return true;
+bool SpreadsheetSession::HasFormula(uint64_t sheet, const CellRange& range) const {
+    const auto index = FindSheet(sheet);
+    if (!index) return false;
+    const auto& cells = At(*index).Cells();
+    for (auto cell = cells.lower_bound(range.First()); cell != cells.end() && cell->first.row <= range.Last().row; ++cell) {
+        if (range.Contains(cell->first) && !cell->second.formula.empty()) return true;
     }
     return false;
 }
 
 void SpreadsheetSession::MarkPivotSourceChanged(uint64_t sheet, const CellRange& range) {
     for (auto& pivot : pivots) {
-        if (pivot.editable && pivot.source_sheet == sheet && pivot.source.Intersection(range)) {
+        if (pivot.source_sheet == sheet && pivot.source.Intersection(range)) {
             pivot.needs_refresh = true;
         }
     }
@@ -474,7 +481,6 @@ size_t SpreadsheetSession::InsertSheet(size_t index, Sheet sheet) {
         } while (name_in_use(sheet.name));
     }
     index = std::min(index, sheets_.size());
-    if (!CanInsertSheetAt(index)) throw std::runtime_error("Add new sheets after the original sheets in this Excel pivot workbook.");
     sheet.id_ = NextSheetId();
     sheet.dirty = true;
     sheets_.insert(sheets_.begin() + index, std::move(sheet));

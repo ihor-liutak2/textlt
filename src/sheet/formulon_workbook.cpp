@@ -1,10 +1,12 @@
 #include "sheet/formulon_workbook.hpp"
-#include "sheet/formulon_xlsx.hpp"
+#include "sheet/pivot_calculation.hpp"
+#include "sheet/spreadsheet_session.hpp"
 
 #include <c_api/formulon_c.h>
 
 #include <algorithm>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -13,7 +15,8 @@ namespace textlt {
 
 void RequireFormulon(int32_t status, const char* operation) {
     if (status != FM_STATUS_OK) {
-        throw std::runtime_error(std::string(operation) + ": " + fm_get_last_error_message());
+        const auto* detail = fm_get_last_error_message();
+        throw std::runtime_error(std::string(operation) + ": " + (detail ? detail : "Formulon error"));
     }
 }
 
@@ -43,15 +46,8 @@ FormulonWorkbook::FormulonWorkbook() {
 
 FormulonWorkbook::FormulonWorkbook(const std::vector<uint8_t>& bytes) {
     fm_workbook_t* workbook = nullptr;
-    auto status = fm_workbook_load(bytes.data(), bytes.size(), nullptr, &workbook);
-    if (status == FM_STATUS_IO_CONTENT_TYPE_INVALID || status == FM_STATUS_IO_RELATIONSHIP_BROKEN ||
-        status == FM_STATUS_IO_SHEET_CORRUPT || status == FM_STATUS_IO_XML_PARSE) {
-        const auto normalized = NormalizeFormulonXlsx(bytes);
-        if (!normalized.empty()) {
-            status = fm_workbook_load(normalized.data(), normalized.size(), nullptr, &workbook);
-        }
-    }
-    RequireFormulon(status, "Load Formulon workbook");
+    RequireFormulon(fm_workbook_load(bytes.data(), bytes.size(), nullptr, &workbook),
+        "Load Formulon workbook");
     workbook_.reset(workbook);
 }
 
@@ -69,6 +65,59 @@ std::vector<uint8_t> FormulonWorkbook::SaveXlsx() {
         throw std::runtime_error("Formulon reports workbook features that cannot be preserved in XLSX.");
     }
     return {buffer.get(), buffer.get() + size};
+}
+
+void FormulonWorkbook::SetCell(size_t sheet, CellAddress address, const Cell& cell) {
+    if (!cell.formula.empty()) {
+        RequireFormulon(fm_sheet_set_formula(Get(), sheet, address.row, address.column, cell.formula.c_str()),
+            "Write formula");
+        return;
+    }
+    fm_value_t value{};
+    if (!cell.text.empty()) {
+        switch (cell.kind) {
+        case Cell::Kind::Text:
+            value.kind = FM_VALUE_KIND_TEXT;
+            value.u.text = cell.text.c_str();
+            break;
+        case Cell::Kind::Number: {
+            const auto number = ParseSpreadsheetNumber(cell.text);
+            if (!number) throw std::runtime_error("Cannot store the cell as a Formulon number.");
+            value.kind = FM_VALUE_KIND_NUMBER;
+            value.u.number = *number;
+            break;
+        }
+        case Cell::Kind::Boolean:
+            value.kind = FM_VALUE_KIND_BOOL;
+            value.u.boolean = cell.text == "TRUE" || cell.text == "1";
+            break;
+        case Cell::Kind::Date: {
+            int32_t date1904 = 0;
+            RequireFormulon(fm_workbook_get_date1904(Get(), &date1904), "Read workbook date system");
+            const auto date = CellNumericValue(cell, date1904);
+            if (!date) throw std::runtime_error("Invalid date value.");
+            value.kind = FM_VALUE_KIND_NUMBER;
+            value.u.number = *date;
+            break;
+        }
+        case Cell::Kind::Error: {
+            size_t count = 0;
+            RequireFormulon(fm_get_locale_error_name_count(&count), "Read cell error codes");
+            for (size_t index = 0; index < count; ++index) {
+                const auto code = static_cast<fm_error_code_t>(index);
+                if (cell.text == fm_get_error_display_name(code)) {
+                    value.kind = FM_VALUE_KIND_ERROR;
+                    value.u.error_code = code;
+                    break;
+                }
+            }
+            if (value.kind != FM_VALUE_KIND_ERROR) throw std::runtime_error("Invalid cell error value.");
+            break;
+        }
+        }
+    }
+    RequireFormulon(fm_sheet_set_value(Get(), sheet, static_cast<uint32_t>(address.row),
+        static_cast<uint32_t>(address.column), &value), "Write edited cell to Formulon");
 }
 
 std::optional<size_t> FormulonWorkbook::FindSheet(const std::string& name) const {
@@ -126,30 +175,224 @@ std::vector<PivotValueSetting> FormulonWorkbook::PivotValueSettings(size_t sheet
         RequireFormulon(fm_sheet_get_pivot_data_field_at(Get(), sheet, pivot, index, &field), "Read pivot value field");
         const auto aggregation = std::find(std::begin(kAggregations), std::end(kAggregations), field.aggregation);
         if (aggregation == std::end(kAggregations)) throw std::runtime_error("Unsupported pivot aggregation.");
-        settings.push_back({field.name, static_cast<PivotSummary>(aggregation - std::begin(kAggregations))});
+        settings.push_back({field.name ? field.name : "", static_cast<PivotSummary>(aggregation - std::begin(kAggregations)),
+            field.field_index, field.show_as,
+            field.has_show_as_base_field ? std::optional<uint32_t>{field.show_as_base_field} : std::nullopt,
+            field.has_show_as_base_item ? std::optional<uint32_t>{field.show_as_base_item} : std::nullopt});
     }
     return settings;
 }
 
-void FormulonWorkbook::UpdatePivotValueSummaries(size_t sheet, size_t pivot,
-    const std::vector<PivotSummary>& summaries) {
-    const auto original = PivotValueSettings(sheet, pivot);
-    if (original.size() != summaries.size()) throw std::runtime_error("The pivot's value fields have changed.");
-    for (size_t index = 0; index < summaries.size(); ++index) {
-        if (original[index].summary == summaries[index]) continue;
-        fm_pivot_data_field_t field{};
-        field.struct_size = sizeof(field);
-        RequireFormulon(fm_sheet_get_pivot_data_field_at(Get(), sheet, pivot, index, &field), "Read pivot value field");
-        // Keep captions and field identity because filters and GETPIVOTDATA can refer to them.
-        const std::string name = field.name;
-        const std::optional<std::string> format = field.number_format
-            ? std::optional<std::string>(field.number_format) : std::nullopt;
-        field.name = name.c_str();
-        field.number_format = format ? format->c_str() : nullptr;
-        field.aggregation = FormulonAggregation(summaries[index]);
-        RequireFormulon(fm_sheet_set_pivot_data_field(Get(), sheet, pivot, index, &field), "Change pivot aggregation");
+PivotSettings FormulonWorkbook::ReadPivotSettings(size_t sheet, size_t pivot) const {
+    static_assert(kPivotValuesField == FM_PIVOT_VALUES_FIELD);
+    PivotSettings settings;
+    settings.values = PivotValueSettings(sheet, pivot);
+    int32_t layout = 0;
+    RequireFormulon(fm_sheet_get_pivot_report_layout(Get(), sheet, pivot, &layout), "Read pivot report layout");
+    settings.layout = layout;
+    fm_pivot_grand_totals_t totals{};
+    totals.struct_size = sizeof(totals);
+    RequireFormulon(fm_sheet_get_pivot_grand_totals(Get(), sheet, pivot, &totals), "Read pivot grand totals");
+    settings.row_totals = totals.rows;
+    settings.column_totals = totals.columns;
+
+    const auto read_axis = [&](size_t axis, auto get) {
+        size_t count = 0;
+        RequireFormulon(get(Get(), sheet, pivot, nullptr, 0, &count), "Count pivot axis fields");
+        auto& order = settings.axes[axis];
+        order.resize(count);
+        RequireFormulon(get(Get(), sheet, pivot, order.data(), count, &count), "Read pivot field order");
+    };
+    read_axis(0, fm_sheet_get_pivot_row_field_order);
+    read_axis(1, fm_sheet_get_pivot_column_field_order);
+    read_axis(2, fm_sheet_get_pivot_page_field_order);
+
+    uint32_t cache = 0;
+    RequireFormulon(fm_sheet_get_pivot_cache_id(Get(), sheet, pivot, &cache), "Find pivot cache");
+    size_t count = 0;
+    RequireFormulon(fm_sheet_get_pivot_field_count(Get(), sheet, pivot, &count), "Count pivot fields");
+    for (size_t field = 0; field < count; ++field) {
+        fm_pivot_field_info_t info{};
+        info.struct_size = sizeof(info);
+        RequireFormulon(fm_sheet_get_pivot_field_at(Get(), sheet, pivot, field, &info), "Read pivot field");
+        PivotFieldSetting view;
+        view.name = info.custom_name ? info.custom_name : info.source_name;
+        view.sort_order = info.sort_order;
+        view.subtotal = info.default_subtotal;
+        const char* formula = nullptr;
+        int32_t present = 0;
+        if (info.has_cache_field_index) {
+            RequireFormulon(fm_workbook_get_pivot_cache_field_formula(Get(), cache, info.cache_field_index, &present,
+                &formula), "Read pivot calculated field");
+            if (present && formula) view.calculated_formula = formula;
+        }
+        fm_pivot_numeric_group_t numeric{};
+        numeric.struct_size = sizeof(numeric);
+        RequireFormulon(fm_sheet_get_pivot_field_numeric_group(Get(), sheet, pivot, field, &present, &numeric),
+            "Read numeric grouping");
+        if (present) view.numeric_interval = numeric.interval;
+        fm_pivot_date_group_t date{};
+        date.struct_size = sizeof(date);
+        RequireFormulon(fm_sheet_get_pivot_field_date_group(Get(), sheet, pivot, field, &present, &date),
+            "Read date grouping");
+        if (present) view.date_periods = date.periods;
+
+        size_t item_count = 0;
+        RequireFormulon(fm_sheet_get_pivot_field_item_count(Get(), sheet, pivot, field, &item_count),
+            "Count pivot items");
+        for (size_t item = 0; item < item_count; ++item) {
+            fm_pivot_item_info_t entry{};
+            entry.struct_size = sizeof(entry);
+            RequireFormulon(fm_sheet_get_pivot_field_item_at(Get(), sheet, pivot, field, item, &entry),
+                "Read pivot item");
+            view.items.emplace_back(entry.caption ? entry.caption : entry.name ? entry.name : "(blank)");
+            view.visible.push_back(entry.visible != 0);
+        }
+        settings.fields.push_back(std::move(view));
     }
-    CheckPivotFits(sheet, pivot);
+    return settings;
+}
+
+void FormulonWorkbook::EditPivot(size_t sheet, size_t pivot, const PivotEdit& edit) {
+    const auto original = ReadPivotSettings(sheet, pivot);
+    const auto& settings = edit.settings;
+    switch (edit.page) {
+    case PivotEdit::Page::Values:
+        if (settings.values.size() < original.values.size()) {
+            throw std::runtime_error("The pivot's value fields have changed.");
+        }
+        for (size_t index = 0; index < settings.values.size(); ++index) {
+            const auto& desired = settings.values[index];
+            fm_pivot_data_field_t field{};
+            field.struct_size = sizeof(field);
+            std::string name, format;
+            if (index < original.values.size()) {
+                const auto& old = original.values[index];
+                if (old.summary == desired.summary && old.field == desired.field && old.show_as == desired.show_as &&
+                    old.base_field == desired.base_field && old.base_item == desired.base_item) continue;
+                RequireFormulon(fm_sheet_get_pivot_data_field_at(Get(), sheet, pivot, index, &field),
+                    "Read pivot value field");
+                name = field.name ? field.name : "";
+                if (field.number_format) format = field.number_format;
+                field.name = name.c_str();
+                field.number_format = format.empty() ? nullptr : format.c_str();
+            }
+            field.field_index = desired.field;
+            field.aggregation = FormulonAggregation(desired.summary);
+            field.show_as = desired.show_as;
+            field.has_show_as_base_field = desired.base_field.has_value();
+            field.show_as_base_field = desired.base_field.value_or(0);
+            field.has_show_as_base_item = desired.base_item.has_value();
+            field.show_as_base_item = desired.base_item.value_or(0);
+            if (index < original.values.size()) {
+                RequireFormulon(fm_sheet_set_pivot_data_field(Get(), sheet, pivot, index, &field),
+                    "Change pivot value field");
+            } else {
+                size_t added = 0;
+                RequireFormulon(fm_sheet_add_pivot_data_field(Get(), sheet, pivot, &field, &added),
+                    "Add pivot value field");
+            }
+        }
+        break;
+    case PivotEdit::Page::Layout: {
+        std::set<uint32_t> seen;
+        for (size_t axis = 0; axis < settings.axes.size(); ++axis) {
+            for (const auto field : settings.axes[axis]) {
+                if (!seen.insert(field).second || (field != kPivotValuesField && field >= original.fields.size()) ||
+                    (field == kPivotValuesField && (axis == 2 || original.values.size() < 2))) {
+                    throw std::runtime_error("Use each field once. Values belongs on the rows or columns axis.");
+                }
+            }
+        }
+        if (original.values.size() > 1 && !seen.count(kPivotValuesField)) {
+            throw std::runtime_error("Include Values in the row or column order.");
+        }
+        const auto set_order = [&](size_t axis, auto set) {
+            const auto& order = settings.axes[axis];
+            if (order != original.axes[axis]) {
+                RequireFormulon(set(Get(), sheet, pivot, order.data(), order.size()), "Reorder pivot axis");
+            }
+        };
+        const auto& columns = settings.axes[1];
+        if (std::find(columns.begin(), columns.end(), kPivotValuesField) != columns.end()) {
+            set_order(1, fm_sheet_set_pivot_column_field_order);
+            set_order(0, fm_sheet_set_pivot_row_field_order);
+        } else {
+            set_order(0, fm_sheet_set_pivot_row_field_order);
+            set_order(1, fm_sheet_set_pivot_column_field_order);
+        }
+        set_order(2, fm_sheet_set_pivot_page_field_order);
+        if (settings.layout != original.layout) {
+            RequireFormulon(fm_sheet_set_pivot_report_layout(Get(), sheet, pivot, settings.layout), "Change pivot layout");
+        }
+        if (settings.row_totals != original.row_totals || settings.column_totals != original.column_totals) {
+            const fm_pivot_grand_totals_patch_t totals{sizeof(totals), FM_PATCH_OP_SET, settings.row_totals,
+                FM_PATCH_OP_SET, settings.column_totals};
+            RequireFormulon(fm_sheet_update_pivot_grand_totals(Get(), sheet, pivot, &totals), "Change pivot grand totals");
+        }
+        break;
+    }
+    case PivotEdit::Page::Fields: {
+        const auto& desired = settings.fields.at(edit.field);
+        const auto& old = original.fields.at(edit.field);
+        if (desired.numeric_interval && desired.numeric_interval != old.numeric_interval) {
+            const fm_pivot_numeric_group_t group{sizeof(group), FM_TRISTATE_DEFAULT, 0, FM_TRISTATE_DEFAULT, 0,
+                *desired.numeric_interval};
+            RequireFormulon(fm_sheet_set_pivot_field_numeric_group(Get(), sheet, pivot, edit.field, &group),
+                "Group numeric pivot field");
+        } else if (desired.date_periods && desired.date_periods != old.date_periods) {
+            const fm_pivot_date_group_t group{sizeof(group), desired.date_periods, FM_PIVOT_CALENDAR_GREGORIAN, 1,
+                FM_TRISTATE_DEFAULT, 0, FM_TRISTATE_DEFAULT, 0};
+            RequireFormulon(fm_sheet_set_pivot_field_date_group(Get(), sheet, pivot, edit.field, &group),
+                "Group pivot dates");
+        }
+        if (desired.sort_order != old.sort_order || desired.subtotal != old.subtotal) {
+            fm_pivot_field_patch_t patch{};
+            patch.struct_size = sizeof(patch);
+            if (desired.sort_order != old.sort_order) {
+                patch.sort_order_op = FM_PATCH_OP_SET;
+                patch.sort_order = desired.sort_order;
+                patch.sort_by_field_op = FM_PATCH_OP_CLEAR;
+            }
+            if (desired.subtotal != old.subtotal) {
+                patch.default_subtotal_op = FM_PATCH_OP_SET;
+                patch.default_subtotal = desired.subtotal;
+            }
+            RequireFormulon(fm_sheet_update_pivot_field(Get(), sheet, pivot, edit.field, &patch), "Change pivot field");
+        }
+        for (size_t item = 0; item < desired.visible.size(); ++item) {
+            if (desired.visible[item] == old.visible.at(item)) continue;
+            fm_pivot_item_patch_t patch{};
+            patch.struct_size = sizeof(patch);
+            patch.visible_op = FM_PATCH_OP_SET;
+            patch.visible = desired.visible[item];
+            RequireFormulon(fm_sheet_update_pivot_field_item(Get(), sheet, pivot, edit.field, item, &patch),
+                "Change pivot item visibility");
+        }
+        break;
+    }
+    case PivotEdit::Page::Calculated: {
+        if (edit.calculated_formula.empty()) break;
+        uint32_t cache = 0;
+        RequireFormulon(fm_sheet_get_pivot_cache_id(Get(), sheet, pivot, &cache), "Find pivot cache");
+        if (edit.calculated_name.empty()) {
+            RequireFormulon(fm_workbook_set_pivot_cache_calculated_field_formula(Get(), cache, edit.field,
+                edit.calculated_formula.c_str()), "Change calculated pivot field");
+        } else {
+            size_t field = 0;
+            RequireFormulon(fm_workbook_add_pivot_cache_calculated_field(Get(), cache, edit.calculated_name.c_str(),
+                edit.calculated_formula.c_str(), &field), "Add calculated pivot field");
+            try {
+                AddPivotValueFields(sheet, pivot, {{field, PivotSummary::Sum}});
+            } catch (...) {
+                fm_workbook_remove_pivot_cache_calculated_field(Get(), cache, field);
+                throw;
+            }
+        }
+        break;
+    }
+    }
+    RequireFormulon(fm_sheet_project_pivot(Get(), sheet, pivot), "Project pivot table");
 }
 
 void FormulonWorkbook::AddPivotValueFields(size_t sheet, size_t pivot,
@@ -165,20 +408,105 @@ void FormulonWorkbook::AddPivotValueFields(size_t sheet, size_t pivot,
     CheckPivotFits(sheet, pivot);
 }
 
+void FormulonWorkbook::CreatePivot(size_t source, const CellRange& range, size_t destination, CellAddress anchor,
+    const std::string& name, const PivotFields& fields, const std::vector<PivotValueField>& values,
+    const Cell* filter, const std::function<void(const CellRange&)>& validate_output) {
+    if (source == destination && range.Contains(anchor)) {
+        throw std::runtime_error("The pivot cannot overlap its source.");
+    }
+    const char* source_sheet = nullptr;
+    RequireFormulon(fm_workbook_get_sheet_name(Get(), source, &source_sheet), "Read pivot source worksheet");
+    const std::string sheet_name = source_sheet;
+    const auto ref = PivotRangeLabel(range);
+    uint32_t cache = 0;
+    RequireFormulon(fm_workbook_add_pivot_cache(Get(), 0, &cache), "Create pivot cache");
+    const auto create_report = [&](size_t target, std::optional<size_t>& pivot) {
+        const fm_pivot_spec_t report{sizeof(report), name.c_str(), cache,
+            static_cast<uint32_t>(anchor.row), static_cast<uint32_t>(anchor.column)};
+        size_t index = 0;
+        RequireFormulon(fm_sheet_add_pivot(Get(), target, &report, &index), "Create pivot table");
+        pivot = index;
+        const auto axis = [&](std::optional<size_t> field, int32_t kind) {
+            if (field) RequireFormulon(fm_sheet_set_pivot_field_axis(Get(), target, index, *field, kind),
+                "Place pivot field");
+        };
+        axis(fields.rows, FM_PIVOT_AXIS_ROW);
+        axis(fields.columns, FM_PIVOT_AXIS_COLUMN);
+        axis(fields.filter, FM_PIVOT_AXIS_PAGE);
+        if (filter) {
+            size_t count = 0;
+            RequireFormulon(fm_sheet_get_pivot_field_item_count(Get(), target, index, *fields.filter, &count),
+                "Read pivot filter items");
+            for (size_t item = 0; item < count; ++item) {
+                fm_pivot_item_info_t info{};
+                info.struct_size = sizeof(info);
+                RequireFormulon(fm_sheet_get_pivot_field_item_at(Get(), target, index, *fields.filter, item, &info),
+                    "Read pivot filter item");
+                if (filter->text == (info.name ? info.name : "")) continue;
+                fm_pivot_item_patch_t patch{};
+                patch.struct_size = sizeof(patch);
+                patch.visible_op = FM_PATCH_OP_SET;
+                RequireFormulon(fm_sheet_update_pivot_field_item(Get(), target, index, *fields.filter, item, &patch),
+                    "Filter pivot item");
+            }
+        }
+        const fm_pivot_grand_totals_patch_t totals{sizeof(totals), FM_PATCH_OP_SET, fields.row_grand_totals,
+            FM_PATCH_OP_SET, fields.column_grand_totals};
+        RequireFormulon(fm_sheet_update_pivot_grand_totals(Get(), target, index, &totals), "Set pivot grand totals");
+        AddPivotValueFields(target, index, values);
+        RequireFormulon(fm_sheet_project_pivot(Get(), target, index), "Project pivot table");
+        return CheckPivotFits(target, index);
+    };
+    std::optional<size_t> pivot;
+    std::optional<size_t> probe_sheet;
+    try {
+        const fm_pivot_worksheet_source_t spec{sizeof(spec), ref.c_str(), sheet_name.c_str(), nullptr};
+        RequireFormulon(fm_workbook_set_pivot_cache_worksheet_source(Get(), cache, &spec), "Set pivot source");
+        RequireFormulon(fm_workbook_refresh_pivot_cache(Get(), cache), "Read pivot source values");
+        if (validate_output) {
+            // Formulon projects each pivot edit. Measure the final report away from the protected destination.
+            std::string probe_name = "TextLT Pivot Preview";
+            for (size_t suffix = 2; FindSheet(probe_name); ++suffix) {
+                probe_name = "TextLT Pivot Preview " + std::to_string(suffix);
+            }
+            size_t sheet_count = 0;
+            size_t sheet = 0;
+            RequireFormulon(fm_workbook_get_sheet_count(Get(), &sheet_count), "Count worksheets");
+            RequireFormulon(fm_workbook_add_sheet(Get(), probe_name.c_str(), sheet_count, &sheet),
+                "Stage pivot layout");
+            probe_sheet = sheet;
+            std::optional<size_t> probe;
+            validate_output(create_report(sheet, probe));
+            RequireFormulon(fm_sheet_remove_pivot(Get(), sheet, *probe), "Discard staged pivot");
+            RequireFormulon(fm_workbook_remove_sheet(Get(), sheet), "Discard pivot preview worksheet");
+            probe_sheet.reset();
+        }
+        const auto output = create_report(destination, pivot);
+        if (source == destination && range.Intersection(output)) {
+            throw std::runtime_error("The pivot cannot overlap its source.");
+        }
+    } catch (...) {
+        if (probe_sheet) fm_workbook_remove_sheet(Get(), *probe_sheet);
+        if (pivot) fm_sheet_remove_pivot(Get(), destination, *pivot);
+        fm_workbook_remove_pivot_cache(Get(), cache);
+        throw;
+    }
+}
+
 void FormulonWorkbook::RefreshPivot(size_t sheet, size_t pivot) {
     uint32_t cache = 0;
     RequireFormulon(fm_sheet_get_pivot_cache_id(Get(), sheet, pivot, &cache), "Find pivot cache");
     RequireFormulon(fm_workbook_refresh_pivot_cache(Get(), cache), "Refresh pivot source");
-    RequireFormulon(fm_sheet_project_pivot(Get(), sheet, pivot), "Project refreshed pivot");
-    CheckPivotFits(sheet, pivot);
 }
 
-void FormulonWorkbook::CheckPivotFits(size_t sheet, size_t pivot) const {
+CellRange FormulonWorkbook::CheckPivotFits(size_t sheet, size_t pivot) const {
     fm_spill_info_t spill{};
     spill.struct_size = sizeof(spill);
     int32_t present = 0;
     RequireFormulon(fm_sheet_get_pivot_spill(Get(), sheet, pivot, &present, &spill), "Read refreshed pivot range");
     if (!present || spill.blocked) throw std::runtime_error("The refreshed pivot cannot fit in its destination.");
+    const auto& rect = spill.rect;
+    return {{rect.first_row, rect.first_col}, {rect.last_row, rect.last_col}};
 }
 
 } // namespace textlt

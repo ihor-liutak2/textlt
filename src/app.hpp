@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -282,9 +283,9 @@ private:
     void ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& document, uint64_t id,
         const CellRange& range, const SheetSortOptions& options);
     void ClosePivotTable();
-    void ApplyPivotSummaries(size_t pivot, const std::vector<PivotSummary>& summaries);
+    void ApplyPivotSettings(size_t pivot, const PivotEdit& edit);
     void RefreshPivotTable();
-    void ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
+    void ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, const Cell* filter,
         std::string new_sheet, const std::vector<PivotValueField>& extra_values = {});
     void OpenSpreadsheetViewSettings();
     void CloseSpreadsheetViewSettings();
@@ -667,16 +668,26 @@ private:
         Sheet before;
         Sheet after;
         std::vector<SheetEditScope> edits;
+        // Formula references outside the moved range can change during a structural edit.
+        std::map<uint64_t, SheetCells> formulas_before;
+        std::map<uint64_t, SheetCells> formulas_after;
+        bool captured_references = false;
+    };
+    struct FormulaChange {
+        CellAddress address;
+        Cell before;
+        Cell after;
     };
     struct AxisChange {
         std::weak_ptr<DocumentSession> document;
         uint64_t sheet;
         bool date1904;
-        std::variant<AxisSnapshot, SheetSortOrder> operation;
+        std::variant<AxisSnapshot, SheetSortOrder, FormulaChange> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
+    void RememberSpreadsheetEdit(AxisTransaction transaction);
     void CommitAxisTransaction(AxisTransaction transaction);
-    bool ApplyAxisTransaction(const AxisTransaction& transaction, bool undo);
+    bool ApplyAxisTransaction(AxisTransaction& transaction, bool undo);
     std::optional<AxisClipboard> axis_clipboard_;
     uint64_t axis_clipboard_generation_ = 0;
     std::vector<AxisTransaction> axis_undo_;

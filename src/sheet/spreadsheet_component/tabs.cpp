@@ -164,8 +164,7 @@ bool SpreadsheetComponent::HandleSheetTabs(int x, int y) {
     if (add_sheet_box_.Contain(x, y) && !document_->read_only) {
         CommitEdit();
         const size_t added = session.AddSheet();
-        document_->is_dirty = true;
-        SelectSheet(added);
+        if (SyncWorkbook(*document_, report_error_)) SelectSheet(added);
     } else if (previous_sheet_box_.Contain(x, y) && visible_sheet_tabs_ > 0 && first_sheet_tab_ > 0) {
         --first_sheet_tab_;
     } else if (next_sheet_box_.Contain(x, y) && visible_sheet_tabs_ > 0 &&

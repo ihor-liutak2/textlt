@@ -36,8 +36,11 @@ public:
         std::vector<FillChoice> choices;
     };
     using RequestFill = std::function<void(FillRequest)>;
+    using RecordFormulaEdit = std::function<void(const std::shared_ptr<DocumentSession>&, uint64_t, CellAddress,
+        Cell, Cell)>;
 
-    explicit SpreadsheetComponent(const Theme& theme, RequestFill request_fill = {});
+    explicit SpreadsheetComponent(const Theme& theme, RequestFill request_fill = {},
+        std::function<void(std::string)> report_error = {}, RecordFormulaEdit record_formula_edit = {});
     void SetFillAlphabet(std::string alphabet) { fill_alphabet_ = std::move(alphabet); }
 
     void Bind(std::shared_ptr<DocumentSession> document);
@@ -75,7 +78,7 @@ public:
     bool MergeWouldDiscardValues();
     std::function<void(bool)> MergeSelectionTarget() const;
     void UnmergeSelection();
-    void ApplyCellFormat(NumberFormat format);
+    void ApplyCellFormat(NumberFormat format, std::optional<CellBorderEdit> border = {});
     void ClearSelectedCell();
     std::function<void(std::string)> CellPasteTarget() const;
     bool Edits(const DocumentSession* document) const;
@@ -145,6 +148,9 @@ private:
     Sheet& CurrentSheet();
     CellRange Selection() const;
     void MarkChanged();
+    static bool EditCell(const std::shared_ptr<DocumentSession>& document, uint64_t sheet, CellAddress address,
+        std::string text, const std::function<void(std::string)>& report_error, const RecordFormulaEdit& record);
+    static bool SyncWorkbook(DocumentSession& document, const std::function<void(std::string)>& report_error);
     int RowHeight(size_t row);
     int RowResizeEdge(const GridSpan& row) const;
     bool HandleSheetTabs(int x, int y);
@@ -163,6 +169,8 @@ private:
 
     const Theme& theme_;
     RequestFill request_fill_;
+    std::function<void(std::string)> report_error_;
+    RecordFormulaEdit record_formula_edit_;
     std::string fill_alphabet_;
     std::shared_ptr<DocumentSession> document_;
     Viewport viewport_;

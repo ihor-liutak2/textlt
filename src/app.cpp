@@ -463,17 +463,17 @@ TextltApp::TextltApp()
           },
           [this] { CloseSpreadsheetViewSettings(); }),
       spreadsheet_cell_format_(current_theme_,
-          [this](NumberFormat format) {
-              if (auto sheet = ActiveSpreadsheet()) sheet->ApplyCellFormat(std::move(format));
+          [this](NumberFormat format, std::optional<CellBorderEdit> border) {
+              if (auto sheet = ActiveSpreadsheet()) sheet->ApplyCellFormat(std::move(format), border);
           },
           [this] { CloseSpreadsheetCellFormat(); }),
       pivot_table_modal_(current_theme_,
-          [this](PivotTable pivot, const PivotResult& result, std::optional<size_t> existing, std::string name,
+          [this](PivotLocation pivot, const PivotFields& fields, const Cell* filter, std::string name,
               const std::vector<PivotValueField>& extra_values) {
-              ApplyPivotTable(std::move(pivot), result, existing, std::move(name), extra_values);
+              ApplyPivotTable(std::move(pivot), fields, filter, std::move(name), extra_values);
           },
-          [this](size_t pivot, const std::vector<PivotSummary>& summaries) {
-              ApplyPivotSummaries(pivot, summaries);
+          [this](size_t pivot, const PivotEdit& edit) {
+              ApplyPivotSettings(pivot, edit);
           },
           [this] { ClosePivotTable(); }),
       sheet_sort_modal_(current_theme_, [this] { CloseSpreadsheetSort(); }),
@@ -701,7 +701,13 @@ TextltApp::TextltApp()
     editor_pane_renderers_.clear();
     for (size_t pane_index = 0; pane_index < editor_pane_components_.size(); ++pane_index) {
         spreadsheet_panes_[pane_index] = ftxui::Make<SpreadsheetComponent>(current_theme_,
-            [this](SpreadsheetComponent::FillRequest request) { PresentSpreadsheetFill(std::move(request)); });
+            [this](SpreadsheetComponent::FillRequest request) { PresentSpreadsheetFill(std::move(request)); },
+            [this](std::string error) { NotifyWarning(std::move(error)); },
+            [this](const std::shared_ptr<DocumentSession>& document, uint64_t sheet, CellAddress address,
+                Cell before, Cell after) {
+                RememberSpreadsheetEdit({{document, sheet, document->spreadsheet->date1904,
+                    FormulaChange{address, std::move(before), std::move(after)}}});
+            });
         auto pane_content = ftxui::Container::Tab({
             editor_pane_components_[pane_index],
             spreadsheet_panes_[pane_index],

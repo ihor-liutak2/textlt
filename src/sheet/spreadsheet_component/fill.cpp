@@ -86,13 +86,12 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
         const size_t last_index = first_index + destination->Area() - 1;
         const auto apply = [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_,
             seeds = drag.seeds, destination = *destination, first = std::move(drag.first), second = std::move(drag.second),
-            occupied, first_index](const CellFillSeries& series) {
+            occupied, first_index, report_error = report_error_](const CellFillSeries& series) {
             const auto target = document.lock();
             if (!target || target->read_only || !target->spreadsheet) return false;
             const auto sheet_index = target->spreadsheet->FindSheet(sheet_id);
             const auto& workbook = *target->spreadsheet;
-            if (!sheet_index || workbook.HasPivotOutput(sheet_id, destination) ||
-                (workbook.PreservesOriginalXlsx() && workbook.HasOriginalFormula(sheet_id, destination))) return false;
+            if (!sheet_index || workbook.HasPivotOutput(sheet_id, destination)) return false;
             auto& target_sheet = target->spreadsheet->At(*sheet_index);
             if (target_sheet.TextAt(seeds.First()) != first || target_sheet.MergedRangeAt(seeds.First()) ||
                 (second && (target_sheet.TextAt(seeds.Last()) != *second || target_sheet.MergedRangeAt(seeds.Last())))) {
@@ -114,7 +113,7 @@ void SpreadsheetComponent::FinishFillDrag(FillDrag drag, int x, int y) {
             const auto changed = target_sheet.ApplyFill(std::move(values), series.numeric);
             if (!changed) return false;
             if (*changed) {
-                target->is_dirty = true;
+                if (!SyncWorkbook(*target, report_error)) return false;
                 target->spreadsheet->MarkPivotSourceChanged(sheet_id, destination);
             }
             return true;

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -66,7 +67,7 @@ public:
     LineEnding line_ending = LineEnding::LF;
     bool read_only = false;
     bool temporary = false;
-    std::optional<SpreadsheetSession> spreadsheet;
+    std::shared_ptr<SpreadsheetSession> spreadsheet;
     // Set only on the temporary documents created by Git side-by-side compare.
     std::string lexer_path;
     std::string git_compare_label;

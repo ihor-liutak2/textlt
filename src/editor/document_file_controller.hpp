@@ -103,7 +103,7 @@ private:
     struct OpenedFileState {
         std::filesystem::path path;
         std::string content;
-        std::optional<SpreadsheetSession> draft_workbook;
+        std::string draft_workbook;
         size_t row = 0;
         size_t column = 0;
         bool memory_only = false;
@@ -138,6 +138,7 @@ private:
     std::vector<RecentFileEntry> recent_files_;
     std::vector<FavoriteFileEntry> favorite_files_;
     OpenedConfig opened_config_;
+    std::vector<OpenedFileState> unrestored_workbook_drafts_;
 };
 
 } // namespace textlt

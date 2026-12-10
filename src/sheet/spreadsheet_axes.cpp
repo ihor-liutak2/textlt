@@ -167,7 +167,7 @@ bool SpreadsheetSession::CanReplaceCells(uint64_t id, const CellRange& range) co
     const auto index = FindSheet(id);
     if (!index || range.Last().row >= Sheet::kMaxRows || range.Last().column >= Sheet::kMaxColumns) return false;
     const auto& sheet = At(*index);
-    return !sheet.HasLockedCells(range) && !HasPivotOutput(id, range) && !HasOriginalFormula(id, range) &&
+    return !sheet.HasLockedCells(range) && !HasPivotOutput(id, range) &&
         std::none_of(sheet.MergedRanges().begin(), sheet.MergedRanges().end(),
             [&](const auto& merged) { return merged.Intersection(range).has_value(); });
 }
@@ -181,7 +181,6 @@ bool SpreadsheetSession::CanEditAxis(uint64_t id, SheetAxisRange range, SheetAxi
     if (!CanChangeSheetLayout(id)) return false;
     const auto affected = SheetAxisRange{range.axis, range.first, range.Limit() - range.first}.Cells();
     if (sheet.HasLockedCells(affected) || HasPivotOutput(id, affected) ||
-        HasOriginalFormula(id, affected) ||
         std::any_of(sheet.MergedRanges().begin(), sheet.MergedRanges().end(),
             [&](const auto& merged) {
                 if (edit == SheetAxisEdit::Insert) {

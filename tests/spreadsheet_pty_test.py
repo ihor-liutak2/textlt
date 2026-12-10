@@ -14,7 +14,6 @@ from editor_context_menu_pty_test import ANSI, ESC, Terminal, mouse
 SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
-LOCKS_NS = "urn:textlt:spreadsheet:locked-ranges"
 LONG_SHEET_NAME = "年度123456789012345678901Extra"
 VISIBLE_SHEET_NAME = "年度123456789012345678901"
 
@@ -29,15 +28,29 @@ def read_xlsx(path):
         workbook = ET.fromstring(book.read("xl/workbook.xml"))
         relationships = ET.fromstring(book.read("xl/_rels/workbook.xml.rels"))
         targets = {link.attrib["Id"]: link.attrib["Target"] for link in relationships}
+        strings = []
+        for link in relationships:
+            if link.get("Type", "").endswith("/sharedStrings"):
+                target = link.get("Target")
+                part = target.lstrip("/") if target.startswith("/") else "xl/" + target
+                strings = ["".join(node.text or "" for node in item.findall(tag("t"))
+                                   + item.findall(tag("r") + "/" + tag("t")))
+                           for item in ET.fromstring(book.read(part))]
+                break
         for sheet in workbook.find(tag("sheets")):
             target = targets[sheet.attrib[f"{{{OFFICE_RELS}}}id"]]
-            worksheet = ET.fromstring(book.read("xl/" + target))
+            part = target.lstrip("/") if target.startswith("/") else "xl/" + target
+            worksheet = ET.fromstring(book.read(part))
             cells = {}
             for cell in worksheet.iter(tag("c")):
-                assert cell.find(tag("f")) is None
                 kind = cell.get("t", "n")
                 value = cell.findtext(".//" + tag("t")) if kind == "inlineStr" else cell.findtext(tag("v"))
-                cells[cell.attrib["r"]] = (kind, value)
+                if kind == "s":
+                    kind, value = "inlineStr", strings[int(value)]
+                if cell.find(tag("f")) is not None:
+                    kind, value = "formula", cell.findtext(tag("f"))
+                if value is not None:
+                    cells[cell.attrib["r"]] = (kind, value)
             sheets[sheet.attrib["name"]] = cells
     return sheets
 
@@ -72,11 +85,11 @@ def write_excel_style_fixture(path, *, short_name="Q"):
             ("rId9", "worksheet", "worksheets/other.xml"), ("rId4", "sharedStrings", "strings.xml"),
             ("rId8", "worksheet", "/xl/worksheets/input.xml"), ("rId5", "worksheet", "worksheets/short.xml"),
             ("styles", "styles", "styles.xml")))
-        book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:rel="{OFFICE_RELS}">'
+        book.writestr("xl/workbook.xml", f'<workbook xmlns="{SHEET_NS}" xmlns:r="{OFFICE_RELS}">'
                       '<workbookPr date1904="1"/>'
-                      f'<sheets><sheet name="{LONG_SHEET_NAME}" sheetId="8" rel:id="rId8"/>'
-                      f'<sheet name="{short_name}" sheetId="9" rel:id="rId5"/>'
-                      '<sheet name="Sheet 4" sheetId="12" rel:id="rId9"/></sheets></workbook>')
+                      f'<sheets><sheet name="{LONG_SHEET_NAME}" sheetId="8" r:id="rId8"/>'
+                      f'<sheet name="{short_name}" sheetId="9" r:id="rId5"/>'
+                      '<sheet name="Sheet 4" sheetId="12" r:id="rId9"/></sheets></workbook>')
         book.writestr("xl/strings.xml", f'<sst xmlns="{SHEET_NS}"><si>'
                       '<r><t>Shared </t></r><r><t>value</t></r><rPh sb="0" eb="1"><t>ignored</t></rPh>'
                       '</si></sst>')
@@ -99,7 +112,8 @@ def write_excel_style_fixture(path, *, short_name="Q"):
                       '<row r="2"><c r="A2" s="2"><v>1</v></c><c r="B2" s="3"><v>7</v></c>'
                       '<c r="D2" s="4"/></row><row r="5" ht="42.5" customHeight="1"/>'
                       '</sheetData></worksheet>')
-        book.writestr("xl/worksheets/other.xml", f'<worksheet xmlns="{SHEET_NS}"><sheetData>'
+        book.writestr("xl/worksheets/other.xml", f'<worksheet xmlns="{SHEET_NS}">'
+                      '<sheetFormatPr defaultColWidth="15"/><sheetData>'
                       '<row r="1"><c r="A1" t="inlineStr"><is><t>second tab</t></is></c>'
                       '<c r="B1" t="inlineStr"><is><t>_x005F_x000D_</t></is></c></row>'
                       '<row r="1048576"><c r="XFD1048576"><v>9.75</v></c></row>'
@@ -453,7 +467,7 @@ def run(binary):
             choose_cell_action(term, cell_b, "Hide Right Border")
             term.click("Q  ┊")
             original = term.wait_for("12.50%")
-            _, row_two = term.position("01-02-04")
+            _, row_two = term.position("1/2/04")
             term.position("ID 007")
             column_a, header_y = term.position(" A ")
             column_b, _ = term.position(" B ")
@@ -502,18 +516,19 @@ def run(binary):
             term.position("_x000D_")
             term.click("[+]")
             term.wait_for("Sheet 5*┊")
-            term.send("=literal\r")
+            term.send("'=literal\r")
             term.send("\x13")
             saved = read_xlsx(incoming)
             assert list(saved) == [LONG_SHEET_NAME, "Q", "Sheet 4", "Sheet 5"]
             assert saved["Q"] == {
-                "A1": ("n", "0.125"), "A2": ("n", "1"), "B1": ("n", "1234.50"),
-                "B2": ("n", "7"), "C1": ("n", "7"), "D1": ("n", "123456"), "D2": ("n", None),
+                "A1": ("n", "0.125"), "A2": ("n", "1"), "B1": ("n", "1234.5"),
+                "B2": ("n", "7"), "C1": ("n", "7"), "D1": ("n", "123456"),
             }
             check_sheet_formats(incoming)
             assert saved[LONG_SHEET_NAME] == {
-                "B2": ("inlineStr", "Shared value"), "D2": ("n", "42"),
-                "E2": ("b", "1"), "F2": ("e", "#N/A"), "H2": ("d", "2026-12-06"),
+                "B2": ("inlineStr", "Shared value"), "D2": ("formula", "21*2"),
+                "E2": ("b", "1"), "F2": ("e", "#N/A"), "G2": ("formula", "21*3"),
+                "H2": ("n", "44900"),
             }
             assert saved["Sheet 4"] == {
                 "A1": ("inlineStr", "second tab"), "B1": ("inlineStr", "_x005F_x000D_"),
@@ -611,10 +626,13 @@ def run_tabs(binary):
 
 def check_range_workbook(path, expected_locks):
     with ZipFile(path) as book:
-        ns = {"s": SHEET_NS, "lock": LOCKS_NS}
+        ns = {"s": SHEET_NS}
         sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
-        locks = {item.attrib["ref"] for item in sheet.findall(".//lock:range", ns)}
-        assert locks == expected_locks
+        workbook = ET.fromstring(book.read("xl/workbook.xml"))
+        locks = {part for name in workbook.findall(".//s:definedName", ns)
+                 if name.get("name") == "_textlt_LockedRanges" and name.get("localSheetId") == "0"
+                 for part in name.get("comment", "").split(",")}
+        assert locks == expected_locks, locks
         styles = ET.fromstring(book.read("xl/styles.xml"))
         for address, expected_edges in {
             "A1": set(), "B1": {"right"}, "A2": {"bottom"}, "B2": {"bottom", "right"},
@@ -1001,8 +1019,8 @@ def run_sort_regressions(binary):
         part = "xl/worksheets/input.xml"
         with ZipFile(fixture) as source, ZipFile(dates, "w", ZIP_DEFLATED) as output:
             for name in source.namelist():
-                output.writestr(name, f'<worksheet xmlns="{SHEET_NS}"><sheetData>{rows}</sheetData></worksheet>'
-                                if name == part else source.read(name))
+                output.writestr(name, f'<worksheet xmlns="{SHEET_NS}"><sheetFormatPr defaultColWidth="15"/>'
+                                f'<sheetData>{rows}</sheetData></worksheet>' if name == part else source.read(name))
 
         with Terminal(binary, root, dates, env) as term:
             ax, _ = term.wait_for(" A ")
@@ -1011,7 +1029,8 @@ def run_sort_regressions(binary):
             term.position("A1:B4")
             term.click(" Sheet ")
             term.click("Sort Ascending")
-            ordered = [term.position(label)[1] for label in ("first-utc", "after-first", "before-last", " last ")]
+            # Formulon imports Excel date cells as wall-clock serials.
+            ordered = [term.position(label)[1] for label in ("after-first", "first-utc", " last ", "before-last")]
             assert ordered == sorted(set(ordered)), term.rows
 
 

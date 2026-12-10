@@ -1,7 +1,5 @@
 #include "file_manager.hpp"
 
-#include "sheet/xlsx_codec.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -92,7 +90,7 @@ void WriteFileContent(const std::filesystem::path& path, const std::string& cont
     }
 }
 
-void WriteWorkbookAtomically(const std::filesystem::path& path, const SpreadsheetSession& workbook) {
+void WriteWorkbookAtomically(const std::filesystem::path& path, SpreadsheetSession& workbook) {
     namespace fs = std::filesystem;
     const auto target = fs::weakly_canonical(fs::absolute(path));
     const auto parent = target.parent_path();
@@ -107,7 +105,11 @@ void WriteWorkbookAtomically(const std::filesystem::path& path, const Spreadshee
 
     const auto temporary = staging / "document";
     try {
-        XlsxCodec::Write(workbook, temporary);
+        const auto bytes = workbook.SaveXlsx();
+        std::ofstream output(temporary, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        output.close();
+        if (!output) throw std::runtime_error("Unable to write Formulon XLSX.");
         const auto status = fs::status(target);
         if (fs::is_regular_file(status)) {
             fs::permissions(temporary, status.permissions());
@@ -519,9 +521,12 @@ std::shared_ptr<DocumentSession> FileManager::Open(const std::filesystem::path& 
     try {
         auto doc = std::make_shared<DocumentSession>(path);
         if (IsXlsxPath(path)) {
-            doc->spreadsheet.emplace(XlsxCodec::Read(path));
+            const auto bytes = ReadFileContent(path);
+            doc->spreadsheet = std::make_shared<SpreadsheetSession>(
+                SpreadsheetSession::LoadXlsx({bytes.begin(), bytes.end()}));
         } else if (mode == FileOpenMode::CsvSheet) {
-            doc->spreadsheet.emplace(CsvCodec::Decode(ReadFileContent(path)));
+            doc->spreadsheet = std::make_shared<SpreadsheetSession>(CsvCodec::Decode(ReadFileContent(path)));
+            doc->spreadsheet->Synchronize();
         } else {
             doc->LoadContent(ReadFileContent(path), path);
         }

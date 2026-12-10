@@ -12,7 +12,10 @@
 #include "ftxui/component/event.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/dom/node.hpp"
-#include "sheet/xlsx_codec.hpp"
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+#include "c_api/formulon_c.h"
+#include "sheet/formulon_workbook.hpp"
+#endif
 
 namespace textlt {
 
@@ -83,30 +86,33 @@ void TextltApp::OpenPivotTable() {
         NotifyWarning("This workbook is read-only.");
         return;
     }
+    if (!SpreadsheetSession::NativeAvailable()) {
+        NotifyWarning("Pivot tables require a build with Formulon enabled.");
+        return;
+    }
     component->CommitEdit();
     const auto editing = component->SelectedPivot();
-    std::vector<PivotValueSetting> native_values;
-    if (editing && !document->spreadsheet->pivots[*editing].editable) {
+    std::optional<PivotSettings> native_settings;
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
-        try {
-            native_values = XlsxCodec::ReadFormulonPivotValues(*document->spreadsheet, *editing);
-        } catch (const std::exception& failure) {
-            NotifyWarning(failure.what());
-            return;
+    try {
+        auto& workbook = *document->spreadsheet;
+        workbook.Synchronize();
+        if (editing) {
+            const auto& report = workbook.pivots.at(*editing);
+            const auto sheet = *workbook.FindSheet(report.output_sheet);
+            const auto pivot = workbook.Native().FindPivot(sheet, report.name);
+            if (!pivot) throw std::runtime_error("The selected pivot is unavailable.");
+            native_settings = workbook.Native().ReadPivotSettings(sheet, *pivot);
         }
-        if (native_values.empty()) {
-            NotifyWarning("This pivot has no value fields to edit.");
-            return;
-        }
-#else
-        NotifyWarning("This pivot can be edited in Excel.");
+    } catch (const std::exception& failure) {
+        NotifyWarning(failure.what());
         return;
-#endif
     }
+#endif
     pivot_document_ = document;
     SetActiveLayer(UiLayer::PivotTable);
     pivot_table_modal_.Open(*document->spreadsheet, component->ActiveSheetId(),
-        component->SelectedRange(), editing, std::move(native_values));
+        component->SelectedRange(), editing, std::move(native_settings));
 }
 
 void TextltApp::ClosePivotTable() {
@@ -115,113 +121,131 @@ void TextltApp::ClosePivotTable() {
     FocusEditor();
 }
 
-void TextltApp::ApplyPivotTable(PivotTable pivot, const PivotResult& result, std::optional<size_t> existing,
+void TextltApp::ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, const Cell* filter,
     std::string new_sheet, const std::vector<PivotValueField>& extra_values) {
-    const auto component = ActiveSpreadsheet();
-    const auto document = component ? component->BoundDocument() : nullptr;
-    if (!document || document->read_only ||
-        (pivot_table_modal_.IsOpen() && pivot_document_ != document)) {
-        throw std::runtime_error("The active workbook is unavailable.");
-    }
-    auto workbook = *document->spreadsheet;
-    if (!existing) {
-        for (size_t number = workbook.pivots.size() + 1;; ++number) {
-            pivot.name = "PivotTable" + std::to_string(number);
-            if (std::none_of(workbook.pivots.begin(), workbook.pivots.end(),
-                [&](const auto& table) { return table.name == pivot.name; })) break;
-        }
-        if (!pivot.output_sheet) {
-            if (new_sheet.empty() || ftxui::Utf8ToGlyphs(new_sheet).size() > 31 ||
-                new_sheet.find_first_of("[]:*?/\\") != std::string::npos ||
-                new_sheet.front() == '\'' || new_sheet.back() == '\'') {
-                throw std::runtime_error("Enter a valid Excel worksheet name of 1–31 characters.");
-            }
-            const auto fold = [](std::string value) {
-                for (auto& ch : value) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                return value;
-            };
-            for (size_t index = 0; index < workbook.SheetCount(); ++index) {
-                if (fold(workbook.At(index).name) == fold(new_sheet)) {
-                    throw std::runtime_error("That worksheet name is already in use.");
-                }
-            }
-            const auto index = workbook.AddSheet();
-            auto& sheet = workbook.At(index);
-            sheet.name = std::move(new_sheet);
-            pivot.output_sheet = sheet.Id();
-        }
-    }
-    MaterializePivot(workbook, pivot, result, existing);
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
-    if (!extra_values.empty()) {
-        workbook = XlsxCodec::AddFormulonPivotValues(workbook,
-            existing.value_or(workbook.pivots.size() - 1), extra_values);
-    }
-#else
-    (void)extra_values;
-#endif
-    XlsxCodec::ValidatePreservedWorkbook(workbook);
-    const auto destination = *workbook.FindSheet(pivot.output_sheet);
-    *document->spreadsheet = std::move(workbook);
-    document->is_dirty = true;
-    component->UseCompactGrid();
-    component->SelectSheet(destination);
-    if (pivot_table_modal_.IsOpen()) ClosePivotTable();
-    active_action_ = existing ? "Pivot table updated" : "Pivot table created";
-}
-
-void TextltApp::ApplyPivotSummaries(size_t pivot, const std::vector<PivotSummary>& summaries) {
 #ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     const auto component = ActiveSpreadsheet();
     const auto document = component ? component->BoundDocument() : nullptr;
     if (!document || document->read_only || document != pivot_document_) {
         throw std::runtime_error("The active workbook is unavailable.");
     }
-    if (!summaries.empty()) {
-        auto& workbook = *document->spreadsheet;
-        workbook = XlsxCodec::UpdateFormulonPivotValues(workbook, pivot, summaries);
-        document->is_dirty = true;
-        active_action_ = "Pivot table updated";
+    auto& workbook = *document->spreadsheet;
+    const auto source = *workbook.FindSheet(pivot.source_sheet);
+    for (size_t number = workbook.pivots.size() + 1;; ++number) {
+        pivot.name = "PivotTable" + std::to_string(number);
+        if (std::none_of(workbook.pivots.begin(), workbook.pivots.end(),
+            [&](const auto& table) { return table.name == pivot.name; })) break;
     }
+    const bool add_sheet = !pivot.output_sheet;
+    if (add_sheet) {
+        if (new_sheet.empty() || ftxui::Utf8ToGlyphs(new_sheet).size() > 31 ||
+            new_sheet.find_first_of("[]:*?/\\") != std::string::npos ||
+            new_sheet.front() == '\'' || new_sheet.back() == '\'') {
+            throw std::runtime_error("Enter a valid Excel worksheet name of 1–31 characters.");
+        }
+        if (workbook.Native().FindSheet(new_sheet)) {
+            throw std::runtime_error("That worksheet name is already in use.");
+        }
+    }
+    size_t destination = add_sheet ? workbook.SheetCount() : *workbook.FindSheet(pivot.output_sheet);
+    auto& native = workbook.Native();
+    auto* book = native.Get();
+    if (add_sheet) {
+        RequireFormulon(fm_workbook_add_sheet(book, new_sheet.c_str(), destination, &destination), "Add pivot worksheet");
+    }
+    try {
+        std::vector<PivotValueField> values{{fields.values, fields.summary}};
+        values.insert(values.end(), extra_values.begin(), extra_values.end());
+        auto anchor = pivot.output.First();
+        if (fields.filter) anchor.row += 3;
+        if (anchor.row >= Sheet::kMaxRows) throw std::runtime_error("The pivot exceeds the worksheet.");
+        std::function<void(const CellRange&)> validate_output;
+        if (!add_sheet && !workbook.At(destination).LockedRanges().empty()) {
+            validate_output = [&](const CellRange& output) {
+                if (workbook.At(destination).HasLockedCells(output)) {
+                    throw std::runtime_error("The pivot destination overlaps locked cells.");
+                }
+            };
+        }
+        native.CreatePivot(source, pivot.source, destination, anchor, pivot.name, fields, values, filter, validate_output);
+    } catch (...) {
+        if (add_sheet) fm_workbook_remove_sheet(book, destination);
+        throw;
+    }
+    workbook.ReadNative();
+    workbook.At(destination).cursor = pivot.output.First();
+    workbook.At(destination).dirty = true;
+    document->is_dirty = true;
+    component->UseCompactGrid();
+    component->SelectSheet(destination);
+    ClosePivotTable();
+    active_action_ = "Pivot table created";
+#else
+    (void)pivot;
+    (void)fields;
+    (void)filter;
+    (void)new_sheet;
+    (void)extra_values;
+#endif
+}
+
+void TextltApp::ApplyPivotSettings(size_t pivot, const PivotEdit& edit) {
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
+    const auto component = ActiveSpreadsheet();
+    const auto document = component ? component->BoundDocument() : nullptr;
+    if (!document || document->read_only || document != pivot_document_) {
+        throw std::runtime_error("The active workbook is unavailable.");
+    }
+    auto& workbook = *document->spreadsheet;
+    const auto& report = workbook.pivots.at(pivot);
+    const auto sheet = *workbook.FindSheet(report.output_sheet);
+    const auto index = workbook.Native().FindPivot(sheet, report.name);
+    if (!index) throw std::runtime_error("The selected pivot is unavailable.");
+    try {
+        workbook.Native().EditPivot(sheet, *index, edit);
+    } catch (...) {
+        workbook.ReadNative();
+        workbook.At(sheet).dirty = true;
+        document->is_dirty = true;
+        throw;
+    }
+    workbook.ReadNative();
+    workbook.At(sheet).dirty = true;
+    document->is_dirty = true;
+    active_action_ = "Pivot table updated";
     ClosePivotTable();
 #else
     (void)pivot;
-    (void)summaries;
+    (void)edit;
 #endif
 }
 
 void TextltApp::RefreshPivotTable() {
+#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     if (workspace_mode_ != WorkspaceMode::Documents) return;
     const auto component = ActiveSpreadsheet();
     if (!component || !component->CanRefreshPivot()) return;
     CloseDropdown();
     component->CommitEdit();
     const auto index = component->SelectedPivot();
+    if (!index) return;
     const auto document = component->BoundDocument();
     auto& workbook = *document->spreadsheet;
-    auto pivot = workbook.pivots[*index];
     try {
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
-        if (!pivot.editable && workbook.PreservesOriginalXlsx()) {
-            workbook = XlsxCodec::RefreshFormulonPivot(workbook, *index);
-            document->is_dirty = true;
-            active_action_ = "Pivot table updated";
-            return;
-        }
-#endif
-        const auto source = workbook.FindSheet(pivot.source_sheet);
-        if (!source) throw std::runtime_error("The source worksheet is missing.");
-        const auto& source_sheet = workbook.At(*source);
-        if (pivot.fields.filter && pivot.filter_value) {
-            const auto items = PivotFilterItems(source_sheet, pivot.source, *pivot.fields.filter);
-            pivot.fields.filter_item = FindPivotFilterItem(items, *pivot.filter_value);
-            if (!pivot.fields.filter_item) throw std::runtime_error("The selected pivot filter value is missing.");
-        }
-        const auto result = CalculatePivot(source_sheet, pivot.source, pivot.fields);
-        ApplyPivotTable(pivot, result, index, {});
+        const auto& report = workbook.pivots.at(*index);
+        const auto sheet = *workbook.FindSheet(report.output_sheet);
+        const auto pivot = workbook.Native().FindPivot(sheet, report.name);
+        if (!pivot) throw std::runtime_error("The selected pivot is unavailable.");
+        workbook.Native().RefreshPivot(sheet, *pivot);
+        workbook.pivots.at(*index).needs_refresh = false;
+        workbook.ReadNative();
+        workbook.At(sheet).dirty = true;
+        document->is_dirty = true;
+        active_action_ = "Pivot table updated";
     } catch (const std::exception& failure) {
         NotifyWarning(failure.what());
     }
+#endif
 }
 
 void TextltApp::OpenSpreadsheetViewSettings() {

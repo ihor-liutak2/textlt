@@ -445,6 +445,12 @@ NumberFormatCategory FormatCategory(const NumberFormat& format) {
     return Category::Custom;
 }
 
+std::string NativeNumberFormatCode(const NumberFormat& format) {
+    if (!format.code.empty()) return format.code;
+    const auto code = BuiltinCode(format.builtin);
+    return code.empty() ? "General" : std::string(code);
+}
+
 NumberFormat PresetFormat(NumberFormatCategory category) {
     const size_t index = static_cast<size_t>(category);
     return index < kPresets.size() ? NumberFormat{kPresets[index], {}} : NumberFormat{};
@@ -476,6 +482,7 @@ std::optional<double> CellNumericValue(const Cell& cell, bool date1904) {
 }
 
 std::optional<std::string> DisplayCellValue(const Cell& cell, bool date1904) {
+    if (cell.display) return cell.display;
     if (cell.format.IsGeneral() || cell.text.empty()) return std::nullopt;
     const auto code = cell.format.code.empty() ? BuiltinCode(cell.format.builtin) : std::string_view(cell.format.code);
     if (code.empty()) return std::nullopt;

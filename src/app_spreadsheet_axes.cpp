@@ -167,7 +167,11 @@ void TextltApp::PasteSpreadsheetAxis(const std::shared_ptr<DocumentSession>& doc
             if (parsed) {
                 SheetCells destination_cells;
                 for (const auto& [address, cell] : payload->cells) {
-                    destination_cells.emplace(range.Offset(address, range.first + range.Position(address)), cell);
+                    auto value = cell;
+                    if (SpreadsheetSession::NativeAvailable() && value.text.size() > 1 && value.text.front() == '=') {
+                        value.formula = std::move(value.text);
+                    }
+                    destination_cells.emplace(range.Offset(address, range.first + range.Position(address)), std::move(value));
                 }
                 destination.after.ReplaceCells(bounds, destination_cells);
             } else {
@@ -281,7 +285,7 @@ void TextltApp::ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& doc
         throw std::invalid_argument("Select at least two rows or columns of data to sort.");
     }
     const CellRange data(records.Offset(range.First(), start), range.Last());
-    if (!book.CanReplaceCells(id, data)) {
+    if (!book.CanReplaceCells(id, data) || book.HasFormula(id, data)) {
         throw std::runtime_error("The sort range includes locked or merged cells, formulas, or pivot output.");
     }
     if (auto order = book.At(*index).GetSortOrder(data, options, book.date1904)) {
@@ -300,30 +304,31 @@ void TextltApp::CloseSpreadsheetSort() {
     FocusEditor();
 }
 
-void TextltApp::CommitAxisTransaction(AxisTransaction transaction) {
+void TextltApp::RememberSpreadsheetEdit(AxisTransaction transaction) {
     axis_undo_.push_back(std::move(transaction));
-    try {
-        if (!ApplyAxisTransaction(axis_undo_.back(), false)) {
-            throw std::runtime_error("The affected worksheets changed before the edit could be applied.");
-        }
-    } catch (...) {
-        axis_undo_.pop_back();
-        throw;
-    }
     axis_redo_.clear();
     if (axis_undo_.size() > kMaxAxisHistory) axis_undo_.erase(axis_undo_.begin());
 }
 
-bool TextltApp::ApplyAxisTransaction(const AxisTransaction& transaction, bool undo) {
+void TextltApp::CommitAxisTransaction(AxisTransaction transaction) {
+    if (!ApplyAxisTransaction(transaction, false)) {
+        throw std::runtime_error("The affected worksheets changed before the edit could be applied.");
+    }
+    RememberSpreadsheetEdit(std::move(transaction));
+}
+
+bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
     struct Pending {
         std::shared_ptr<DocumentSession> document;
         size_t index;
         Sheet replacement;
         std::vector<CellRange> affected;
+        std::optional<SheetAxisShift> shift;
+        AxisSnapshot* snapshot = nullptr;
     };
     std::vector<Pending> pending;
     pending.reserve(transaction.size());
-    for (const auto& change : transaction) {
+    for (auto& change : transaction) {
         const auto document = change.document.lock();
         if (!document || document->read_only || !document->spreadsheet) return false;
         auto& book = *document->spreadsheet;
@@ -331,12 +336,30 @@ bool TextltApp::ApplyAxisTransaction(const AxisTransaction& transaction, bool un
         if (!index || book.date1904 != change.date1904) return false;
         auto replacement = book.At(*index);
         if (const auto* order = std::get_if<SheetSortOrder>(&change.operation)) {
-            if (!book.CanReplaceCells(change.sheet, order->range) || !replacement.ApplySortOrder(*order, undo)) return false;
+            if (!book.CanReplaceCells(change.sheet, order->range) || book.HasFormula(change.sheet, order->range) ||
+                !replacement.ApplySortOrder(*order, undo)) return false;
             pending.push_back({document, *index, std::move(replacement), {order->range}});
             continue;
         }
-        const auto& snapshots = std::get<AxisSnapshot>(change.operation);
+        if (const auto* formula = std::get_if<FormulaChange>(&change.operation)) {
+            const CellRange range(formula->address, formula->address);
+            const auto& current = replacement.CellAt(formula->address);
+            const auto& expected = undo ? formula->after : formula->before;
+            const auto& target = undo ? formula->before : formula->after;
+            if (book.HasPivotOutput(change.sheet, range) || !replacement.CanEditCell(formula->address) ||
+                !(replacement.ContentAddress(formula->address) == formula->address) ||
+                current.formula != expected.formula ||
+                (current.formula.empty() && (current.text != expected.text || current.kind != expected.kind))) return false;
+            Cell cell = target;
+            cell.layout = current.layout;
+            cell.format = current.format;
+            replacement.LoadCell(formula->address, std::move(cell));
+            pending.push_back({document, *index, std::move(replacement), {range}});
+            continue;
+        }
+        auto& snapshots = std::get<AxisSnapshot>(change.operation);
         std::vector<CellRange> affected;
+        std::optional<SheetAxisShift> shifted;
         for (const auto& edit : snapshots.edits) {
             if (const auto* rectangle = std::get_if<CellRange>(&edit)) {
                 if (!book.CanReplaceCells(change.sheet, *rectangle)) return false;
@@ -347,24 +370,115 @@ bool TextltApp::ApplyAxisTransaction(const AxisTransaction& transaction, bool un
                 if (undo) guard = guard == SheetAxisEdit::Insert ? SheetAxisEdit::Delete : SheetAxisEdit::Insert;
                 if (!book.CanEditAxis(change.sheet, shift.range, guard)) return false;
                 affected.push_back(shift.range.Cells());
+                shifted = SheetAxisShift{shift.range, guard};
             }
         }
         const auto& expected = undo ? snapshots.after : snapshots.before;
         const auto& destination = undo ? snapshots.before : snapshots.after;
         if (!replacement.RestoreAxisSnapshot(expected, destination, snapshots.edits)) return false;
-        pending.push_back({document, *index, std::move(replacement), std::move(affected)});
+        if (shifted && snapshots.captured_references) {
+            const auto& formulas = undo ? snapshots.formulas_after : snapshots.formulas_before;
+            for (const auto& [id, cells] : formulas) {
+                const auto formula_sheet = book.FindSheet(id);
+                if (!formula_sheet) return false;
+                for (const auto& [address, value] : cells) {
+                    if (book.At(*formula_sheet).CellAt(address).formula != value.formula) return false;
+                }
+            }
+        }
+        pending.push_back({document, *index, std::move(replacement), std::move(affected), shifted, &snapshots});
+    }
+
+    if (std::none_of(pending.begin(), pending.end(), [](const auto& item) { return item.shift.has_value(); })) {
+        struct WorkbookChange {
+            SpreadsheetSession* book;
+            std::vector<std::pair<size_t, Sheet>> originals;
+        };
+        std::vector<WorkbookChange> books;
+        size_t committed = 0;
+        try {
+            for (auto& item : pending) {
+                auto& book = *item.document->spreadsheet;
+                auto at = std::find_if(books.begin(), books.end(), [&](const auto& entry) {
+                    return entry.book == &book;
+                });
+                if (at == books.end()) at = books.insert(books.end(), {&book, {}});
+                auto& sheet = book.At(item.index);
+                item.replacement.cursor = sheet.cursor;
+                item.replacement.dirty = true;
+                at->originals.emplace_back(item.index, std::move(sheet));
+                sheet = std::move(item.replacement);
+            }
+            for (auto& entry : books) {
+                entry.book->Synchronize();
+                ++committed;
+            }
+        } catch (...) {
+            for (auto& entry : books) {
+                for (auto& [sheet, original] : entry.originals) entry.book->At(sheet) = std::move(original);
+            }
+            for (size_t i = 0; i < committed; ++i) books[i].book->Synchronize();
+            throw;
+        }
     }
 
     for (auto& item : pending) {
         auto& book = *item.document->spreadsheet;
-        auto& sheet = book.At(item.index);
-        item.replacement.cursor = sheet.cursor;
-        item.replacement.dirty = true;
-        sheet = std::move(item.replacement);
+        const auto& sheet = book.At(item.index);
+        const auto id = sheet.Id();
+        if (item.shift) {
+            item.replacement.cursor = sheet.cursor;
+            item.replacement.dirty = true;
+            auto& snapshot = *item.snapshot;
+            const auto range = item.shift->range;
+            const auto affected = SheetAxisRange{range.axis, range.first, range.Limit() - range.first}.Cells();
+            const auto read_references = [&] {
+                std::map<uint64_t, SheetCells> formulas;
+                for (size_t index = 0; index < book.SheetCount(); ++index) {
+                    const auto& view = book.At(index);
+                    for (const auto& [address, cell] : view.Cells()) {
+                        if (!cell.formula.empty() && (index != item.index || !affected.Contains(address))) {
+                            formulas[view.Id()].emplace(address, cell);
+                        }
+                    }
+                }
+                return formulas;
+            };
+            if (!snapshot.captured_references) snapshot.formulas_before = read_references();
+            book.ApplyAxisShift(item.index, *item.shift, std::move(item.replacement), snapshot.captured_references);
+            if (!snapshot.captured_references) {
+                snapshot.after = book.At(item.index);
+                snapshot.formulas_after = read_references();
+                for (auto& [sheet_id, cells] : snapshot.formulas_before) {
+                    auto& after = snapshot.formulas_after[sheet_id];
+                    for (auto cell = cells.begin(); cell != cells.end();) {
+                        const auto current = after.find(cell->first);
+                        if (current != after.end() && current->second.formula == cell->second.formula) {
+                            after.erase(current);
+                            cell = cells.erase(cell);
+                        } else {
+                            ++cell;
+                        }
+                    }
+                }
+                snapshot.captured_references = true;
+            } else {
+                const auto& formulas = undo ? snapshot.formulas_before : snapshot.formulas_after;
+                for (const auto& [sheet_id, cells] : formulas) {
+                    auto& formula_sheet = book.At(*book.FindSheet(sheet_id));
+                    for (const auto& [address, saved] : cells) {
+                        auto cell = formula_sheet.CellAt(address);
+                        cell.formula = saved.formula;
+                        formula_sheet.LoadCell(address, std::move(cell));
+                    }
+                }
+                book.Synchronize();
+            }
+        }
         item.document->is_dirty = true;
-        for (const auto& range : item.affected) book.MarkPivotSourceChanged(sheet.Id(), range);
+        for (const auto& range : item.affected) book.MarkPivotSourceChanged(id, range);
         for (const auto& pane : spreadsheet_panes_) {
-            if (pane->Edits(item.document.get()) && pane->ActiveSheetId() == sheet.Id()) pane->UpdateAfterAxisEdit();
+            if (pane->Edits(item.document.get()) && pane->ActiveSheetId() == id) pane->UpdateAfterAxisEdit();
         }
     }
     return true;
@@ -375,6 +489,7 @@ void TextltApp::UndoSpreadsheetAxis(bool redo) {
     if (!pane) return;
     const auto active = pane->BoundDocument();
     if (active->read_only) return;
+    CommitSpreadsheetEdits(active.get());
     auto& from = redo ? axis_redo_ : axis_undo_;
     auto& to = redo ? axis_undo_ : axis_redo_;
     const auto involves_active = [&](const auto& transaction) {
@@ -387,9 +502,6 @@ void TextltApp::UndoSpreadsheetAxis(bool redo) {
         for (;;) {
             const auto match = std::find_if(from.rbegin(), from.rend(), involves_active);
             if (match == from.rend()) break;
-            for (const auto& change : *match) {
-                if (const auto document = change.document.lock()) CommitSpreadsheetEdits(document.get());
-            }
             to.push_back(*match);
             bool applied;
             try {

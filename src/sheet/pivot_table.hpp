@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,6 +21,41 @@ struct PivotValueField {
 struct PivotValueSetting {
     std::string name;
     PivotSummary summary;
+    size_t field = 0;
+    int show_as = 0;
+    std::optional<uint32_t> base_field;
+    std::optional<uint32_t> base_item;
+};
+
+struct PivotFieldSetting {
+    std::string name;
+    int sort_order = 0;
+    bool subtotal = false;
+    std::vector<std::string> items;
+    std::vector<bool> visible;
+    std::string calculated_formula;
+    std::optional<double> numeric_interval;
+    uint32_t date_periods = 0;
+};
+
+struct PivotSettings {
+    std::vector<PivotValueSetting> values;
+    std::vector<PivotFieldSetting> fields;
+    std::array<std::vector<uint32_t>, 3> axes;
+    int layout = 0;
+    bool row_totals = true;
+    bool column_totals = true;
+};
+
+inline constexpr uint32_t kPivotValuesField = 0xFFFFFFFEu;
+
+struct PivotEdit {
+    enum class Page { Values, Layout, Fields, Calculated };
+    Page page = Page::Values;
+    PivotSettings settings;
+    size_t field = 0;
+    std::string calculated_name;
+    std::string calculated_formula;
 };
 
 struct PivotFields {

@@ -691,21 +691,21 @@ Run from the build directory:
 ./build/textlt path/to/file.cpp
 ```
 
-#### Check the optional Formulon integration
+#### XLSX and Formulon
 
-With CMake 4.2.3 or newer, enable Formulon to calculate pivot summaries in
-TextLT. In the pivot dialog, select **Additional values**, choose a field and
-an aggregation, and select **Add value** for each additional measure.
-**Refresh Pivot Table** uses Formulon for reports with multiple value fields.
-To change an aggregation in a saved report, select a report cell, open
-**Pivot Table…**, and select the value field and its new aggregation.
-The check exercises formula localization, an in-memory XLSX pivot round trip,
-source refresh, and projection into the TextLT grid.
+The default build uses Formulon for XLSX, formulas, and pivot tables and requires
+CMake 4.2.3 or newer. Set `-DTEXTLT_ENABLE_SHEET_FORMULAS=OFF` to build without
+XLSX support.
+
+Enter a formula starting with `=`. The grid shows its result, and the edit
+field shows the formula. Open **Pivot Table…** from the **Sheet** menu to create
+a report or edit the selected report's values, layout, fields, filters, and
+calculated fields. **Refresh Pivot Table** reads the current worksheet values
+using the workbook's calculation mode.
 
 ```bash
-cmake -S . -B build/formulon -DCMAKE_BUILD_TYPE=Release -DTEXTLT_ENABLE_SHEET_FORMULAS=ON
-cmake --build build/formulon --config Release --target textlt
-ctest --test-dir build/formulon -C Release -R '^textlt_formulon_check$' --output-on-failure
+cmake --build build --config Release --target textlt
+ctest --test-dir build -C Release -R 'textlt_formulon_check|textlt_spreadsheet_pivot_pty_test' --output-on-failure
 ```
 
 To check a saved XLSX with Formulon, pass its path to

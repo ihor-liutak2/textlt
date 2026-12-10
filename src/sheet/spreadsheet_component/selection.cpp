@@ -60,7 +60,8 @@ void SpreadsheetComponent::MoveSelection(int rows, int columns, bool extend) {
 }
 
 const std::string& SpreadsheetComponent::SelectedCellText() {
-    return CurrentSheet().TextAt(CurrentSheet().ContentAddress(viewport_.selected));
+    const auto& cell = CurrentSheet().CellAt(CurrentSheet().ContentAddress(viewport_.selected));
+    return cell.formula.empty() ? cell.text : cell.formula;
 }
 
 NumberFormat SpreadsheetComponent::SelectedCellFormat() {
@@ -72,8 +73,7 @@ bool SpreadsheetComponent::CanEditSelection() {
     const auto selection = Selection();
     const auto& workbook = *document_->spreadsheet;
     return !CurrentSheet().HasLockedCells(selection) &&
-        !workbook.HasPivotOutput(active_sheet_id_, selection) &&
-        !(workbook.PreservesOriginalXlsx() && workbook.HasOriginalFormula(active_sheet_id_, selection));
+        !workbook.HasPivotOutput(active_sheet_id_, selection);
 }
 
 bool SpreadsheetComponent::CanChangeSheetLayout() const {
@@ -149,13 +149,15 @@ bool SpreadsheetComponent::MergeWouldDiscardValues() {
 }
 
 std::function<void(bool)> SpreadsheetComponent::MergeSelectionTarget() const {
-    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_, range = Selection()](bool discard) {
+    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_, range = Selection(), report_error = report_error_](bool discard) {
         const auto target = document.lock();
         if (!target || target->read_only || !target->spreadsheet) return;
         const auto index = target->spreadsheet->FindSheet(sheet_id);
         if (index && target->spreadsheet->CanChangeSheetLayout(sheet_id) &&
             !target->spreadsheet->HasPivotOutput(sheet_id, range) &&
-            target->spreadsheet->At(*index).MergeCells(range, discard)) target->is_dirty = true;
+            target->spreadsheet->At(*index).MergeCells(range, discard)) {
+            SyncWorkbook(*target, report_error);
+        }
     };
 }
 
@@ -165,13 +167,18 @@ void SpreadsheetComponent::UnmergeSelection() {
     if (CurrentSheet().UnmergeCells(Selection())) MarkChanged();
 }
 
-void SpreadsheetComponent::ApplyCellFormat(NumberFormat format) {
+void SpreadsheetComponent::ApplyCellFormat(NumberFormat format, std::optional<CellBorderEdit> border) {
     if (!CanEditSelection()) return;
     CommitEdit();
     auto& sheet = CurrentSheet();
     const bool date1904 = document_->spreadsheet->date1904;
     bool changed = false;
     Selection().ForEach([&](CellAddress cell) { changed |= sheet.SetCellFormat(cell, format, date1904); });
+    if (border) {
+        Selection().Edge(border->side).ForEach([&](CellAddress cell) {
+            changed |= sheet.SetCellBorder(cell, border->side, border->border);
+        });
+    }
     if (changed) {
         MarkChanged();
         document_->spreadsheet->MarkPivotSourceChanged(active_sheet_id_, Selection());
@@ -179,31 +186,15 @@ void SpreadsheetComponent::ApplyCellFormat(NumberFormat format) {
 }
 
 void SpreadsheetComponent::ClearSelectedCell() {
-    const CellRange cell(viewport_.selected, viewport_.selected);
-    if (document_ && !document_->read_only && !document_->spreadsheet->HasPivotOutput(active_sheet_id_, cell) &&
-        !(document_->spreadsheet->PreservesOriginalXlsx() &&
-            document_->spreadsheet->HasOriginalFormula(active_sheet_id_, cell)) &&
-        CurrentSheet().SetCell(viewport_.selected, {})) {
-        document_->is_dirty = true;
-        document_->spreadsheet->MarkPivotSourceChanged(active_sheet_id_, cell);
+    if (EditCell(document_, active_sheet_id_, viewport_.selected, {}, report_error_, record_formula_edit_)) {
         reveal_active_sheet_ = true;
     }
 }
 
 std::function<void(std::string)> SpreadsheetComponent::CellPasteTarget() const {
-    return [document = std::weak_ptr<DocumentSession>(document_), sheet_id = active_sheet_id_,
-        address = viewport_.selected](std::string text) {
-        const auto session = document.lock();
-        if (!session || session->read_only || !session->spreadsheet) return;
-        auto& workbook = *session->spreadsheet;
-        const auto index = workbook.FindSheet(sheet_id);
-        const CellRange cell(address, address);
-        if (index && !workbook.HasPivotOutput(sheet_id, cell) &&
-            !(workbook.PreservesOriginalXlsx() && workbook.HasOriginalFormula(sheet_id, cell)) &&
-            workbook.At(*index).SetCell(address, ClipboardController::NormalizeText(text), workbook.date1904)) {
-            session->is_dirty = true;
-            workbook.MarkPivotSourceChanged(sheet_id, {address, address});
-        }
+    return [document = std::weak_ptr<DocumentSession>(document_), id = active_sheet_id_, address = viewport_.selected,
+        report_error = report_error_, record = record_formula_edit_](std::string text) {
+        EditCell(document.lock(), id, address, ClipboardController::NormalizeText(text), report_error, record);
     };
 }
 

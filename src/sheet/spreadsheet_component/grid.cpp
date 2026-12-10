@@ -105,18 +105,21 @@ private:
             const int resize_edge = component.RowResizeEdge(row);
             const bool left = columns.empty() ? component.options_.vertical_gridlines
                 : VerticalBorder(row.index, columns.front().index, CellSide::Left);
+            const auto left_border = columns.empty() ? CellBorder{} :
+                sheet.BorderAt({row.index, columns.front().index}, CellSide::Left);
             for (int y = row.first; y <= row.last; ++y) {
                 AddCell(grid.x_min, y, gutter_width, y == row.first ? std::to_string(row.index + 1) : "",
                     true, selected_axis(SheetAxis::Row, row.index) ||
-                        (!primary_axis && component.compact_grid_ && row.index == view.selected.row), true, left);
+                        (!primary_axis && component.compact_grid_ && row.index == view.selected.row), true, left, false, left_border);
             }
             for (const auto& column : columns) {
                 const CellAddress address{row.index, column.index};
                 const int width = column.last - column.first + 1;
                 const bool right = VerticalBorder(row.index, column.index, CellSide::Right);
+                const auto border = sheet.BorderAt(address, CellSide::Right);
                 if (sheet.MergedRangeAt(address)) {
                     for (int y = row.first; y <= row.last; ++y) {
-                        AddCell(column.first, y, width, "", false, false, column.complete, right);
+                        AddCell(column.first, y, width, "", false, false, column.complete, right, false, border);
                     }
                     continue;
                 }
@@ -129,7 +132,7 @@ private:
                     const auto value = preview->value_at(index);
                     for (int y = row.first; y <= row.last; ++y) {
                         AddCell(column.first, y, width, y == row.first && value ? *value : "",
-                            false, true, column.complete, right);
+                            false, true, column.complete, right, false, border);
                     }
                     continue;
                 }
@@ -148,7 +151,7 @@ private:
                         label.insert(0, std::max(0, text_width - string_width(label)), ' ');
                     }
                     AddCell(column.first, row.first, width, label, false, selected,
-                        column.complete, right, active_in_range);
+                        column.complete, right, active_in_range, border);
                     continue;
                 }
                 const auto lines = CellLines(value, column_width(column.index) - 3,
@@ -156,7 +159,7 @@ private:
                 for (int y = row.first; y <= row.last; ++y) {
                     const auto line = static_cast<size_t>(y - row.first);
                     AddCell(column.first, y, width, line < lines.size() ? lines[line] : "", false, selected,
-                        column.complete, right, active_in_range);
+                        column.complete, right, active_in_range, border);
                 }
             }
             if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width, row.index);
@@ -235,13 +238,29 @@ private:
     }
 
     bool VerticalBorder(size_t row, size_t column, CellSide side) const {
-        return component_.options_.vertical_gridlines &&
-            !component_.CurrentSheet().BorderHidden({row, column}, side);
+        const auto& sheet = component_.CurrentSheet();
+        return sheet.BorderAt({row, column}, side).style ||
+            (component_.options_.vertical_gridlines && !sheet.BorderHidden({row, column}, side));
     }
 
-    Element Gridline(std::string glyphs, bool visible) const {
+    Element Gridline(std::string glyphs, bool visible, CellBorder border = {}) const {
         const auto& theme = component_.theme_;
-        return text(std::move(glyphs)) | color(visible ? theme.gutter : theme.background);
+        const auto foreground = border.color ? Color::RGB((border.color >> 16) & 255, (border.color >> 8) & 255,
+            border.color & 255) : theme.gutter;
+        return text(std::move(glyphs)) | color(visible ? foreground : theme.background);
+    }
+
+    const char* BorderGlyph(int32_t style, bool vertical) const {
+        // Formulon's line styles follow the OOXML border enumeration.
+        switch (style) {
+        case 2: case 5: return vertical ? "┃" : "━";
+        case 6: return vertical ? "║" : "═";
+        case 3: case 8: case 9: case 10: case 11: case 12: case 13:
+            return vertical ? "╎" : "╌";
+        case 4: case 7: return vertical ? "┊" : "┄";
+        case 1: return vertical ? "│" : "─";
+        default: return component_.options_.dotted_gridlines ? (vertical ? "┊" : "┄") : (vertical ? "│" : "─");
+        }
     }
 
     void AddRule(Box box, int y, int gutter_width, std::optional<size_t> upper) {
@@ -249,17 +268,19 @@ private:
         const auto& sheet = component_.CurrentSheet();
         const auto& columns = component_.grid_columns_;
         const size_t lower = upper ? *upper + 1 : component_.viewport_.first_row;
+        const auto side = upper ? CellSide::Bottom : CellSide::Top;
         const auto horizontal = [&](size_t column) {
-            return options.horizontal_gridlines && !(upper
-                ? sheet.BorderHidden({*upper, column}, CellSide::Bottom)
-                : sheet.BorderHidden({lower, column}, CellSide::Top));
+            const CellAddress address{upper.value_or(lower), column};
+            return sheet.BorderAt(address, side).style ||
+                (options.horizontal_gridlines && !sheet.BorderHidden(address, side));
         };
         Elements parts;
-        const auto segment = [&](int width, bool visible) {
+        const auto segment = [&](int width, bool visible, CellBorder border = {}) {
             if (width <= 0) return;
             std::string glyphs;
-            for (int x = 0; x < width; ++x) glyphs += options.dotted_gridlines ? "┄" : "─";
-            parts.push_back(Gridline(std::move(glyphs), visible));
+            const auto glyph = BorderGlyph(border.style, false);
+            for (int x = 0; x < width; ++x) glyphs += glyph;
+            parts.push_back(Gridline(std::move(glyphs), visible, border));
         };
         const auto junction = [&](bool left, bool right, size_t column, CellSide side) {
             const bool up = upper ? VerticalBorder(*upper, column, side) : options.vertical_gridlines;
@@ -285,7 +306,8 @@ private:
         for (size_t index = 0; index < columns.size(); ++index) {
             const auto& column = columns[index];
             const bool visible = horizontal(column.index);
-            segment(column.last - column.first + 1 - static_cast<int>(column.complete), visible);
+            segment(column.last - column.first + 1 - static_cast<int>(column.complete), visible,
+                sheet.BorderAt({upper.value_or(lower), column.index}, side));
             if (column.complete) {
                 const bool next = index + 1 < columns.size() && horizontal(columns[index + 1].index);
                 junction(visible, next, column.index, CellSide::Right);
@@ -301,7 +323,7 @@ private:
     }
 
     void AddCell(int x, int y, int width, const std::string& value, bool header, bool selected,
-        bool separator, bool border_visible, bool active_in_range = false) {
+        bool separator, bool border_visible, bool active_in_range = false, CellBorder border = {}) {
         const auto& theme = component_.theme_;
         const int content_width = width - static_cast<int>(separator);
         const auto label = VisibleLabel(value, 0, std::max(0, content_width - 1));
@@ -317,8 +339,7 @@ private:
             content = content | color(theme.foreground) | bgcolor(theme.background);
         }
         if (separator) {
-            const char* rule_segment = component_.options_.dotted_gridlines ? "┊" : "│";
-            content = hbox({content, Gridline(rule_segment, border_visible)});
+            content = hbox({content, Gridline(BorderGlyph(border.style, true), border_visible, border)});
         }
         content->ComputeRequirement();
         content->SetBox({x, x + width - 1, y, y});
