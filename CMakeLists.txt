@@ -296,6 +296,7 @@ add_executable(textlt
   src/find_replace/editor_find_target.cpp
   src/find_replace/notes_find_target.cpp
   src/find_replace/actions_find_target.cpp
+  src/find_replace/spreadsheet_find_target.cpp
   src/find_replace/find_replace_panel.cpp
   src/file_utils.cpp
   src/git_manager.cpp
@@ -391,6 +392,7 @@ add_executable(textlt
   src/sheet/spreadsheet_component/selection.cpp
   src/sheet/spreadsheet_component/tabs.cpp
   src/sheet/spreadsheet_view_settings.cpp
+  src/sheet/spreadsheet_rename.cpp
   src/sheet/spreadsheet_cell_format.cpp
   src/search_in_files.cpp
 )
@@ -1114,6 +1116,10 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> view)
       set_tests_properties(textlt_spreadsheet_view_settings_pty_test PROPERTIES TIMEOUT 45)
+      add_test(NAME textlt_spreadsheet_find_rename_pty_test
+        COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> find-rename)
+      set_tests_properties(textlt_spreadsheet_find_rename_pty_test PROPERTIES TIMEOUT 45)
     endif()
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B

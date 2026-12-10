@@ -478,7 +478,7 @@ bool TextltApp::RunCommand(const std::string& command_id) {
     }
 
     if (workspace_mode_ == WorkspaceMode::Documents && ActiveSpreadsheet() &&
-        command_id != "edit.paste" &&
+        command_id != "edit.paste" && command_id != "edit.find" &&
         (command_id.rfind("edit.", 0) == 0 || command_id.rfind("editor.", 0) == 0 ||
          command_id.rfind("text_processors.", 0) == 0 || command_id == "json_tools.open")) {
         CloseDropdown();

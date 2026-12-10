@@ -479,6 +479,7 @@ TextltApp::TextltApp()
       sheet_sort_modal_(current_theme_, [this] { CloseSpreadsheetSort(); }),
       sheet_function_modal_(current_theme_, [this] { CloseSheetFunction(); },
           [this] { ActiveSpreadsheet()->BeginFormulaRangePick(); }),
+      spreadsheet_rename_(current_theme_, [this] { CloseSpreadsheetRename(); }),
       distraction_options_modal_(
           &current_theme_,
           [this] { return distraction_controller_.Settings(); },
@@ -625,6 +626,13 @@ TextltApp::TextltApp()
     editor_find_target_ = std::make_unique<EditorFindTarget>([this]() {
         return std::static_pointer_cast<EditorComponent>(text_editor_).get();
     });
+    spreadsheet_find_target_ = std::make_unique<SpreadsheetFindTarget>(
+        [this] { return ActiveSpreadsheet(); },
+        [this] {
+            find_panel_focus_ = false;
+            find_replace_panel_->SetFocused(false);
+            FocusEditor();
+        });
     notes_find_target_ = std::make_unique<NotesFindTarget>([this]() {
         return std::static_pointer_cast<notes::NotesWorkspaceComponent>(
             notes_workspace_component_).get();
@@ -940,6 +948,7 @@ TextltApp::TextltApp()
         pivot_table_modal_.View(),
         sheet_sort_modal_.View(),
         sheet_function_modal_.View(),
+        spreadsheet_rename_.View(),
     }, &active_layer_index_);
 
     renderer_ = ftxui::Renderer(root_container_, [this] { return Render(); });

@@ -409,6 +409,16 @@ void SpreadsheetSession::Synchronize() {
     ReadNative();
 }
 
+void SpreadsheetSession::ApplySheetName(size_t index, std::string name) {
+    if (!native_) Synchronize();
+    const auto status = fm_workbook_rename_sheet(Native().Get(), index, name.c_str());
+    if (status == FM_STATUS_ALREADY_EXISTS) throw std::runtime_error("A worksheet with this name already exists.");
+    RequireFormulon(status, "Rename worksheet");
+    // Keep the existing sheet identity when ReadNative matches the renamed sheet.
+    At(index).name = std::move(name);
+    ReadNative();
+}
+
 void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift shift, Sheet replacement, bool replay) {
     Synchronize();
     const auto& range = shift.range;
@@ -494,6 +504,7 @@ void SpreadsheetSession::ReadNative(bool* results_changed) {
     manual_calculation_ = mode == FM_CALC_MODE_MANUAL;
     pending_calculation_ = pending != 0;
     ReadNativePivots();
+    ++content_revision_;
 }
 
 void SpreadsheetSession::ReadNativePivots() {
@@ -561,7 +572,12 @@ void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift, Sheet repl
     At(sheet) = std::move(replacement);
 }
 
-void SpreadsheetSession::Synchronize() {}
+void SpreadsheetSession::ApplySheetName(size_t index, std::string name) {
+    At(index).name = std::move(name);
+    ++content_revision_;
+}
+
+void SpreadsheetSession::Synchronize() { ++content_revision_; }
 
 } // namespace textlt
 

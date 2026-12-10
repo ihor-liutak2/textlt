@@ -228,7 +228,8 @@ public:
     const std::map<CellAddress, Cell>& Cells() const { return cells_; }
     uint64_t Id() const { return id_; }
 
-    std::string name = "Sheet 1";
+    static constexpr const char* kDefaultName = "Sheet 1";
+    std::string name = kDefaultName;
     CellAddress cursor;
     // File dimensions are measured in Excel points for rows and character units for columns.
     SheetAxisSizes row_heights{15, 1, kMaxRowHeight, 15};
@@ -292,11 +293,13 @@ public:
     size_t InsertSheet(size_t index);
     size_t InsertSheet(size_t index, Sheet sheet);
     void MoveSheet(size_t from, size_t to);
+    bool RenameSheet(uint64_t sheet, std::string name);
     bool DeleteSheet(size_t index);
     void MarkUntrackedEdit(std::optional<uint64_t> sheet = {});
     void ToggleHistoryEdit(uint64_t sheet, uint64_t edit);
     void ForgetHistoryEdit(uint64_t sheet, uint64_t edit);
     bool HasUnsavedChanges() const;
+    uint64_t ContentRevision() const { return content_revision_; }
     void MarkSaved();
     bool date1904 = false;
     std::vector<PivotLocation> pivots;
@@ -323,7 +326,9 @@ private:
     std::shared_ptr<FormulonWorkbook> native_;
     bool manual_calculation_ = false;
     bool pending_calculation_ = false;
+    uint64_t content_revision_ = 0;
     std::vector<Sheet> projection_;
+    void ApplySheetName(size_t index, std::string name);
     void ReadNative(bool* results_changed);
     void ReadNativePivots();
     static uint64_t NextSheetId();

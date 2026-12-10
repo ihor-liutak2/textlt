@@ -526,7 +526,8 @@ bool FileManager::IsCsvPath(const std::filesystem::path& path) {
 }
 
 bool FileManager::CanSaveCsv(const DocumentSession& document) {
-    return document.spreadsheet && IsCsvPath(document.path) && document.spreadsheet->SheetCount() == 1;
+    return document.spreadsheet && IsCsvPath(document.path) && document.spreadsheet->SheetCount() == 1 &&
+        document.spreadsheet->At(0).name == Sheet::kDefaultName;
 }
 
 std::shared_ptr<DocumentSession> FileManager::Open(const std::filesystem::path& path, std::string& error,

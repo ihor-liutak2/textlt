@@ -30,12 +30,13 @@ public:
 
     virtual bool IsAvailable() const = 0;
     virtual bool SupportsReplace() const = 0;
+    virtual bool OffersReplaceMode() const { return true; }
     virtual const char* ScopeLabel() const = 0;
     virtual std::string UnavailableMessage() const = 0;
     virtual std::uint64_t Version() const = 0;
 
     // Returns at most `limit` previews and the exact number of matches.
-    // Implementations retain all ranges for highlighting and replacement.
+    // Targets that highlight or replace retain the ranges they need.
     virtual std::vector<FindResult> Find(
         const std::string& query,
         const FindOptions& options,

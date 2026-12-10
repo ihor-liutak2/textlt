@@ -726,7 +726,7 @@ def run_view_settings(binary):
 
             open_settings()
             term.click("From sheet")
-            term.send("2\t\t\r")
+            term.send("2\t\t\t\r")
             term.wait_for("Enter a width from 4 to 255.")
             width_x, width_y = term.position("Default column width")
             term.click_at((width_x + 23, width_y))
@@ -775,6 +775,100 @@ def run_view_settings(binary):
             assert term.position(" 42 ")[1] == result_row, term.rows
             assert source.read_bytes() == original
             assert all("* view.xlsx" not in row for row in term.rows), term.rows
+
+
+def run_find_and_rename(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-sheet-find-") as directory:
+        root = Path(directory)
+        source = root / "workbook.xlsx"
+        write_excel_style_fixture(source, first_name="Input", far_row=500)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+
+        with Terminal(binary, root, source, env) as term:
+            term.wait_for("workbook.xlsx | XLSX")
+            term.send("\x06")
+            term.wait_for("Current sheet")
+            assert all("+ Replace" not in row for row in term.rows), term.rows
+            term.send("shared")
+            term.wait_for("1 match")
+            term.send("\r")
+            term.wait_for("B2:C2 │")
+
+            term.send("\x06")
+            term.send("\x01")
+            term.send("9.75")
+            term.wait_for("0 matches")
+            term.click("Sheet 4┊")
+            term.wait_for("1 match")
+            term.position("XFD500")
+            term.click("Next")
+            term.wait_for("XFD500 │")
+            term.send(ESC)
+
+            term.click("Input┊")
+            ax, header_y = term.position(" A ")
+            term.click_at((ax, header_y + 2))
+            term.send("=Q!A1\r")
+            term.wait_for("0.125")
+            term.click("Options")
+            term.click_at(term.wait_for("Spreadsheet View Settings..."))
+            term.click("Show formulas in cells")
+            term.click("Apply")
+            term.send("\x06")
+            term.send("\x01")
+            term.send("Q!A1")
+            term.wait_for("1 match")
+            term.send(ESC)
+            term.click("Options")
+            term.click_at(term.wait_for("Spreadsheet View Settings..."))
+            term.click("Reset")
+            term.click("Apply")
+
+            term.click_at(term.position("Q  ┊"), button=2)
+            term.click_at(term.wait_for(" Rename Sheet... "))
+            term.wait_for("Rename Sheet")
+            term.send(f"{ESC}[F\x7finput\r")
+            term.wait_for("A worksheet with this name already exists.")
+
+            term.send(f"{ESC}[F" + "\x7f" * len("Input") + "Bad/Name\r")
+            term.wait_for("This name is reserved or contains")
+            term.send(f"{ESC}[F" + "\x7f" * len("Bad/Name") + "Résumé 2026\r")
+            term.wait_for("Résumé 2026*")
+            term.position("0.125")
+            term.send("\x13")
+            saved = read_xlsx(source)
+            assert list(saved) == ["Input", "Résumé 2026", "Sheet 4"]
+            assert saved["Input"]["A1"] == ("formula", "'Résumé 2026'!A1")
+
+        with Terminal(binary, root, source, env) as term:
+            term.click_at(term.wait_for("Résumé 2026┊"))
+            term.wait_for("12.50%")
+            term.send("\x06")
+            term.send("12.50%")
+            term.wait_for("1 match")
+            term.send("\r")
+            term.wait_for("A1 │")
+
+
+        csv_source = root / "table.csv"
+        csv_source.write_text("Label,Amount\nSample,42\n", encoding="utf-8")
+        with Terminal(binary, root, csv_source, env) as term:
+            term.wait_for("table.csv | Plain Text")
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_source.name)
+            term.click_at(term.wait_for("Sheet 1┊"), button=2)
+            term.click_at(term.wait_for(" Rename Sheet... "))
+            term.send(f"{ESC}[F" + "\x7f" * len("Sheet 1") + "Table data\r")
+            term.wait_for("Table data*")
+            term.send("\x13")
+            term.wait_for("Save As")
+            term.click_at(term.wait_for("table.xlsx"))
+            term.send("\r")
+            term.wait_for("table.xlsx | XLSX")
+            assert "Table data" in read_xlsx(root / "table.xlsx")
+            assert csv_source.read_text(encoding="utf-8") == "Label,Amount\nSample,42\n"
 
 
 def check_range_workbook(path, expected_locks):
@@ -1320,6 +1414,8 @@ if __name__ == "__main__":
         run_edit_conflict(binary)
     elif sys.argv[2:] == ["view"]:
         run_view_settings(binary)
+    elif sys.argv[2:] == ["find-rename"]:
+        run_find_and_rename(binary)
     elif sys.argv[2:] == ["sort"]:
         run_sort(binary)
         run_sort_regressions(binary)

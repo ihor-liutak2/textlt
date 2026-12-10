@@ -315,6 +315,9 @@ ftxui::Element TextltApp::Render() {
     if (spreadsheet_cell_format_.IsOpen()) {
         layers.push_back(spreadsheet_cell_format_.View()->Render() | clear_under | center);
     }
+    if (spreadsheet_rename_.IsOpen()) {
+        layers.push_back(spreadsheet_rename_.View()->Render() | clear_under | center);
+    }
     if (pending_spreadsheet_change_) {
         layers.push_back(RenderSpreadsheetConfirmation() | center);
     }
@@ -432,6 +435,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::SheetSort: return sheet_sort_modal_.IsOpen();
         case UiLayer::SheetFunction: return sheet_function_modal_.IsOpen();
         case UiLayer::SpreadsheetViewSettings: return spreadsheet_view_settings_.IsOpen();
+        case UiLayer::SpreadsheetRename: return spreadsheet_rename_.IsOpen();
         case UiLayer::SpreadsheetCellFormat: return spreadsheet_cell_format_.IsOpen();
         case UiLayer::SpreadsheetConfirmation: return static_cast<bool>(pending_spreadsheet_change_);
         case UiLayer::DistractionOptions: return distraction_options_modal_.IsOpen();

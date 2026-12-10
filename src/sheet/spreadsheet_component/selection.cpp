@@ -10,6 +10,15 @@ namespace textlt {
 
 using spreadsheet_grid::Shift;
 
+bool SpreadsheetComponent::SelectSearchCell(CellAddress address) {
+    if (!CommitEdit()) return false;
+    axis_selection_.reset();
+    viewport_.selected = viewport_.anchor = address;
+    viewport_.follow_selection = true;
+    CurrentSheet().cursor = address;
+    return true;
+}
+
 CellRange SpreadsheetComponent::Selection() const {
     CellRange selected(viewport_.anchor, viewport_.selected);
     if (!document_) return selected;

@@ -159,6 +159,7 @@ void FindReplacePanel::SetTarget(FindTarget* target) {
     if (target_ == target) return;
     if (open_ && target_) target_->ClearHighlights();
     target_ = target;
+    if (target_ && !target_->OffersReplaceMode()) tab_ = FindReplaceTab::Find;
     have_snapshot_ = false;
     activated_ = false;
     if (open_) Refresh();
@@ -174,7 +175,7 @@ void FindReplacePanel::Open(FindReplaceTab tab, std::optional<std::string> query
     }
     open_ = true;
     focused_ = true;
-    tab_ = tab;
+    tab_ = target_ && !target_->OffersReplaceMode() ? FindReplaceTab::Find : tab;
     focus_ = Field::Query;
     have_snapshot_ = false;
     activated_ = false;
@@ -281,6 +282,7 @@ std::vector<FindReplacePanel::Field> FindReplacePanel::FocusOrder() const {
 
 bool FindReplacePanel::IsEnabled(Field field) const {
     switch (field) {
+        case Field::ToggleReplace: return !target_ || target_->OffersReplaceMode();
         case Field::Clear: return !query_.empty();
         case Field::Previous:
         case Field::Next:
@@ -644,6 +646,7 @@ bool FindReplacePanel::HandleKey(ftxui::Event event) {
 }
 
 void FindReplacePanel::ToggleReplace() {
+    if (!IsEnabled(Field::ToggleReplace)) return;
     CancelReplaceAll();
     feedback_.clear();
     tab_ = tab_ == FindReplaceTab::Find
@@ -781,11 +784,14 @@ bool FindReplacePanel::OnEvent(ftxui::Event event) {
 ftxui::Element FindReplacePanel::RenderHeader() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    toggle_replace_box_ = kNoHitbox;
     return hbox({
         text(" Find") | bold | color(theme.modal_accent),
         filler(),
-        RenderButton(tab_ == FindReplaceTab::Replace ? "− Replace" : "+ Replace",
-            Field::ToggleReplace) | reflect(toggle_replace_box_),
+        IsEnabled(Field::ToggleReplace)
+            ? RenderButton(tab_ == FindReplaceTab::Replace ? "− Replace" : "+ Replace",
+                  Field::ToggleReplace) | reflect(toggle_replace_box_)
+            : emptyElement(),
         RenderButton("×", Field::Close) | reflect(close_box_),
     });
 }

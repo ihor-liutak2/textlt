@@ -65,6 +65,9 @@ public:
     uint64_t ActiveSheetId() const { return active_sheet_id_; }
     CellRange SelectedRange() const { return Selection(); }
     CellAddress SelectedAddress() const { return viewport_.selected; }
+    bool SelectSearchCell(CellAddress address);
+    static std::string CellLabel(CellAddress address);
+    std::optional<std::string> GridCellValue(const Cell& cell) const;
     std::optional<size_t> SelectedPivot() const;
     bool CanRefreshPivot() const;
     void UseCompactGrid();
@@ -152,14 +155,12 @@ private:
     ftxui::Element RenderSheetTabs();
     static std::string ColumnLabel(size_t column);
     static std::string AxisAddress(SheetAxisRange axis);
-    static std::string CellLabel(CellAddress address);
     static std::string DisplayText(std::string_view value, int width);
     static std::vector<std::string> CellLines(std::string_view value, int width, int height, bool wrap);
     int ColumnWidth(const Sheet& sheet, size_t column) const;
     int RangeWidth(const Sheet& sheet, const CellRange& range) const;
     int RowGutterWidth() const;
     bool ShowsFormula(const Cell& cell) const { return options_.show_formulas && !cell.formula.empty(); }
-    std::optional<std::string> GridCellValue(const Cell& cell) const;
     Sheet& CurrentSheet();
     CellRange Selection() const;
     void MarkChanged();

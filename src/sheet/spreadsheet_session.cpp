@@ -504,6 +504,41 @@ void SpreadsheetSession::MoveSheet(size_t from, size_t to) {
     MarkUntrackedEdit();
 }
 
+bool SpreadsheetSession::RenameSheet(uint64_t sheet, std::string name) {
+    const auto index = FindSheet(sheet);
+    if (!index) throw std::runtime_error("The worksheet is unavailable.");
+    if (At(*index).name == name) return false;
+    if (name.find_first_not_of(' ') == std::string::npos) {
+        throw std::runtime_error("Enter a worksheet name.");
+    }
+    if (name.find_first_of(":\\/?*[]") != std::string::npos || name.front() == '\'' || name.back() == '\'' ||
+        UpperSheetName(name) == "HISTORY") {
+        throw std::runtime_error("This name is reserved or contains characters that worksheet names cannot use.");
+    }
+    size_t units = 0;
+    for (size_t offset = 0; offset < name.size();) {
+        uint32_t character;
+        size_t length;
+        if (!unicode::DecodeUtf8At(name, offset, character, length) || character < 32 || character == 127) {
+            throw std::runtime_error("The worksheet name contains invalid characters.");
+        }
+        units += character > 0xFFFF ? 2 : 1;
+        if (units > 31) throw std::runtime_error("The worksheet name exceeds Excel's 31-character limit.");
+        offset += length;
+    }
+    if (!NativeAvailable()) {
+        const auto upper = UpperSheetName(name);
+        for (const auto& other : sheets_) {
+            if (other.Id() != sheet && UpperSheetName(other.name) == upper) {
+                throw std::runtime_error("A worksheet with this name already exists.");
+            }
+        }
+    }
+    ApplySheetName(*index, std::move(name));
+    MarkUntrackedEdit(sheet);
+    return true;
+}
+
 bool SpreadsheetSession::DeleteSheet(size_t index) {
     if (!CanDeleteSheet(index)) return false;
     sheet_save_state_.erase(sheets_[index].Id());

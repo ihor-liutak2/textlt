@@ -26,7 +26,7 @@ void TextltApp::SyncFindPanelTarget() {
     } else if (workspace_mode_ == WorkspaceMode::Actions) {
         target = actions_find_target_.get();
     } else if (workspace_mode_ == WorkspaceMode::Documents && ActiveSpreadsheet()) {
-        target = nullptr;
+        target = spreadsheet_find_target_.get();
     }
 
     if (find_panel_open_) {
@@ -60,6 +60,9 @@ void TextltApp::OpenFindPanel(bool replace_tab, std::optional<std::string> query
     if (!find_replace_panel_) return;
     if (menu_bar_) menu_bar_->CloseDropdown();
     SetActiveLayer(UiLayer::Main);
+    if (workspace_mode_ == WorkspaceMode::Documents) {
+        if (const auto pane = ActiveSpreadsheet(); pane && !pane->CommitEdit()) return;
+    }
 
     SyncFindPanelTarget();
     FindTarget* target = find_replace_panel_->Target();

@@ -49,6 +49,7 @@
 #include "modals/modal_sheet_function.hpp"
 #include "sheet/spreadsheet_cell_format.hpp"
 #include "sheet/spreadsheet_view_settings.hpp"
+#include "sheet/spreadsheet_rename.hpp"
 #include "modals/modal_distraction_options.hpp"
 #include "modals/modal_theme_colors.hpp"
 #include "modals/modal_search_files.hpp"
@@ -71,6 +72,7 @@
 #include "actions/actions_workspace_component.hpp"
 #include "find_replace/actions_find_target.hpp"
 #include "find_replace/editor_find_target.hpp"
+#include "find_replace/spreadsheet_find_target.hpp"
 #include "find_replace/find_replace_panel.hpp"
 #include "find_replace/notes_find_target.hpp"
 #include "project_store.hpp"
@@ -141,6 +143,7 @@ private:
         PivotTable,
         SheetSort,
         SheetFunction,
+        SpreadsheetRename,
     };
 
     void SetActiveLayer(UiLayer layer);
@@ -297,6 +300,7 @@ private:
     void CloseSpreadsheetViewSettings();
     void OpenSpreadsheetCellFormat();
     void CloseSpreadsheetCellFormat();
+    void CloseSpreadsheetRename();
     void MergeSpreadsheetCells();
     void PresentSpreadsheetFill(SpreadsheetComponent::FillRequest request);
     void UseSelectedCellAsFillAlphabet();
@@ -565,6 +569,7 @@ private:
     std::shared_ptr<connect_ui::ConnectWorkspace> connect_workspace_;
     int connect_body_index_ = 0;
     std::unique_ptr<EditorFindTarget> editor_find_target_;
+    std::unique_ptr<SpreadsheetFindTarget> spreadsheet_find_target_;
     std::unique_ptr<NotesFindTarget> notes_find_target_;
     std::unique_ptr<ActionsFindTarget> actions_find_target_;
     std::unique_ptr<FindReplacePanel> find_replace_panel_;
@@ -600,6 +605,7 @@ private:
     PivotTableModal pivot_table_modal_;
     SheetSortModal sheet_sort_modal_;
     SheetFunctionModal sheet_function_modal_;
+    SpreadsheetRenameModal spreadsheet_rename_;
     std::shared_ptr<DocumentSession> pivot_document_;
     DistractionOptionsModal distraction_options_modal_;
     QuickAiModal quick_ai_modal_;

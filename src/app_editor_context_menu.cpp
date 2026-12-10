@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include <stdexcept>
 #include <utility>
 
 #include "modals/delete_confirmation_popup.hpp"
@@ -142,9 +143,11 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
     const auto document = ActiveSessionPtr();
     const auto& workbook = *document->spreadsheet;
     const bool editable = !document->read_only;
+    const bool can_rename = editable && (SpreadsheetSession::NativeAvailable() || !FileManager::IsCsvPath(document->path));
     const bool different_dates = copied_sheet_ && copied_sheet_->date1904 != workbook.date1904;
     editor_context_menu_.Open(x, y, {
         {"copy", "Copy Sheet"},
+        {"rename", "Rename Sheet...", can_rename},
         {"paste", different_dates ? "Paste Sheet (different date system)" : "Paste Sheet After",
             editable && copied_sheet_.has_value() && !different_dates && workbook.CanInsertSheetAt(index + 1)},
         {"insert", "Insert Sheet Before", editable && workbook.CanInsertSheetAt(index)},
@@ -166,6 +169,21 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
             return;
         }
         if (document->read_only) return;
+
+        if (command == "rename") {
+            SetActiveLayer(UiLayer::SpreadsheetRename);
+            spreadsheet_rename_.Open(workbook.At(*index).name, [this, target, sheet_id](const std::string& name) {
+                const auto document = target.lock();
+                if (!document || document->read_only || !document->spreadsheet) {
+                    throw std::runtime_error("The workbook is unavailable or read-only.");
+                }
+                if (document->spreadsheet->RenameSheet(sheet_id, name)) {
+                    document->is_dirty = true;
+                    active_action_ = "Renamed sheet to " + name;
+                }
+            });
+            return;
+        }
 
         const auto refresh = [this](const std::shared_ptr<DocumentSession>& document) {
             try {
@@ -210,6 +228,11 @@ void TextltApp::OpenSpreadsheetTabContextMenu(int x, int y,
         }
         if (refresh(document) && inserted) pane->SelectSheet(*inserted);
     });
+}
+
+void TextltApp::CloseSpreadsheetRename() {
+    spreadsheet_rename_.Close();
+    FocusEditor();
 }
 
 void TextltApp::OpenSpreadsheetCellFormat() {
