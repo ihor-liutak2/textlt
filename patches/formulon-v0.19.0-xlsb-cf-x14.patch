@@ -1,0 +1,60 @@
+diff --git a/src/io/xlsb/cf_x14_records.cpp b/src/io/xlsb/cf_x14_records.cpp
+--- a/src/io/xlsb/cf_x14_records.cpp
++++ b/src/io/xlsb/cf_x14_records.cpp
+@@ -177,6 +177,14 @@
+   return rec.type == kBeginCfRule14 && IsLinkedDataBarHead(rec.payload);
+ }
+ 
++void EmitColor14(std::vector<std::uint8_t>& dst, const cf::Color& c) {
++  constexpr std::size_t kHeaderBytes = 4U;
++  const auto bytes = EncodeColor(c);
++  std::array<std::uint8_t, kHeaderBytes + bytes.size()> payload{};
++  std::copy(bytes.begin(), bytes.end(), payload.begin() + kHeaderBytes);
++  emit_record(dst, kColor14, ByteSpan{payload.data(), payload.size()});
++}
++
+ /// BrtBeginDataBar14 and the BrtColor14 run for `bar` after the fill. `show_value` is the record's showValue byte.
+ void EmitDataBar14(std::vector<std::uint8_t>& head, std::vector<std::uint8_t>& colors, const cf::DataBarSpec& bar,
+                    std::uint8_t show_value) {
+@@ -194,23 +202,17 @@
+   p.push_back(static_cast<std::uint8_t>(bar.axis_position));
+   emit_u16(p, flags);
+   emit_record(head, kBeginDataBar14, p);
+-  const auto color = [&colors](cf::Color c) {
+-    std::vector<std::uint8_t> payload(4U, 0U);
+-    const auto bytes = EncodeColor(c);
+-    payload.insert(payload.end(), bytes.begin(), bytes.end());
+-    emit_record(colors, kColor14, payload);
+-  };
+   if (border) {
+-    color(*bar.border);
++    EmitColor14(colors, *bar.border);
+   }
+   if (negative_fill) {
+-    color(bar.negative_fill);
++    EmitColor14(colors, bar.negative_fill);
+   }
+   if (negative_border) {
+-    color(*bar.negative_border);
++    EmitColor14(colors, *bar.negative_border);
+   }
+   if (bar.axis_position != cf::DataBarAxisPosition::None) {
+-    color(bar.axis_color);
++    EmitColor14(colors, bar.axis_color);
+   }
+ }
+ 
+@@ -719,13 +721,6 @@
+ }  // namespace
+ 
+ namespace {
+-
+-void EmitColor14(std::vector<std::uint8_t>& dst, const cf::Color& c) {
+-  std::vector<std::uint8_t> payload(4U, 0U);
+-  const auto bytes = EncodeColor(c);
+-  payload.insert(payload.end(), bytes.begin(), bytes.end());
+-  emit_record(dst, kColor14, payload);
+-}
+ 
+ std::optional<cf::Color> DecodeColor14(const FramedRecord& rec) {
+   const ByteSpan p = rec.payload;

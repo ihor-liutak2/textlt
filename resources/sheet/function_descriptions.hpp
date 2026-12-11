@@ -12,7 +12,8 @@ struct FunctionDescription {
     std::initializer_list<std::string_view> arguments;
 };
 
-inline constexpr FunctionDescription kFunctionDescriptions[] = {
+// GCC 11 cannot constant-evaluate the nested initializer lists in C++17.
+inline const FunctionDescription kFunctionDescriptions[] = {
     {"ABS", "Math", "Returns the absolute value of a number.", {"Number"}},
     {"AND", "Logical", "Returns TRUE if all conditions are true.", {"Condition", "Condition 2"}},
     {"AVERAGE", "Statistics", "Returns the arithmetic mean of the numbers.", {"Number or range", "Number or range 2"}},

@@ -442,6 +442,14 @@ FetchContent_Declare(formulon
     ${CMAKE_COMMAND}
       -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-xlsb-cf.patch
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
+    COMMAND
+    ${CMAKE_COMMAND}
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-xlsb-cf-x14.patch
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
+    COMMAND
+    ${CMAKE_COMMAND}
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pivot-layout-gcc11.patch
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
 )
 # Formulon forces static linkage for its dependencies. Keep the parent
 # project's shared-library preference across reconfiguration.
