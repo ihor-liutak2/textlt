@@ -518,6 +518,29 @@ enable **Translate** and choose the languages, then select **Do**. Use
 **Change** to replace the original selection or paragraph, or **Copy Result**
 to use the result elsewhere. Double-click either text pane to select its contents.
 
+### Actions variables
+
+Open an Actions page and choose **Variables**. Add variables to **Default**, then
+add named options to override individual values. An empty override produces an
+empty string. **Inherit** restores the Default input or formula. A page supports
+six options including Default, with names up to 12 terminal columns wide.
+
+Choose **f(x)** next to a variable to open **Functions**. Search the date and
+time, text, math, and conditions catalog, then enter the arguments or insert
+a reference with **@ Variable**. **Apply Formula** returns to the value field
+in the same option. **Save** writes the page changes to disk.
+
+Use `@name@` in an Action or in a formula to reference a page variable. For
+example, `=ROUND(@quantity@*12.5, 2)` calculates an amount,
+`=IF(@quantity@>=10, "bulk", "standard")` selects a label, and
+`=TEXT(TODAY(), "yyyy-mm-dd")` formats today's date. In a value field, prefix
+text with an apostrophe to keep it literal. In Action templates, use `@@` for a
+literal at-sign.
+
+Switch options next to **Variables**. The Action editor's **Preview** shows
+the text that **Copy** will put on the clipboard for the active option. If a
+referenced value has an error, copying leaves the clipboard intact.
+
 ### JSON Tools
 
 Open **Options → JSON Tools** to format, validate, query, search, or compare

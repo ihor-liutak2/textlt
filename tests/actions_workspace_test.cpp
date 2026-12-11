@@ -1258,6 +1258,38 @@ int main() {
     }
     TestActionsContextMenu(root / "context-menu.json");
     TestMergeAction(root / "merge-action.json");
+    {
+        const auto variables_path = root / "action-variables.json";
+        ActionPage page{"variables-page", "Reports", {
+            {"summary", "Summary", "Copy", "Total @total@"},
+            {"details", "Details", "Copy", "Missing @unconfigured@"},
+        }};
+        page.variables.definitions = {{"quantity", "quantity", "12"}, {"total", "total", "=@quantity@*2"}};
+        page.variables.options = {{"staging", "Staging", {{"quantity", "4"}}}};
+        for (const auto* name : {"Integration", "Performance", "Production", "Verification"}) {
+            page.variables.options.push_back({name, name, {}});
+        }
+        page.variables.active_option = "staging";
+        ActionsDocument variable_data;
+        variable_data.groups.push_back({"variables-group", "Reports", std::nullopt, false, {page}});
+        std::string error, status, clipboard;
+        Check(ActionSerializer::Save(variables_path, variable_data, error));
+        ActionsWorkspaceComponent variables_workspace(nullptr, [&](const auto& text) { status = text; },
+            [&](const auto& text) { clipboard = text; return true; }, [] {}, variables_path);
+        variables_workspace.SelectPage("variables-group", "variables-page");
+        variables_workspace.CopySelectedAction();
+        Check(clipboard == "Total 8");
+        variables_workspace.CopyAllActions();
+        Check(clipboard == "Total 8");
+        Check(status.find("@unconfigured@ (Staging)") != std::string::npos);
+        variables_workspace.OnEvent(ftxui::Event::ArrowDown);
+        variables_workspace.OnEvent(ftxui::Event::Return);
+        Check(clipboard == "Total 8");
+        ActionsWorkspaceModalTestAccess::RenderText(variables_workspace, 44, 24);
+        const auto narrow = ActionsWorkspaceModalTestAccess::RenderText(variables_workspace, 44, 24);
+        Check(narrow.find("✓ Staging") != std::string::npos);
+        Check(narrow.find("More") != std::string::npos);
+    }
     const auto path = root / "actions.json";
     std::string unicode_metadata;
     for (int index = 0; index < 55; ++index) unicode_metadata += "Ж";

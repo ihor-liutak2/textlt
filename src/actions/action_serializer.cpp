@@ -20,6 +20,40 @@ bool AddId(const std::string& id, std::unordered_set<std::string>& ids) {
     return !id.empty() && ids.insert(id).second;
 }
 
+bool ReadVariables(const Json& object, ActionVariables& variables, std::string& error) {
+    if (!object.is_object() || !ReadString(object, "active_option", variables.active_option) ||
+        !object.contains("definitions") || !object["definitions"].is_array() ||
+        !object.contains("options") || !object["options"].is_array()) return false;
+    for (const auto& entry : object["definitions"]) {
+        ActionVariable variable;
+        if (!ReadString(entry, "id", variable.id) || !ReadString(entry, "name", variable.name) ||
+            !ReadString(entry, "input", variable.input)) return false;
+        variables.definitions.push_back(std::move(variable));
+    }
+    for (const auto& entry : object["options"]) {
+        ActionVariableOption option;
+        if (!ReadString(entry, "id", option.id) || !ReadString(entry, "name", option.name) ||
+            !entry.contains("overrides") || !entry["overrides"].is_object()) return false;
+        option.overrides = entry["overrides"].get<decltype(option.overrides)>();
+        variables.options.push_back(std::move(option));
+    }
+    variables.enabled = true;
+    return ValidateActionVariables(variables, error);
+}
+
+Json WriteVariables(const ActionVariables& variables) {
+    Json definitions = Json::array();
+    Json options = Json::array();
+    for (const auto& entry : variables.definitions) {
+        definitions.push_back({{"id", entry.id}, {"name", entry.name}, {"input", entry.input}});
+    }
+    for (const auto& entry : variables.options) {
+        options.push_back({{"id", entry.id}, {"name", entry.name}, {"overrides", entry.overrides}});
+    }
+    return {{"active_option", variables.active_option},
+        {"definitions", std::move(definitions)}, {"options", std::move(options)}};
+}
+
 } // namespace
 
 bool ActionSerializer::Load(const std::filesystem::path& path,
@@ -79,6 +113,11 @@ bool ActionSerializer::Load(const std::filesystem::path& path,
                     !ReadString(page_json, "name", page.name) || !AddId(page.id, ids) ||
                     !page_json.contains("items") || !page_json["items"].is_array()) {
                     error = "Invalid actions page."; return false;
+                }
+                if (schema_version >= 3 && page_json.contains("variables") &&
+                    !ReadVariables(page_json["variables"], page.variables, error)) {
+                    if (error.empty()) error = "Invalid Actions page variables.";
+                    return false;
                 }
                 for (const Json& item_json : page_json["items"]) {
                     if (!item_json.is_object()) { error = "Invalid action item."; return false; }
@@ -144,6 +183,7 @@ bool ActionSerializer::Save(const std::filesystem::path& path,
     error.clear();
     for (const ActionGroup& group : document.groups) {
         for (const ActionPage& page : group.pages) {
+            if (!ValidateActionVariables(page.variables, error)) return false;
             for (const ActionItem& item : page.items) {
                 if (item.tabs.size() > kMaxActionTabs) {
                     error = "An action can have at most eight tabs.";
@@ -162,6 +202,9 @@ bool ActionSerializer::Save(const std::filesystem::path& path,
         for (const auto& page : group.pages) {
             Json page_json = {{"id", page.id}, {"name", page.name},
                 {"items", Json::array()}};
+            if (page.variables.enabled || !page.variables.definitions.empty() || !page.variables.options.empty()) {
+                page_json["variables"] = WriteVariables(page.variables);
+            }
             for (const auto& item : page.items) {
                 Json item_json = {{"id", item.id}, {"title", item.title},
                     {"tabs", Json::array()}};

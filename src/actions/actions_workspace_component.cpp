@@ -1,6 +1,7 @@
 #include "actions/actions_workspace_component.hpp"
 
 #include "actions/action_snapshot.hpp"
+#include "actions/action_variable_resolver.hpp"
 #include "editor/clipboard_controller.hpp"
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,8 @@
 #include "ftxui/component/component_options.hpp"
 #include "ftxui/component/event.hpp"
 #include "ftxui/component/mouse.hpp"
+#include "ftxui/screen/string.hpp"
+#include "ftxui/screen/terminal.hpp"
 #include "ui_button.hpp"
 #include "ui_selectable_input.hpp"
 
@@ -246,6 +249,8 @@ ActionsWorkspaceComponent::ActionsWorkspaceComponent(const Theme* theme,
             return true;
         }, [this](NotificationType type, std::string message) { Notify(type, message); });
     Add(action_editor_modal_->View());
+    variables_modal_ = std::make_unique<textlt::ActionVariablesModal>(theme_);
+    Add(variables_modal_->View());
     std::string error;
     if (!repository_.Load(error)) Notify("Actions load failed: " + error);
     else if (!repository_.LastWarning().empty()) Notify(repository_.LastWarning());
@@ -470,11 +475,69 @@ void ActionsWorkspaceComponent::AddAction() {
         Notify("Select an Actions page before adding an action.");
         return;
     }
+    ConfigureEditorVariables();
     action_editor_modal_->Open();
 }
 void ActionsWorkspaceComponent::EditAction() {
-    if (const auto* item = SelectedItem(); item && action_editor_modal_)
+    if (const auto* item = SelectedItem(); item && action_editor_modal_) {
+        ConfigureEditorVariables();
         action_editor_modal_->Open(item);
+    }
+}
+
+void ActionsWorkspaceComponent::ConfigureEditorVariables() {
+    const ActionPage* page = SelectedPage();
+    const ActionVariables variables = page ? page->variables : ActionVariables{};
+    std::vector<std::string> names;
+    for (const auto& variable : variables.definitions) names.push_back(variable.name);
+    const auto* option = FindActionOption(variables, variables.active_option);
+    action_editor_modal_->SetVariables(std::move(names), option ? option->name : "Default",
+        [variables](std::string_view content, std::string& error) {
+            return ActionVariableResolver(variables, variables.active_option).Resolve(content, error);
+        });
+}
+
+bool ActionsWorkspaceComponent::HasOpenVariablesDialog() const {
+    return variables_modal_->IsOpen() || dialog_ == Dialog::PickVariableOption;
+}
+
+void ActionsWorkspaceComponent::OpenVariables() {
+    if (action_editor_modal_->IsOpen()) return;
+    const auto* page = SelectedPage();
+    if (!page) { Notify("Select an Actions page to edit variables."); return; }
+    context_menu_.Close();
+    variables_modal_->Open(page->variables,
+        [this, group = selected_group_id_, id = page->id](const ActionVariables& variables, std::string& error) {
+            if (!repository_.UpdatePageVariables(group, id, variables, error)) return false;
+            ClearActionSearchHighlights();
+            Notify(NotificationType::Success, "Saved page variables");
+            return true;
+        });
+}
+
+void ActionsWorkspaceComponent::ActivateVariableOption(std::string id) {
+    const auto* page = SelectedPage();
+    if (!page || page->variables.active_option == id) return;
+    auto variables = page->variables;
+    variables.active_option = std::move(id);
+    const auto* option = FindActionOption(variables, variables.active_option);
+    const std::string label = option ? option->name : "Default";
+    std::string error;
+    if (!repository_.UpdatePageVariables(selected_group_id_, selected_page_id_, std::move(variables), error)) {
+        Notify(NotificationType::Error, error);
+        return;
+    }
+    Notify(NotificationType::Success, "Active option: " + label);
+}
+
+void ActionsWorkspaceComponent::OpenVariableOptions() {
+    const auto* page = SelectedPage();
+    if (!page || page->variables.options.empty()) return;
+    option_cursor_ = 0;
+    for (size_t i = 0; i < page->variables.options.size(); ++i) {
+        if (page->variables.options[i].id == page->variables.active_option) option_cursor_ = i + 1;
+    }
+    dialog_ = Dialog::PickVariableOption;
 }
 void ActionsWorkspaceComponent::DeleteAction() { if (SelectedItem()) dialog_ = Dialog::DeleteAction; }
 
@@ -600,20 +663,27 @@ void ActionsWorkspaceComponent::ToggleMergeActionTab(size_t index) {
 }
 
 void ActionsWorkspaceComponent::CopySelectedAction(int tab_index) {
+    const auto* page = SelectedPage();
     const ActionItem* item = SelectedItem();
-    if (!item) { Notify(NotificationType::Warning, "No action selected"); return; }
+    if (!page || !item) { Notify(NotificationType::Warning, "No action selected"); return; }
     if (item->tabs.empty()) { Notify(NotificationType::Warning, "Action has no content"); return; }
     const size_t index = std::min(static_cast<size_t>(std::max(0, tab_index)),
         item->tabs.size() - 1);
-    CopyActionBlock(*item, index);
+    CopyActionBlock(*page, *item, index);
 }
 
-bool ActionsWorkspaceComponent::CopyActionBlock(const ActionItem& item, size_t block) {
-    const bool copied = block < item.tabs.size() && clipboard_ && clipboard_(item.tabs[block].content);
+ActionsWorkspaceComponent::CopyResult ActionsWorkspaceComponent::CopyActionBlock(
+    const ActionPage& page, const ActionItem& item, size_t block) {
+    if (block >= item.tabs.size()) return CopyResult::InvalidContent;
+    ActionVariableResolver resolver(page.variables, page.variables.active_option);
+    std::string error;
+    auto text = resolver.Resolve(item.tabs[block].content, error);
+    if (!text) { Notify(NotificationType::Error, error); return CopyResult::InvalidContent; }
+    const bool copied = clipboard_ && clipboard_(*text);
     Notify(copied ? NotificationType::Success : NotificationType::Error,
         copied ? "Copied action: " + item.title
         : "Could not copy action to the system clipboard");
-    return copied;
+    return copied ? CopyResult::Copied : CopyResult::ClipboardFailure;
 }
 
 void ActionsWorkspaceComponent::FlashCopyCaption(const std::string& item_id, size_t block) {
@@ -628,11 +698,15 @@ void ActionsWorkspaceComponent::CopyAllActions() {
         return;
     }
     std::string text;
+    ActionVariableResolver resolver(page->variables, page->variables.active_option);
     bool first = true;
     for (const ActionItem& item : page->items) {
         for (const ActionTab& tab : item.tabs) {
+            std::string error;
+            auto resolved = resolver.Resolve(tab.content, error);
+            if (!resolved) { Notify(NotificationType::Error, item.title + ": " + error); return; }
             if (!first) text += "\n\n";
-            text += tab.content;
+            text += *resolved;
             first = false;
         }
     }
@@ -863,6 +937,7 @@ void ActionsWorkspaceComponent::AcceptDialog() {
         }
         case Dialog::DeleteAction:
             if (repository_.DeleteItem(selected_group_id_, selected_page_id_, selected_item_id_, error)) { selected_item_id_.clear(); AfterMutation("Action deleted"); } break;
+        case Dialog::PickVariableOption:
         case Dialog::None: return;
     }
     if (!error.empty()) Notify(error);
@@ -1043,8 +1118,91 @@ ftxui::Element ActionsWorkspaceComponent::RenderItems() {
             visible_rows, total_items, visible_items, item_scroll_, max_scroll,
             theme, header_rows), header_rows, theme.modal_selected_item_bg),
     }) | yflex | reflect(items_view_box_);
-    return vbox({title_row, text(""), list}) |
+    return vbox({title_row, page ? RenderVariableToolbar(*page, theme) : text(""), list}) |
         reflect(items_box_) | xflex;
+}
+
+ftxui::Element ActionsWorkspaceComponent::RenderVariableToolbar(const ActionPage& page, const Theme& theme) {
+    using namespace ftxui;
+    auto button = [](std::string label, bool selected = false) {
+        auto spec = ButtonSpecFromLabel(std::move(label), ButtonRole::Utility,
+            ButtonVariant::Bracket, ButtonSize::Compact);
+        spec.selected = selected;
+        return spec;
+    };
+    auto width = [](const ButtonSpec& spec) {
+        return string_width(PadButtonCaption(ButtonCaptionText(spec), spec.size)) + 2;
+    };
+    const auto variables = button("Variables");
+    const auto more = button("More");
+    const auto& settings = page.variables;
+    std::vector<std::pair<std::string, ButtonSpec>> options;
+    auto add = [&](std::string id, const std::string& name) {
+        const bool selected = settings.active_option == id;
+        options.emplace_back(std::move(id), button(selected ? "✓ " + name : name, selected));
+    };
+    if (settings.enabled || !settings.definitions.empty() || !settings.options.empty()) {
+        add(kDefaultActionOption, "Default");
+        for (const auto& option : settings.options) add(option.id, option.name);
+    }
+
+    int available = items_box_.x_max > items_box_.x_min
+        ? items_box_.x_max - items_box_.x_min + 1 : Terminal::Size().dimx;
+    available -= width(variables) + 1;
+    int required = 0;
+    for (const auto& option : options) required += width(option.second) + 1;
+    const bool overflow = required > available && options.size() > 1;
+    if (overflow) available -= width(more) + 1;
+    for (const auto& option : options) {
+        if (option.second.selected) available -= width(option.second) + 1;
+    }
+
+    variables_box_ = {1, 0, 1, 0};
+    more_options_box_ = {1, 0, 1, 0};
+    option_boxes_.clear();
+    option_boxes_.reserve(options.size());
+    Elements toolbar = {RenderButton(theme, variables) | reflect(variables_box_)};
+    for (auto& option : options) {
+        const int columns = width(option.second) + 1;
+        if (!option.second.selected && columns > available) continue;
+        if (!option.second.selected) available -= columns;
+        option_boxes_.emplace_back(std::move(option.first), Box{});
+        toolbar.push_back(text(" "));
+        toolbar.push_back(RenderButton(theme, option.second) | reflect(option_boxes_.back().second));
+    }
+    if (overflow) {
+        toolbar.push_back(text(" "));
+        toolbar.push_back(RenderButton(theme, more) | reflect(more_options_box_));
+    }
+    toolbar.push_back(filler());
+    return hbox(std::move(toolbar));
+}
+
+bool ActionsWorkspaceComponent::HandleVariableOptionsEvent(ftxui::Event event) {
+    using namespace ftxui;
+    const auto* page = SelectedPage();
+    if (!page || event == Event::Escape) { CloseDialog(); return true; }
+    const size_t options = page->variables.options.size() + 1;
+    if (event == Event::ArrowDown) option_cursor_ = (option_cursor_ + 1) % options;
+    if (event == Event::ArrowUp) option_cursor_ = (option_cursor_ + options - 1) % options;
+    bool activate = event == Event::Return;
+    if (event.is_mouse()) {
+        const auto& mouse = event.mouse();
+        if (mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed) {
+            for (size_t i = 0; i < option_dialog_boxes_.size(); ++i) {
+                if (!option_dialog_boxes_[i].Contain(mouse.x, mouse.y)) continue;
+                option_cursor_ = i;
+                activate = true;
+                break;
+            }
+        }
+    }
+    if (activate && option_cursor_ < options) {
+        ActivateVariableOption(option_cursor_ == 0 ? kDefaultActionOption
+            : page->variables.options[option_cursor_ - 1].id);
+        CloseDialog();
+    }
+    return true;
 }
 
 void ActionsWorkspaceComponent::UpdateItemsVisibleCountFromLayout() {
@@ -1106,7 +1264,21 @@ ftxui::Element ActionsWorkspaceComponent::RenderDialog() {
     if (dialog_ == Dialog::None) return emptyElement();
     const bool confirm = dialog_ == Dialog::DeleteGroup || dialog_ == Dialog::DeletePage || dialog_ == Dialog::DeleteAction;
     Element body;
-    if (confirm) {
+    if (dialog_ == Dialog::PickVariableOption) {
+        Elements rows = {text(" Active option ") | bold, separator()};
+        if (const auto* page = SelectedPage()) {
+            const auto& variables = page->variables;
+            option_dialog_boxes_.assign(variables.options.size() + 1, {});
+            for (size_t i = 0; i < option_dialog_boxes_.size(); ++i) {
+                const std::string id = i == 0 ? kDefaultActionOption : variables.options[i - 1].id;
+                const std::string label = i == 0 ? "Default" : variables.options[i - 1].name;
+                auto row = text((id == variables.active_option ? " ✓ " : "   ") + label + " ");
+                if (i == option_cursor_) row |= bgcolor(theme.modal_selected_item_bg) | color(theme.modal_selected_item_fg);
+                rows.push_back(row | reflect(option_dialog_boxes_[i]));
+            }
+        }
+        body = vbox(std::move(rows));
+    } else if (confirm) {
         std::string question = " Confirm deletion? ";
         if (dialog_ == Dialog::DeletePage) {
             const ActionGroup* group = SelectedGroup();
@@ -1181,6 +1353,12 @@ ftxui::Element ActionsWorkspaceComponent::RenderDialog() {
 
 ftxui::Element ActionsWorkspaceComponent::OnRender() {
     using namespace ftxui; Element base = RenderItems() | flex;
+    if (variables_modal_->IsOpen()) {
+        if (items_box_.x_max > items_box_.x_min) {
+            variables_modal_->SetAvailableWidth(items_box_.x_max - items_box_.x_min + 1);
+        }
+        return dbox({base, variables_modal_->View()->Render() | clear_under | center});
+    }
     if (action_editor_modal_ && action_editor_modal_->IsOpen())
         return dbox({base, action_editor_modal_->View()->Render() | clear_under | center});
     if (dialog_ != Dialog::None) return dbox({base, RenderDialog()});
@@ -1188,9 +1366,10 @@ ftxui::Element ActionsWorkspaceComponent::OnRender() {
 }
 
 ftxui::Component ActionsWorkspaceComponent::ActiveChild() {
+    if (variables_modal_->IsOpen()) return variables_modal_->View();
     if (action_editor_modal_ && action_editor_modal_->IsOpen())
         return action_editor_modal_->View();
-    if (dialog_ != Dialog::None) return dialog_ == Dialog::MergeAction
+    if (dialog_ != Dialog::None) return (dialog_ == Dialog::MergeAction || dialog_ == Dialog::PickVariableOption)
         ? nullptr : name_component_;
     return nullptr;
 }
@@ -1240,8 +1419,9 @@ ActionsContextMenu::Result ActionsWorkspaceComponent::ExecuteContextCommand(
     if (index < 0) { Notify("Action is no longer available"); return Result::Close; }
     const auto& item = items[index];
     if (command == Command::CopyBlock) {
-        if (!CopyActionBlock(item, block)) return Result::ClipboardFailure;
-        FlashCopyCaption(target.item_id, block);
+        const auto result = CopyActionBlock(pages[page], item, block);
+        if (result == CopyResult::ClipboardFailure) return Result::ClipboardFailure;
+        if (result == CopyResult::Copied) FlashCopyCaption(target.item_id, block);
         return Result::Close;
     }
 
@@ -1283,7 +1463,8 @@ ActionsContextMenu::Result ActionsWorkspaceComponent::ExecuteContextCommand(
 }
 
 bool ActionsWorkspaceComponent::HandleContextMenuEvent(ftxui::Event event) {
-    if (dialog_ != Dialog::None || (action_editor_modal_ && action_editor_modal_->IsOpen())) return false;
+    if (dialog_ != Dialog::None || variables_modal_->IsOpen() ||
+        (action_editor_modal_ && action_editor_modal_->IsOpen())) return false;
     if (context_menu_.IsOpen()) {
         return context_menu_.OnEvent(std::move(event),
             [this](const ActionsContextMenu::Target& target, ActionsContextMenu::Command command, size_t block) {
@@ -1324,6 +1505,8 @@ bool ActionsWorkspaceComponent::HandleContextMenuEvent(ftxui::Event event) {
 }
 
 bool ActionsWorkspaceComponent::OnEvent(ftxui::Event event) {
+    if (variables_modal_->IsOpen()) return variables_modal_->OnEvent(std::move(event));
+    if (dialog_ == Dialog::PickVariableOption) return HandleVariableOptionsEvent(std::move(event));
     if (action_editor_modal_ && action_editor_modal_->IsOpen())
         return action_editor_modal_->OnEvent(std::move(event));
     if (dialog_ != Dialog::None) {
@@ -1360,6 +1543,8 @@ bool ActionsWorkspaceComponent::OnEvent(ftxui::Event event) {
     }
     if (HandleContextMenuEvent(event)) return true;
     const ActionPage* page = SelectedPage();
+    if (page && event == ftxui::Event::Special("\x1bv")) { OpenVariables(); return true; }
+    if (page && event == ftxui::Event::Special("\x1bo")) { OpenVariableOptions(); return true; }
     if (event == ftxui::Event::ArrowDown || event == ftxui::Event::ArrowUp) {
         if (page && !page->items.empty()) {
             const int delta = event == ftxui::Event::ArrowDown ? 1 : -1;
@@ -1410,6 +1595,15 @@ bool ActionsWorkspaceComponent::OnEvent(ftxui::Event event) {
             return true;
         }
         if (mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
+            if (page && variables_box_.Contain(mouse.x, mouse.y)) { OpenVariables(); return true; }
+            if (page && more_options_box_.Contain(mouse.x, mouse.y)) { OpenVariableOptions(); return true; }
+            if (page) {
+                for (const auto& [id, box] : option_boxes_) {
+                    if (!box.Contain(mouse.x, mouse.y)) continue;
+                    ActivateVariableOption(id);
+                    return true;
+                }
+            }
             if (add_action_box_.Contain(mouse.x, mouse.y)) { AddAction(); return true; }
             if (items_scrollbar_box_.Contain(mouse.x, mouse.y)) {
                 if (total_items > visible_items && items_visible_rows_ > 0) {
@@ -1441,8 +1635,9 @@ bool ActionsWorkspaceComponent::OnEvent(ftxui::Event event) {
                     if (copy_boxes_[i][tab].Contain(mouse.x, mouse.y)) {
                         previewed_item_id_ = clicked.id;
                         previewed_tab_index_ = tab;
-                        CopySelectedAction(static_cast<int>(tab));
-                        FlashCopyCaption(selected_item_id_, tab);
+                        if (CopyActionBlock(*page, clicked, tab) == CopyResult::Copied) {
+                            FlashCopyCaption(selected_item_id_, tab);
+                        }
                         break;
                     }
                 }

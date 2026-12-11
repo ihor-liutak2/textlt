@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -12,6 +14,9 @@ constexpr std::size_t kActionMetadataCharacterLimit = 30;
 constexpr std::size_t kActionCaptionCharacterLimit = 12;
 constexpr std::size_t kMaxActionTabs = 8;
 constexpr int kActionsSchemaVersion = 3;
+constexpr std::size_t kMaxActionVariableOptions = 6;
+constexpr int kActionOptionWidth = 12;
+inline constexpr char kDefaultActionOption[] = "default";
 
 std::string LimitUtf8Characters(
     const std::string& value, std::size_t max_characters);
@@ -53,10 +58,34 @@ struct ActionItem {
     }
 };
 
+struct ActionVariable {
+    std::string id;
+    std::string name;
+    std::string input;
+};
+
+struct ActionVariableOption {
+    std::string id;
+    std::string name;
+    std::map<std::string, std::string> overrides;
+};
+
+struct ActionVariables {
+    std::vector<ActionVariable> definitions;
+    std::vector<ActionVariableOption> options;
+    std::string active_option = kDefaultActionOption;
+    bool enabled = false;
+};
+
+bool ValidateActionVariables(const ActionVariables& variables, std::string& error);
+bool ValidActionVariableName(std::string_view name);
+const ActionVariableOption* FindActionOption(const ActionVariables& variables, std::string_view id);
+
 struct ActionPage {
     std::string id;
     std::string name;
     std::vector<ActionItem> items;
+    ActionVariables variables;
 };
 
 struct ActionGroup {

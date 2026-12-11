@@ -19,6 +19,7 @@
 #include "notification_manager.hpp"
 #include "theme.hpp"
 #include "modals/modal_action_editor.hpp"
+#include "modals/modal_action_variables.hpp"
 
 namespace textlt {
 struct InputSelection;
@@ -43,6 +44,7 @@ public:
         notify_operation_ = std::move(notify);
     }
     bool HasOpenContextMenu() const { return context_menu_.IsOpen(); }
+    bool HasOpenVariablesDialog() const;
     bool HandleContextMenuEvent(ftxui::Event event);
     bool Focusable() const override { return true; }
     void Open();
@@ -76,6 +78,7 @@ public:
     void DeleteAction();
     void MoveAction(int delta);
     void MergeAction();
+    void OpenVariables();
     void CopySelectedAction(int tab_index = 0);
     void CopyAllActions();
     bool HasSelectedPage() const;
@@ -109,11 +112,17 @@ public:
 private:
     friend class ActionsWorkspaceModalTestAccess;
     enum class Dialog { None, NewGroup, RenameGroup, NewPage, RenamePage, RenameAction,
-        DeleteGroup, DeletePage, DeleteAction, MergeGroup, MergeAction };
+        DeleteGroup, DeletePage, DeleteAction, MergeGroup, MergeAction, PickVariableOption };
     const ActionGroup* SelectedGroup() const;
     bool CanDeleteGroup(const ActionGroup& group) const;
     const ActionPage* SelectedPage() const;
-    bool CopyActionBlock(const ActionItem& item, size_t block);
+    enum class CopyResult { Copied, InvalidContent, ClipboardFailure };
+    CopyResult CopyActionBlock(const ActionPage& page, const ActionItem& item, size_t block);
+    void ConfigureEditorVariables();
+    void ActivateVariableOption(std::string id);
+    void OpenVariableOptions();
+    ftxui::Element RenderVariableToolbar(const ActionPage& page, const Theme& theme);
+    bool HandleVariableOptionsEvent(ftxui::Event event);
     void FlashCopyCaption(const std::string& item_id, size_t block);
     ActionsContextMenu::Result ExecuteContextCommand(
         const ActionsContextMenu::Target& target, ActionsContextMenu::Command command, size_t block);
@@ -165,6 +174,12 @@ private:
     std::shared_ptr<InputSelection> name_selection_;
     ftxui::Component name_component_;
     std::unique_ptr<textlt::ActionEditorModal> action_editor_modal_;
+    std::unique_ptr<textlt::ActionVariablesModal> variables_modal_;
+    ftxui::Box variables_box_;
+    ftxui::Box more_options_box_;
+    std::vector<std::pair<std::string, ftxui::Box>> option_boxes_;
+    std::vector<ftxui::Box> option_dialog_boxes_;
+    size_t option_cursor_ = 0;
     ftxui::Box items_box_;
     ftxui::Box add_action_box_;
     ftxui::Box items_view_box_;

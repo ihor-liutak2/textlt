@@ -286,6 +286,9 @@ add_executable(textlt
   src/notes/notes_context_menu.cpp
   src/notes/notes_workspace_component.cpp
   src/actions/action_model.cpp
+  src/actions/action_variable_resolver.cpp
+  src/modals/modal_action_variables.cpp
+  src/modals/action_function_builder.cpp
   src/actions/action_config_importer.cpp
   src/actions/action_serializer.cpp
   src/actions/action_repository.cpp
@@ -400,6 +403,8 @@ add_executable(textlt
 )
 
 set_property(SOURCE src/modals/modal_sheet_function.cpp APPEND PROPERTY
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+set_property(SOURCE src/modals/action_function_builder.cpp APPEND PROPERTY
   INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
 target_include_directories(textlt PRIVATE
@@ -760,6 +765,7 @@ add_executable(textlt_action_repository_test
   src/actions/action_model.cpp
   src/actions/action_serializer.cpp
   src/actions/action_repository.cpp
+  src/actions/action_variable_resolver.cpp
 )
 add_executable(textlt_action_config_importer_test
   tests/action_config_importer_test.cpp
@@ -770,6 +776,9 @@ add_executable(textlt_actions_workspace_test
   src/actions/action_model.cpp
   src/actions/action_serializer.cpp
   src/actions/action_repository.cpp
+  src/actions/action_variable_resolver.cpp
+  src/modals/modal_action_variables.cpp
+  src/modals/action_function_builder.cpp
   src/actions/actions_workspace_component.cpp
   src/find_replace/literal_matcher.cpp
   src/actions/action_snapshot.cpp
@@ -1115,7 +1124,9 @@ target_link_libraries(textlt_notes_workspace_actions_test PRIVATE
 target_link_libraries(textlt_actions_workspace_test PRIVATE
   ftxui::component
   Threads::Threads
+  formulon_static
 )
+target_link_libraries(textlt_action_repository_test PRIVATE ftxui::screen formulon_static)
 target_link_libraries(textlt_menu_bar_notes_test PRIVATE
   ftxui::screen
   ftxui::dom
@@ -1228,6 +1239,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_actions_sidebar_pty_test PROPERTIES TIMEOUT 30)
+    add_test(NAME textlt_actions_variables_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_variables_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_actions_variables_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_recent_files_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/recent_files_pty_test.py $<TARGET_FILE:textlt>)

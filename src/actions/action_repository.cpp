@@ -5,6 +5,7 @@
 #include <unordered_set>
 
 #include "actions/action_serializer.hpp"
+#include "actions/action_variable_resolver.hpp"
 #include "windows_environment_path.hpp"
 
 namespace textlt::actions {
@@ -214,6 +215,28 @@ bool ActionRepository::RenamePage(const std::string& group_id, const std::string
     if (name.empty()) { error = "Page name is required."; return false; }
     ActionsDocument next = data_; ActionGroup* group = FindGroup(next, group_id); ActionPage* page = group ? FindPage(*group, id) : nullptr;
     if (!page) { error = "Page was not found."; return false; } page->name = name; return Commit(std::move(next), error);
+}
+
+bool ActionRepository::UpdatePageVariables(const std::string& group_id, const std::string& page_id,
+    ActionVariables variables, std::string& error) {
+    if (!ValidateActionVariables(variables, error)) return false;
+    ActionsDocument next = data_;
+    auto* group = FindGroup(next, group_id);
+    auto* page = group ? FindPage(*group, page_id) : nullptr;
+    if (!page) { error = "Page was not found."; return false; }
+    const auto renames = GetActionVariableRenames(page->variables, variables);
+    if (!renames.empty()) {
+        RenameActionVariableFormulas(variables, renames);
+        for (auto& item : page->items) {
+            for (auto& tab : item.tabs) {
+                tab.content = RenameActionVariableReferences(tab.content, renames, false);
+            }
+        }
+    }
+    variables.enabled = variables.enabled || page->variables.enabled ||
+        !variables.definitions.empty() || !variables.options.empty();
+    page->variables = std::move(variables);
+    return Commit(std::move(next), error);
 }
 
 bool ActionRepository::DeletePage(const std::string& group_id, const std::string& id, std::string& error) {

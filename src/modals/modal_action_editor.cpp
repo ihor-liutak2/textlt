@@ -194,8 +194,13 @@ ActionEditorModalContent::ActionEditorModalContent(
     tab_button_row_ = ftxui::Container::Horizontal(std::move(tab_button_components));
     tab_container_ = ftxui::Container::Tab(
         std::move(tab_form_components), &active_tab_);
+    insert_variable_button_ = ftxui::Maybe(MakeRoleButton(theme_, ButtonRole::Utility,
+        "Insert Variable", [this] { OpenVariablePicker(); }), [this] { return !variable_names_.empty(); });
+    preview_button_ = ftxui::Maybe(MakeRoleButton(theme_, ButtonRole::Utility,
+        "Preview", [this] { OpenPreview(); }), [this] { return static_cast<bool>(resolve_); });
     container_ = ftxui::Container::Vertical({
         title_input_, tab_button_row_, tab_container_,
+        ftxui::Container::Horizontal({insert_variable_button_, preview_button_}),
     });
 }
 
@@ -302,6 +307,7 @@ bool ActionEditorModalContent::HandleSelectedInputEvent(
 }
 
 void ActionEditorModalContent::Begin(const actions::ActionItem* item) {
+    tool_panel_ = ToolPanel::None;
     id_ = item ? item->id : std::string{};
     title_ = item ? actions::LimitActionMetadata(item->title) : std::string{};
     captions_ = {};
@@ -349,7 +355,7 @@ ModalSizePreference ActionEditorModalContent::GetModalSizePreference() const {
     const int footer_rows = status_.empty() ? 4 : 5;
     const int content_height =
         kActionEditorContentRowsWithoutScrollbar +
-        static_cast<int>(has_scrollbar) + 1 + footer_rows;
+        static_cast<int>(has_scrollbar) + static_cast<int>(static_cast<bool>(resolve_)) + 1 + footer_rows;
     const int terminal_height = ftxui::Terminal::Size().dimy;
     const int available_height = terminal_height > 0
         ? std::max(1, terminal_height - 2) : content_height;
@@ -362,6 +368,7 @@ ModalSizePreference ActionEditorModalContent::GetModalSizePreference() const {
 ftxui::Element ActionEditorModalContent::Render() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    if (tool_panel_ != ToolPanel::None) return RenderToolPanel(theme);
     title_clear_box_ = {1, 0, 1, 0};
     title_input_box_ = {};
     caption_clear_boxes_ = {};
@@ -390,6 +397,7 @@ ftxui::Element ActionEditorModalContent::Render() {
             1, &caption_input_boxes_[static_cast<size_t>(active_tab_)],
             InputBorder::None),
         text(""),
+        resolve_ ? hbox({insert_variable_button_->Render(), preview_button_->Render()}) : emptyElement(),
         InputField("Content", content_inputs_[static_cast<size_t>(active_tab_)],
             theme, content_clear_boxes_[static_cast<size_t>(active_tab_)],
             kActionContentInputHeight,
@@ -483,6 +491,7 @@ void ActionEditorModalContent::ScrollContentToOffset(
 }
 
 bool ActionEditorModalContent::HandleEvent(ftxui::Event event) {
+    if (tool_panel_ != ToolPanel::None) return HandleToolPanel(std::move(event));
     if (!event.is_mouse()) return HandleSelectedInputEvent(event);
     const ftxui::Mouse mouse = event.mouse();
     if (mouse.button == ftxui::Mouse::Left &&
@@ -614,6 +623,131 @@ bool ActionEditorModalContent::HandleEvent(ftxui::Event event) {
     return false;
 }
 
+void ActionEditorModalContent::SetVariables(std::vector<std::string> names, std::string option,
+    ResolveCallback resolve) {
+    variable_names_ = std::move(names);
+    option_name_ = std::move(option);
+    resolve_ = std::move(resolve);
+    tool_panel_ = ToolPanel::None;
+}
+
+void ActionEditorModalContent::OpenVariablePicker() {
+    if (variable_names_.empty()) return;
+    tool_panel_ = ToolPanel::Variables;
+    tool_position_ = 0;
+    variable_boxes_.clear();
+}
+
+void ActionEditorModalContent::OpenPreview() {
+    if (!resolve_) return;
+    std::string error;
+    const size_t tab = static_cast<size_t>(active_tab_);
+    const auto resolved = resolve_(contents_[tab], error);
+    const auto& source = resolved ? *resolved : error;
+    const auto& box = content_input_boxes_[tab];
+    const int available = box.IsEmpty() ? ftxui::Terminal::Size().dimx - 8 : box.x_max - box.x_min - 1;
+    const int width = std::clamp(available, 12, 90);
+    preview_lines_.clear();
+    size_t start = 0;
+    for (;;) {
+        const size_t end = source.find('\n', start);
+        const auto line = std::string_view(source).substr(start, end == source.npos ? end : end - start);
+        std::string visible;
+        for (const char ch : line) {
+            if (ch == '\t') visible += "\\t";
+            else if (ch == '\r') visible += "\\r";
+            else visible += ch;
+        }
+        std::string wrapped;
+        int columns = 0;
+        for (const auto& glyph : ftxui::Utf8ToGlyphs(visible)) {
+            const int glyph_width = ftxui::string_width(glyph);
+            if (columns + glyph_width > width && !wrapped.empty()) {
+                preview_lines_.push_back(std::move(wrapped));
+                wrapped.clear();
+                columns = 0;
+            }
+            wrapped += glyph;
+            columns += glyph_width;
+        }
+        preview_lines_.push_back(std::move(wrapped));
+        if (end == source.npos) break;
+        start = end + 1;
+    }
+    if (resolved && resolved->empty()) preview_lines_ = {"Empty result"};
+    tool_panel_ = ToolPanel::Preview;
+    tool_position_ = 0;
+}
+
+void ActionEditorModalContent::InsertSelectedVariable() {
+    if (tool_position_ >= variable_names_.size()) return;
+    const size_t tab = static_cast<size_t>(active_tab_);
+    auto& content = contents_[tab];
+    auto& cursor = content_cursors_[tab];
+    const std::string placeholder = "@" + variable_names_[tool_position_] + "@";
+    const size_t position = std::min(static_cast<size_t>(std::max(0, cursor)), content.size());
+    ClearSelectedInput();
+    content.insert(position, placeholder);
+    cursor = static_cast<int>(position + placeholder.size());
+    tool_panel_ = ToolPanel::None;
+    content_inputs_[tab]->TakeFocus();
+}
+
+bool ActionEditorModalContent::HandleToolPanel(ftxui::Event event) {
+    using namespace ftxui;
+    const bool picker = tool_panel_ == ToolPanel::Variables;
+    const size_t count = picker ? variable_names_.size() : preview_lines_.size();
+    const size_t page = static_cast<size_t>(std::clamp(Terminal::Size().dimy - 17, 2, 10));
+    const bool back_clicked = event.is_mouse() && event.mouse().button == Mouse::Left &&
+        event.mouse().motion == Mouse::Pressed && tool_back_box_.Contain(event.mouse().x, event.mouse().y);
+    if (back_clicked || event == Event::Escape || (!picker && event == Event::Return)) {
+        tool_panel_ = ToolPanel::None;
+        content_inputs_[static_cast<size_t>(active_tab_)]->TakeFocus();
+        return true;
+    }
+    if (event == Event::ArrowDown && tool_position_ + 1 < count) ++tool_position_;
+    if (event == Event::ArrowUp && tool_position_ > 0) --tool_position_;
+    if (event == Event::PageDown && count) tool_position_ = std::min(count - 1, tool_position_ + page);
+    if (event == Event::PageUp) tool_position_ -= std::min(tool_position_, page);
+    if (picker && event == Event::Return) InsertSelectedVariable();
+    if (event.is_mouse()) {
+        const auto& mouse = event.mouse();
+        if (mouse.button == Mouse::WheelDown && tool_position_ + 1 < count) ++tool_position_;
+        if (mouse.button == Mouse::WheelUp && tool_position_ > 0) --tool_position_;
+        if (picker && mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed) {
+            for (size_t row = 0; row < variable_boxes_.size(); ++row) {
+                if (!variable_boxes_[row].Contain(mouse.x, mouse.y)) continue;
+                tool_position_ = variable_box_start_ + row;
+                InsertSelectedVariable();
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+ftxui::Element ActionEditorModalContent::RenderToolPanel(const Theme& theme) {
+    using namespace ftxui;
+    const bool picker = tool_panel_ == ToolPanel::Variables;
+    const auto& lines = picker ? variable_names_ : preview_lines_;
+    const size_t page = static_cast<size_t>(std::clamp(Terminal::Size().dimy - 17, 2, 10));
+    const size_t start = picker && tool_position_ >= page ? tool_position_ - page + 1 :
+        picker ? 0 : tool_position_;
+    const size_t end = std::min(lines.size(), start + page);
+    Elements rows = {hbox({text(picker ? "Insert Variable" : "Resolved preview · " + option_name_) | bold,
+        filler(), RenderButton(theme, ButtonSpecFromLabel("Back", ButtonRole::Navigation,
+            ButtonVariant::Bracket, ButtonSize::Compact)) | reflect(tool_back_box_)}), separator()};
+    variable_box_start_ = start;
+    variable_boxes_.assign(end - start, {});
+    for (size_t i = start; i < end; ++i) {
+        auto row = picker ? paragraph("  @" + lines[i] + "@") : text(lines[i]);
+        if (picker && i == tool_position_) row |= bgcolor(theme.modal_selected_item_bg) | color(theme.modal_selected_item_fg);
+        rows.push_back(row | reflect(variable_boxes_[i - start]));
+    }
+    rows.push_back(text(picker ? "Enter to insert · Esc to return" : "↑ ↓ to scroll · Esc to return") | dim);
+    return vbox(std::move(rows)) | color(theme.modal_text_color);
+}
+
 bool ActionEditorModalContent::Submit() {
     if (title_.empty()) {
         status_ = "Title is required.";
@@ -683,6 +817,11 @@ void ActionEditorModal::Open(const actions::ActionItem* item) {
     content_->FocusFirstField();
 }
 
+void ActionEditorModal::SetVariables(std::vector<std::string> names, std::string option,
+    ActionEditorModalContent::ResolveCallback resolve) {
+    content_->SetVariables(std::move(names), std::move(option), std::move(resolve));
+}
+
 void ActionEditorModal::Close() {
     open_ = false;
     content_->ClearStatus();
@@ -691,6 +830,10 @@ void ActionEditorModal::Close() {
 bool ActionEditorModal::OnEvent(ftxui::Event event) {
     if (!open_) return false;
     if (content_->HandleEvent(event)) return true;
+    if (event == ftxui::Event::CtrlS) {
+        if (content_->Submit()) Close();
+        return true;
+    }
     if (!event.is_mouse() && event != ftxui::Event::Escape) {
         if (ftxui::Component form = content_->GetMainComponent();
             form && form->OnEvent(event)) return true;

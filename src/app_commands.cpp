@@ -232,6 +232,13 @@ void TextltApp::InitializeCommands() {
     add("actions.move_page_up", "Move Page Up", "Actions", "", [this] { CommandActionsMovePage(-1); });
     add("actions.move_page_down", "Move Page Down", "Actions", "", [this] { CommandActionsMovePage(1); });
     add("actions.add", "Add Action", "Actions", "", [this] { CommandActionsAdd(); });
+    add("actions.variables", "Variables", "Actions", "", [this] {
+        if (workspace_mode_ != WorkspaceMode::Actions) ShowActionsWorkspace();
+        sidebar_has_focus_ = false;
+        auto workspace = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_);
+        workspace->TakeFocus();
+        workspace->OpenVariables();
+    });
     add("actions.share_connect", "Send via Connect…", "Actions", "", [this] { ShareActionViaConnect(); });
     add("actions.import", "Import Actions", "Actions", "", [this] { CommandActionsImport(); });
     add("actions.edit", "Edit Action", "Actions", "", [this] { CommandActionsEdit(); });

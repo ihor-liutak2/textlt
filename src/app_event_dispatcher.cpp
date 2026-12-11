@@ -282,6 +282,11 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
         const auto workspace = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(
             app_.actions_workspace_component_);
         if (workspace) {
+            if (workspace->HasOpenVariablesDialog() && event != ftxui::Event::Custom) {
+                workspace->OnEvent(event);
+                app_.screen_.PostEvent(ftxui::Event::Custom);
+                return true;
+            }
             const bool already_open = workspace->HasOpenContextMenu();
             if (workspace->HandleContextMenuEvent(event)) {
                 if (!already_open && workspace->HasOpenContextMenu()) {

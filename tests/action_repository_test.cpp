@@ -7,6 +7,7 @@
 
 #include "actions/action_repository.hpp"
 #include "actions/action_serializer.hpp"
+#include "actions/action_variable_resolver.hpp"
 #include "json_utils.hpp"
 
 using namespace textlt::actions;
@@ -280,6 +281,60 @@ int main() try {
         Check(!future_repo.Save(error));
         Check(textlt::LoadJsonValue(future_path) == future_document);
         std::filesystem::remove_all(migration_root);
+    }
+
+    {
+        const auto variables_path = root / "variables.json";
+        ActionRepository repo(variables_path);
+        std::string group_id, page_id, action_id;
+        Check(repo.CreateGroup("Variables", group_id, error));
+        Check(repo.CreatePage(group_id, "Reports", page_id, error));
+        Check(repo.CreateItem(group_id, page_id, {"", "Report", "", "@total@ @date@ @label@ @@literal@@\n"},
+            action_id, error));
+        ActionVariables variables;
+        variables.definitions = {
+            {"quantity-id", "кількість", "12"},
+            {"total-id", "total", "=ROUND(@кількість@*12.5,2)"},
+            {"date-id", "date", "=TEXT(DATE(2026,12,11)+7,\"dd.mm.yyyy\")"},
+            {"label-id", "label", "=IF(@total@>100,UPPER(\"звіт\"),\"@literal@\")"},
+            {"path-id", "path", "=TEXTJOIN(\"/\",TRUE,\"reports\",@date@)"},
+            {"code-id", "code", "007"},
+            {"cycle-id", "cycle", "=@cycle@+1"},
+            {"unknown-id", "unknown", "=@missing@+1"},
+        };
+        variables.options = {{"staging", "環境設定版本", {{"quantity-id", "4"}, {"date-id", ""}}}};
+        variables.active_option = "staging";
+        Check(repo.UpdatePageVariables(group_id, page_id, variables, error));
+        ActionRepository reopened(variables_path);
+        Check(reopened.Load(error));
+        const auto& page = reopened.Data().groups[0].pages[0];
+        Check(page.variables.active_option == "staging");
+        Check(page.variables.options[0].overrides.at("date-id").empty());
+        ActionVariableResolver defaults(page.variables, kDefaultActionOption);
+        Check(defaults.Resolve(page.items[0].tabs[0].content, error) == "150 18.12.2026 ЗВІТ @literal@\n");
+        Check(defaults.Resolve("@path@/@code@", error) == "reports/18.12.2026/007");
+        ActionVariableResolver staging(page.variables, page.variables.active_option);
+        Check(staging.Resolve(page.items[0].tabs[0].content, error) == "50  @literal@ @literal@\n");
+        Check(!staging.Resolve("@cycle@", error) && error.find("Circular") != std::string::npos);
+        Check(!staging.Resolve("@unknown@", error) && error.find("@missing@") != std::string::npos);
+        Check(!staging.Resolve("@bad name@", error) && error.find("環境設定版本") != std::string::npos);
+
+        variables.definitions[1].name = "amount";
+        Check(reopened.UpdatePageVariables(group_id, page_id, variables, error));
+        const auto& renamed = reopened.Data().groups[0].pages[0];
+        Check(renamed.items[0].tabs[0].content.find("@amount@") == 0);
+        Check(renamed.variables.definitions[3].input == "=IF(@amount@>100,UPPER(\"звіт\"),\"@literal@\")");
+        auto invalid = renamed.variables;
+        invalid.options[0].name += "X";
+        Check(!reopened.UpdatePageVariables(group_id, page_id, invalid, error));
+        invalid = renamed.variables;
+        for (int i = 0; i < 5; ++i) {
+            const auto name = std::to_string(i);
+            invalid.options.push_back({name, name, {}});
+        }
+        Check(!reopened.UpdatePageVariables(group_id, page_id, invalid, error));
+        ActionVariableResolver legacy({}, kDefaultActionOption);
+        Check(legacy.Resolve("@amount@ and @@literal@@", error) == "@amount@ and @@literal@@");
     }
 
     const auto project_actions_path = root / "project-actions.json";

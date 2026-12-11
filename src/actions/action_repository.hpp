@@ -52,6 +52,8 @@ public:
         std::string& id, std::string& error);
     bool RenamePage(const std::string& group_id, const std::string& id,
         const std::string& name, std::string& error);
+    bool UpdatePageVariables(const std::string& group_id, const std::string& page_id,
+        ActionVariables variables, std::string& error);
     bool DeletePage(const std::string& group_id, const std::string& id,
         std::string& error);
     // Soft delete: moves the page to the trash group ("Deleted"). Pages that

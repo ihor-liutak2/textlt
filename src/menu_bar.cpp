@@ -172,6 +172,7 @@ MenuBarComponent::MenuBarComponent(
               {" Move Page Down ", "actions.move_page_down"},
               {" ───────────────────────── ", "", true},
               {" Add Action ", "actions.add"},
+              {" Variables... ", "actions.variables"},
               {" Import Actions... ", "actions.import"},
               {" Edit Action ", "actions.edit"},
               {" Delete Action ", "actions.delete"},
