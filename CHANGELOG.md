@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.0] - 2026-12-11
+
+- Added the Sheets workspace for XLSX and CSV, with Formulon formulas, pivot
+  tables, sorting, and Undo/Redo for worksheet edits.
+- Added page-level Actions variables, switchable options, resolved previews,
+  and an `f(x)` builder with 41 functions. Actions v1 and v2 libraries upgrade
+  to v3 with a backup of the original file.
+- Added project management and file-tab context menus.
+- Standardized release builds and the Linux source installer on CMake 4.2.3.
+- See the [v1.2.0 release notes](docs/releases/v1.2.0.md).
+
 ## [1.1.2] - 2026-12-03
 
 - Added JSON Tools under Options, with 30 built-in JSON processors, a query

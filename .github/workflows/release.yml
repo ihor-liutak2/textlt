@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  TEXTLT_RELEASE_CMAKE_VERSION: "4.2.3"
+
 jobs:
   validate-release:
     name: Validate release metadata
@@ -67,7 +70,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
-            cmake \
             git \
             wget \
             file \
@@ -79,6 +81,17 @@ jobs:
             libarchive-dev \
             libboost-dev \
             libssl-dev
+
+      - name: Install CMake
+        run: |
+          name="cmake-$TEXTLT_RELEASE_CMAKE_VERSION-linux-x86_64"
+          archive="$RUNNER_TEMP/$name.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/Kitware/CMake/releases/download/v$TEXTLT_RELEASE_CMAKE_VERSION/$name.tar.gz" -o "$archive"
+          printf '%s  %s\n' '5bb505d5e0cca0480a330f7f27ccf52c2b8b5214c5bba97df08899f5ef650c23' "$archive" | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          cmake_bin="$RUNNER_TEMP/$name/bin"
+          test -x "$cmake_bin/cmake"
+          echo "$cmake_bin" >> "$GITHUB_PATH"
 
       - name: Configure
         run: |
@@ -203,6 +216,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install CMake
+        shell: pwsh
+        run: |
+          $version = $env:TEXTLT_RELEASE_CMAKE_VERSION
+          $name = "cmake-$version-windows-x86_64"
+          $archive = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest "https://github.com/Kitware/CMake/releases/download/v$version/$name.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "eb4ebf5155dbb05436d675706b2a08189430df58904257ae5e91bcba4c86933c") {
+            throw "CMake archive checksum mismatch"
+          }
+          Expand-Archive -Path $archive -DestinationPath $env:RUNNER_TEMP
+          $cmakeBin = Join-Path $env:RUNNER_TEMP "$name/bin"
+          if (-not (Test-Path (Join-Path $cmakeBin "cmake.exe") -PathType Leaf)) {
+            throw "CMake executable is missing from the archive"
+          }
+          $cmakeBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
       - name: Install dependencies with vcpkg
         shell: pwsh
         run: |
@@ -289,9 +319,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install CMake
+        run: |
+          name="cmake-$TEXTLT_RELEASE_CMAKE_VERSION-macos-universal"
+          archive="$RUNNER_TEMP/$name.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/Kitware/CMake/releases/download/v$TEXTLT_RELEASE_CMAKE_VERSION/$name.tar.gz" -o "$archive"
+          printf '%s  %s\n' 'c2302d3e9c48daabee5ea7c4db4b2b93b989bcc89dae8b760880e00120641b5b' "$archive" | shasum -a 256 --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          cmake_bin="$RUNNER_TEMP/$name/CMake.app/Contents/bin"
+          test -x "$cmake_bin/cmake"
+          echo "$cmake_bin" >> "$GITHUB_PATH"
+
       - name: Install build dependencies
         run: |
-          brew install cmake libarchive boost openssl@3
+          brew install libarchive boost openssl@3
           echo "LIBARCHIVE_PREFIX=$(brew --prefix libarchive)" >> "$GITHUB_ENV"
           echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 

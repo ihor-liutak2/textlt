@@ -6,7 +6,7 @@ if(POLICY CMP0091)
   cmake_policy(SET CMP0091 NEW)
 endif()
 
-project(textlt VERSION 1.1.2 LANGUAGES C CXX)
+project(textlt VERSION 1.2.0 LANGUAGES C CXX)
 
 if(CMAKE_VERSION VERSION_LESS 4.2.3)
   message(FATAL_ERROR "Building TextLT with Formulon requires CMake 4.2.3 or newer.")

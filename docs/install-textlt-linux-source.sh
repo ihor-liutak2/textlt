@@ -21,11 +21,13 @@ Usage: $0 [release-tag]
 
 Examples:
   $0                 Build the latest GitHub release
-  $0 v1.1.2           Build a specific release
+  $0 v1.2.0           Build a specific release
 
 The script installs missing apt build dependencies (using sudo if needed),
 then saves the source, build, and private install under
 \$HOME/textlt-source-builds. It does not replace an existing TextLT install.
+The build uses CMake $CMAKE_VERSION or newer. On x86_64 and arm64, the
+installer downloads a verified Kitware archive if the system version is older.
 
 Environment:
   TEXTLT_REPO          GitHub owner/repository (default: $DEFAULT_REPO)
@@ -338,6 +340,10 @@ echo "Building TextLT with $build_jobs job(s)..."
 
 [[ -x "$install_dir/bin/textlt" ]] ||
   die "The build completed, but the installed TextLT executable was not found."
+installed_version="$("$install_dir/bin/textlt" --version)" ||
+  die "The installed TextLT executable failed its version check."
+[[ "$installed_version" == "textlt ${release#v}" ]] ||
+  die "The installed executable reports '$installed_version' but expected TextLT ${release#v}."
 
 install_clipboard_helpers
 install_terminal_font_if_needed

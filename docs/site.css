@@ -283,6 +283,55 @@ pre {
 
 .site-nav .nav-link[aria-current="page"] { font-weight: 700; }
 
+.release-hero h1 { max-width: 12ch; }
+
+.release-demo code { overflow-wrap: anywhere; }
+.release-placeholder, .release-calculated { color: var(--tl-cyan); }
+
+.release-demo .btn {
+  color: var(--tl-text);
+  border-color: var(--tl-line);
+}
+
+.release-demo .btn:hover { border-color: var(--tl-orange-soft); }
+
+.release-demo .btn-check:checked + .btn {
+  color: #111;
+  border-color: var(--tl-orange-soft);
+  background: var(--tl-orange-soft);
+}
+
+.release-demo .btn-check:focus-visible + .btn {
+  outline: 2px solid var(--tl-orange-soft);
+  outline-offset: 3px;
+}
+
+.release-output {
+  padding: .7rem .85rem;
+  border: 1px solid var(--tl-line);
+  border-radius: .65rem;
+  background: var(--tl-bg);
+}
+
+.release-sheet caption { color: var(--tl-text); }
+
+.release-sheet :is(th, td) {
+  padding: .65rem clamp(.5rem, 2vw, 1.15rem);
+  border-bottom: 1px solid var(--tl-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.release-sheet :is(th, td):not(:first-child) { text-align: right; }
+.release-sheet thead { color: #b9c2c9; }
+.release-sheet tfoot { background: rgba(255, 255, 255, .035); }
+
+.release-formula {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: .9rem;
+}
+
 .site-nav .dropdown-menu {
   --bs-dropdown-bg: var(--tl-bg);
   --bs-dropdown-border-color: var(--tl-line);

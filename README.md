@@ -413,7 +413,7 @@ docker run --rm -it \
 
 The image includes Pandoc, Poppler’s `pdftotext`, and jq. A fresh state volume
 includes **Document conversions → Conversions** in the Actions workspace.
-TextLT v1.1.0 Actions store copyable commands. Copy the command, adjust its
+Actions store copyable commands. Copy the command, adjust its
 quoted paths, and run it in the container’s Bash shell. The same commands
 work directly with an existing Actions library or an older state volume.
 On startup, TextLT upgrades Actions libraries from v1 or v2 to v3 and keeps
@@ -558,7 +558,7 @@ Installing or upgrading replaces the bundled application and resources. Your
 configuration, Connect identities and pairings, and installed Piper/TTS voices
 are preserved.
 
-See the [v1.1.2 release notes](docs/releases/v1.1.2.md) for application changes.
+See the [v1.2.0 release notes](docs/releases/v1.2.0.md) for application changes.
 
 #### Linux (Debian, Ubuntu, Fedora, Arch, and others)
 
@@ -571,7 +571,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash
 Or install a specific version:
 
 ```bash
-curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.1.2
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.2.0
 ```
 
 #### Third Linux option: build from source on Debian-based systems
@@ -582,6 +582,8 @@ Linux Mint, Pop!_OS, elementary OS, Zorin OS, and MX Linux when their
 repositories provide a C++17-capable compiler. It checks for build tools,
 installs missing packages with `apt` (using `sudo` only when needed), downloads
 the tagged source ZIP, and builds into a separate directory.
+It uses CMake 4.2.3 or newer and downloads a verified CMake 4.2.3 archive on
+x86_64 or arm64 if the system version is older.
 On systems with OpenSSL older than 3.0, it builds a private static OpenSSL copy.
 It configures UTF-8 and truecolor terminal defaults, installs clipboard helpers
 for a detected Wayland or X11 session, and adds DejaVu Sans Mono if no fallback
@@ -594,7 +596,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux-source.sh 
 bash "$INSTALLER"
 ```
 
-Pass a release tag such as `v1.1.2` to build a specific version. The resulting
+Pass a release tag such as `v1.2.0` to build a specific version. The resulting
 app is kept under `~/textlt-source-builds`; run the printed `install/bin/textlt`
 path to start it.
 
@@ -637,7 +639,7 @@ irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
 Or install a specific version:
 
 ```powershell
-$env:TEXTLT_VERSION = "v1.1.2"; irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
+$env:TEXTLT_VERSION = "v1.2.0"; irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
 ```
 
 Open a new PowerShell window after installing so Windows reloads `PATH`, then start the editor with:
@@ -670,7 +672,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash
 Or install a specific version:
 
 ```bash
-curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash -s -- v1.1.2
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash -s -- v1.2.0
 ```
 
 After installing, start the editor from any terminal with:
@@ -693,7 +695,12 @@ Install build dependencies on Debian, Ubuntu, or MX Linux:
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake git libarchive-dev libboost-dev libssl-dev
+cmake --version
 ```
+
+The manual build requires CMake 4.2.3 or newer. If your distribution's
+`cmake` package is older, use the [source installer](#third-linux-option-build-from-source-on-debian-based-systems)
+or install a newer CMake before configuring.
 
 CMake uses installed Boost headers when available. If Boost is missing, it
 downloads the verified Boost release into the build directory on the first
