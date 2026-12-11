@@ -300,12 +300,11 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
         if (notes && notes->HasOpenContextMenu() && notes->HandleContextMenuEvent(event)) return true;
     }
 
-    if (app_.workspace_mode_ == WorkspaceMode::Documents && app_.open_files_bar_.IsFileListOpen() &&
-        app_.open_files_bar_.OnEvent(event)) {
-        return true;
-    }
-
     if (app_.workspace_mode_ == WorkspaceMode::Documents) {
+        if (app_.open_files_bar_.OnEvent(event)) {
+            app_.editor_context_menu_.Close();
+            return true;
+        }
         if (app_.editor_context_menu_.OnEvent(event)) return true;
         if (event.is_mouse()) {
             auto mouse_event = event;
@@ -374,9 +373,6 @@ bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
     }
 
     if (app_.workspace_mode_ == WorkspaceMode::Documents) {
-        if (!app_.open_files_bar_.IsFileListOpen() && app_.open_files_bar_.OnEvent(event)) {
-            return true;
-        }
         if (const auto text = ClipboardController::RawPastedText(event)) {
             if (!app_.find_panel_focus_) {
                 app_.FocusEditor();

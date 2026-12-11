@@ -157,7 +157,7 @@ private:
 
     void OpenSearchFilesModal();
     void CloseSearchFilesModal();
-    void OpenFilesModal(FilesModalMode mode);
+    void OpenFilesModal(FilesModalMode mode, const std::filesystem::path& start_path = {});
     void CloseFilesModal();
     void OpenRenameSidebarItem(const std::filesystem::path& path);
     void SubmitRenameSidebarItem();

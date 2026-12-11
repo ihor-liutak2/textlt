@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -26,9 +27,13 @@ struct Fixture {
     Theme theme;
     size_t activated = 99;
     size_t closed = 99;
+    std::filesystem::path copied_path;
+    std::filesystem::path browsed_path;
     OpenFilesBar bar{workspace, theme,
         [this](size_t index) { activated = index; },
-        [this](size_t index) { closed = index; }};
+        [this](size_t index) { closed = index; },
+        [this](const std::filesystem::path& path) { copied_path = path; },
+        [this](const std::filesystem::path& path) { browsed_path = path; }};
 
     void Add(const std::string& path) {
         auto document = std::make_shared<DocumentSession>();
@@ -45,6 +50,15 @@ struct Fixture {
     bool Click(int x, int y) {
         Mouse mouse{};
         mouse.button = Mouse::Left;
+        mouse.motion = Mouse::Pressed;
+        mouse.x = x;
+        mouse.y = y;
+        return bar.OnEvent(Event::Mouse("", mouse));
+    }
+
+    bool RightClick(int x, int y) {
+        Mouse mouse{};
+        mouse.button = Mouse::Right;
         mouse.motion = Mouse::Pressed;
         mouse.x = x;
         mouse.y = y;
@@ -149,10 +163,30 @@ void TestFormattingAndTheme() {
     Check(screen.PixelAt(0, 1).character == " ", "The saved marker must clear on the next frame");
 }
 
+void TestTabContextMenu() {
+    Fixture f;
+    f.Add("folder/report.txt");
+    f.Draw(73);
+
+    Check(f.RightClick(3, 1) && f.bar.HasOpenContextMenu(),
+        "Right-clicking a tab should open its context menu");
+    Check(f.bar.OnEvent(Event::Return) &&
+        f.copied_path == PathFromUtf8("folder/report.txt") &&
+        !f.bar.HasOpenContextMenu(),
+        "Copy Path should invoke the callback for the clicked tab");
+
+    Check(f.RightClick(3, 1) && f.bar.HasOpenContextMenu(),
+        "The tab context menu should be available again");
+    Check(f.bar.OnEvent(Event::ArrowDown) && f.bar.OnEvent(Event::Return) &&
+        f.browsed_path == PathFromUtf8("folder/report.txt"),
+        "Browse Containing Folder should invoke the callback for the clicked tab");
+}
+
 } // namespace
 
 int main() {
     TestWidthAndRows();
     TestOverflow();
     TestFormattingAndTheme();
+    TestTabContextMenu();
 }

@@ -258,11 +258,27 @@ TextltApp::TextltApp()
                screen_.PostEvent(ftxui::Event::Custom);
            })),
       open_files_bar_(document_workspace_, current_theme_,
-          [this](size_t index) {
-              ActivateOpenSession(index);
-              FocusEditor();
-          },
-          [this](size_t index) { RequestCloseOpenSession(index); }),
+           [this](size_t index) {
+               ActivateOpenSession(index);
+               FocusEditor();
+           },
+           [this](size_t index) { RequestCloseOpenSession(index); },
+           [this](const std::filesystem::path& path) {
+               std::error_code error;
+               const auto absolute_path = std::filesystem::absolute(path, error);
+               const auto& path_to_copy = error ? path : absolute_path;
+               if (clipboard_controller_.WriteText(Utf8FromPath(path_to_copy))) {
+                   active_action_ = "Copied file path to clipboard";
+                   NotifySuccess("Path copied.");
+               } else {
+                   active_action_ = "Could not copy file path to the system clipboard";
+                   NotifyError("Could not copy path.");
+               }
+               screen_.PostEvent(ftxui::Event::Custom);
+           },
+           [this](const std::filesystem::path& path) {
+               OpenFilesModal(FilesModalMode::Open, path.parent_path());
+           }),
       help_dialog_(&current_theme_),
       keyboard_shortcuts_modal_(
           &current_theme_,

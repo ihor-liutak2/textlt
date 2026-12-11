@@ -215,10 +215,14 @@ private:
 };
 
 OpenFilesBar::OpenFilesBar(const DocumentWorkspace& workspace, const Theme& theme,
-    SessionAction activate, SessionAction close)
+    SessionAction activate, SessionAction close, PathAction copy_path, PathAction browse_directory)
     : workspace_(workspace), theme_(theme), activate_(std::move(activate)), close_(std::move(close)),
+      copy_path_(std::move(copy_path)), browse_directory_(std::move(browse_directory)),
       file_list_(theme, [this](const std::string& index) {
           activate_(std::stoull(index));
+      }),
+      tab_context_menu_(theme, [this](const std::string& command) {
+          ExecuteTabContextCommand(command);
       }) {}
 
 ftxui::Element OpenFilesBar::OnRender() {
@@ -228,13 +232,21 @@ ftxui::Element OpenFilesBar::OnRender() {
 
 bool OpenFilesBar::OnEvent(ftxui::Event event) {
     if (file_list_.OnEvent(event)) return true;
+    if (tab_context_menu_.OnEvent(event)) return true;
     if (!event.is_mouse()) return false;
     const auto& mouse = event.mouse();
     if (!box_.Contain(mouse.x, mouse.y)) return false;
     auto capture = CaptureMouse(event);
     if (!capture) return false;
 
-    if (mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
+    if (mouse.button == ftxui::Mouse::Right && mouse.motion == ftxui::Mouse::Pressed) {
+        for (const auto& tab : tabs_) {
+            if (tab.session_index && tab.box.Contain(mouse.x, mouse.y)) {
+                OpenTabContextMenu(*tab.session_index, mouse.x, mouse.y);
+                break;
+            }
+        }
+    } else if (mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
         for (const auto& tab : tabs_) {
             if (!tab.box.Contain(mouse.x, mouse.y)) continue;
             if (!tab.session_index) {
@@ -271,6 +283,31 @@ void OpenFilesBar::OpenFileList() {
     OpenFileList(OpenIndices(workspace_), 0, box_.y_min + 1);
 }
 
+void OpenFilesBar::OpenTabContextMenu(size_t index, int x, int y) {
+    auto session = workspace_.SessionPtrAt(index);
+    if (!session) return;
+
+    const bool has_path = !session->IsMemoryOnly() && !session->temporary;
+    context_session_ = std::move(session);
+    file_list_.Close();
+    tab_context_menu_.Open(x, y, {
+        {"copy_path", "Copy Path", has_path && static_cast<bool>(copy_path_)},
+        {"browse_directory", "Browse Containing Folder",
+            has_path && static_cast<bool>(browse_directory_)},
+    });
+}
+
+void OpenFilesBar::ExecuteTabContextCommand(const std::string& command) {
+    auto session = std::move(context_session_);
+    if (!session || session->IsMemoryOnly() || session->temporary) return;
+
+    if (command == "copy_path" && copy_path_) {
+        copy_path_(session->path);
+    } else if (command == "browse_directory" && browse_directory_) {
+        browse_directory_(session->path);
+    }
+}
+
 void OpenFilesBar::ClearHitboxes() {
     box_ = {1, 0, 1, 0};
     tabs_.clear();
@@ -281,12 +318,25 @@ void OpenFilesBar::CloseFileList() {
     file_list_.Close();
 }
 
+void OpenFilesBar::CloseContextMenu() {
+    tab_context_menu_.Close();
+    context_session_.reset();
+}
+
 bool OpenFilesBar::IsFileListOpen() const {
     return file_list_.IsOpen();
 }
 
+bool OpenFilesBar::HasOpenContextMenu() const {
+    return tab_context_menu_.IsOpen();
+}
+
 ftxui::Element OpenFilesBar::RenderFileList() {
     return file_list_.Render();
+}
+
+ftxui::Element OpenFilesBar::RenderContextMenu() {
+    return tab_context_menu_.Render();
 }
 
 } // namespace textlt

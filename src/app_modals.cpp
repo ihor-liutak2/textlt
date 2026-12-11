@@ -308,12 +308,14 @@ void TextltApp::CloseSearchFilesModal() {
 }
 
 
-void TextltApp::OpenFilesModal(FilesModalMode mode) {
+void TextltApp::OpenFilesModal(
+    FilesModalMode mode, const std::filesystem::path& requested_start_path) {
     if (menu_bar_) {
         menu_bar_->CloseDropdown();
     }
 
-    std::filesystem::path start_path = CurrentSidebarDirectory();
+    std::filesystem::path start_path = requested_start_path.empty()
+        ? CurrentSidebarDirectory() : requested_start_path;
     std::string suggested_file_name;
     if (mode == FilesModalMode::SaveAs) {
         const auto document = PendingSaveDocument();

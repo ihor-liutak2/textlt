@@ -171,6 +171,7 @@ ftxui::Element TextltApp::Render() {
         base_rows.push_back(open_files_bar_.Render());
     } else {
         open_files_bar_.ClearHitboxes();
+        open_files_bar_.CloseContextMenu();
     }
 
     base_rows.push_back(workspace | yflex);
@@ -225,8 +226,12 @@ ftxui::Element TextltApp::Render() {
     }
     if (workspace_mode_ != WorkspaceMode::Documents) {
         open_files_bar_.CloseFileList();
+        open_files_bar_.CloseContextMenu();
     } else if (open_files_bar_.IsFileListOpen()) {
         layers.push_back(open_files_bar_.RenderFileList());
+    }
+    if (workspace_mode_ == WorkspaceMode::Documents && open_files_bar_.HasOpenContextMenu()) {
+        layers.push_back(open_files_bar_.RenderContextMenu());
     }
     if (workspace_mode_ == WorkspaceMode::Documents && editor_context_menu_.IsOpen()) {
         layers.push_back(editor_context_menu_.Render());
