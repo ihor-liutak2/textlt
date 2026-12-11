@@ -277,6 +277,16 @@ bool AppEventDispatcher::HandleActiveModalEvent(const ftxui::Event& event) {
 }
 
 bool AppEventDispatcher::HandleMainEvent(const ftxui::Event& event) {
+    if (event.is_mouse() && !app_.layout_controller_.IsDistractionModeActive()) {
+        auto mouse_event = event;
+        const auto& mouse = mouse_event.mouse();
+        if (app_.menu_bar_->DropdownContains(mouse.x, mouse.y)) {
+            // The dropdown is drawn over the document tabs. Let the component
+            // tree handle the click before the tabs can consume it here.
+            return false;
+        }
+    }
+
     if (app_.workspace_mode_ == WorkspaceMode::Actions &&
         !app_.menu_bar_->IsDropdownOpen()) {
         const auto workspace = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(

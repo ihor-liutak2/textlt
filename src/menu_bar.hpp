@@ -51,6 +51,9 @@ public:
     void ClearHitboxes();
 
     bool IsDropdownOpen() const { return active_dropdown_ >= 0; }
+    bool DropdownContains(int x, int y) const {
+        return IsDropdownOpen() && dropdown_box_.Contain(x, y);
+    }
     int ActiveDropdown() const { return active_dropdown_; }
     int SelectedDropdownItem() const { return selected_dropdown_item_; }
     std::string CommandIdAt(int menu_index, int item_index) const;

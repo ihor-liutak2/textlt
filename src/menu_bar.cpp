@@ -409,7 +409,7 @@ bool MenuBarComponent::OnEvent(ftxui::Event event) {
             return true;
         }
 
-        if (pressed && !in_top_menu && !dropdown_box_.Contain(mouse.x, mouse.y)) {
+        if (pressed && !in_top_menu && !DropdownContains(mouse.x, mouse.y)) {
             CloseDropdown();
         }
         return true;
