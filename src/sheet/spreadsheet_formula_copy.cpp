@@ -1,16 +1,13 @@
 #include "sheet/spreadsheet_session.hpp"
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "parser/ast.h"
 #include "parser/ref_transforms.h"
 
 #include <stdexcept>
 #include <utility>
-#endif
 
 namespace textlt {
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 namespace {
 
 class ClipboardCopyTransform final : public formulon::parser::RefTransform {
@@ -56,12 +53,5 @@ std::string ShiftCopiedFormula(std::string_view formula, CellAddress source, Cel
     return std::move(shifted.text);
 }
 
-#else
-
-std::string ShiftCopiedFormula(std::string_view formula, CellAddress, CellAddress) {
-    return std::string(formula);
-}
-
-#endif
 
 } // namespace textlt

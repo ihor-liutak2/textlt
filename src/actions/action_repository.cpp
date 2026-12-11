@@ -45,39 +45,47 @@ std::filesystem::path ActionRepository::DefaultPath() {
 
 bool ActionRepository::Load(std::string& error) {
     ActionsDocument candidate;
-    bool migrated = false;
+    int source_version = kActionsSchemaVersion;
     warning_.clear();
-    if (!ActionSerializer::Load(path_, candidate, error, &migrated)) return false;
+    load_failed_ = !ActionSerializer::Load(path_, candidate, error, &source_version);
+    if (load_failed_) return false;
     data_ = std::move(candidate);
-    if (migrated) {
-        std::filesystem::path backup_path = path_;
-        backup_path += ".v1.bak";
-        std::error_code fs_error;
-        const bool backup_exists = std::filesystem::exists(backup_path, fs_error);
-        if (fs_error) {
-            warning_ = "Actions were migrated in memory, but the backup path could not be checked; the source file was not rewritten.";
-        } else if (!backup_exists) {
-            fs_error.clear();
-            std::filesystem::copy_file(path_, backup_path,
-                std::filesystem::copy_options::none, fs_error);
-            if (fs_error) {
-                warning_ = "Actions were migrated in memory, but the v1 backup could not be created; the source file was not rewritten.";
-            }
-        }
-        if (warning_.empty()) {
-            std::string migration_error;
-            if (!writer_(path_, data_, migration_error)) {
-                warning_ = "Actions were migrated in memory, but the v2 file could not be written: " + migration_error;
-            }
+    source_schema_version_ = source_version;
+    if (source_schema_version_ < kActionsSchemaVersion) {
+        std::string migration_error;
+        if (!Save(migration_error)) {
+            warning_ = "Actions v3 migration could not be saved: " + migration_error;
         }
     }
     return true;
 }
 
-bool ActionRepository::Save(std::string& error) const { return writer_(path_, data_, error); }
+bool ActionRepository::Save(std::string& error) const { return Write(data_, error); }
+
+bool ActionRepository::Write(const ActionsDocument& document, std::string& error) const {
+    if (load_failed_) {
+        error = "Could not save Actions because the existing file did not load.";
+        return false;
+    }
+    if (source_schema_version_ < kActionsSchemaVersion) {
+        auto backup_path = path_;
+        backup_path += ".v" + std::to_string(source_schema_version_) + ".bak";
+        std::error_code fs_error;
+        std::filesystem::copy_file(path_, backup_path,
+            std::filesystem::copy_options::skip_existing, fs_error);
+        if (fs_error || !std::filesystem::is_regular_file(
+                std::filesystem::symlink_status(backup_path, fs_error))) {
+            error = "Could not back up Actions v" + std::to_string(source_schema_version_) + ".";
+            return false;
+        }
+    }
+    if (!writer_(path_, document, error)) return false;
+    source_schema_version_ = kActionsSchemaVersion;
+    return true;
+}
 
 bool ActionRepository::Commit(ActionsDocument candidate, std::string& error) {
-    if (!writer_(path_, candidate, error)) return false;
+    if (!Write(candidate, error)) return false;
     data_ = std::move(candidate);
     ++revision_;
     return true;

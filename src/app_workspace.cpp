@@ -13,10 +13,8 @@
 #include "ftxui/dom/elements.hpp"
 #include "ftxui/dom/node.hpp"
 #include "sheet/pivot_calculation.hpp"
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "c_api/formulon_c.h"
 #include "sheet/formulon_workbook.hpp"
-#endif
 
 namespace textlt {
 
@@ -171,7 +169,6 @@ void TextltApp::OpenPivotTable() {
     if (!component->CommitEdit()) return;
     const auto editing = component->SelectedPivot();
     std::optional<PivotSettings> native_settings;
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     try {
         auto& workbook = *document->spreadsheet;
         workbook.Synchronize();
@@ -186,7 +183,6 @@ void TextltApp::OpenPivotTable() {
         NotifyWarning(failure.what());
         return;
     }
-#endif
     pivot_document_ = document;
     SetActiveLayer(UiLayer::PivotTable);
     pivot_table_modal_.Open(*document->spreadsheet, component->ActiveSheetId(),
@@ -201,7 +197,6 @@ void TextltApp::ClosePivotTable() {
 
 void TextltApp::ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, const Cell* filter,
     std::string new_sheet, const std::vector<PivotValueField>& extra_values) {
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     const auto component = ActiveSpreadsheet();
     const auto document = component ? component->BoundDocument() : nullptr;
     if (!document || document->read_only || document != pivot_document_) {
@@ -258,17 +253,9 @@ void TextltApp::ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, 
     component->SelectSheet(destination);
     ClosePivotTable();
     active_action_ = "Pivot table created";
-#else
-    (void)pivot;
-    (void)fields;
-    (void)filter;
-    (void)new_sheet;
-    (void)extra_values;
-#endif
 }
 
 void TextltApp::ApplyPivotSettings(size_t pivot, const PivotEdit& edit) {
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     const auto component = ActiveSpreadsheet();
     const auto document = component ? component->BoundDocument() : nullptr;
     if (!document || document->read_only || document != pivot_document_) {
@@ -294,14 +281,9 @@ void TextltApp::ApplyPivotSettings(size_t pivot, const PivotEdit& edit) {
     document->is_dirty = true;
     active_action_ = "Pivot table updated";
     ClosePivotTable();
-#else
-    (void)pivot;
-    (void)edit;
-#endif
 }
 
 void TextltApp::RefreshPivotTable() {
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     if (workspace_mode_ != WorkspaceMode::Documents) return;
     const auto component = ActiveSpreadsheet();
     if (!component || !component->CanRefreshPivot()) return;
@@ -325,7 +307,6 @@ void TextltApp::RefreshPivotTable() {
     } catch (const std::exception& failure) {
         NotifyWarning(failure.what());
     }
-#endif
 }
 
 void TextltApp::OpenSpreadsheetViewSettings() {

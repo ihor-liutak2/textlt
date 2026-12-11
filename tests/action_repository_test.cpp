@@ -188,7 +188,7 @@ int main() try {
         Check(std::filesystem::exists(backup_path));
         const auto& migrated_item =
             migrated_repo.Data().groups.front().pages.front().items.front();
-        Check(migrated_repo.Data().schema_version == 2);
+        Check(migrated_repo.Data().schema_version == 3);
         Check(migrated_item.tabs.size() == 1);
         Check(migrated_item.tabs.front().caption == "Old caption");
         Check(migrated_item.tabs.front().content == "legacy body");
@@ -196,7 +196,7 @@ int main() try {
         {
             std::ifstream converted_file(migration_path, std::ios::binary);
             const textlt::Json converted_json = textlt::Json::parse(converted_file);
-            Check(converted_json["schema_version"] == 2);
+            Check(converted_json["schema_version"] == 3);
             Check(converted_json["groups"][0]["pages"][0]["items"][0]["tabs"].size() == 1);
         }
 
@@ -228,6 +228,57 @@ int main() try {
         Check(edited_tabs[0].caption == "Debug");
         Check(edited_tabs[1].caption == "Production");
         Check(edited_tabs[1].content == "make production");
+
+        // v2 has the same tab layout. The only change to an existing library
+        // is its schema version. Retrying the migration keeps the original backup.
+        const auto v2_path = migration_root / "v2-actions.json";
+        const auto v2_backup = migration_root / "v2-actions.json.v2.bak";
+        auto expected_v3 = textlt::LoadJsonValue(two_tab_path);
+        auto original_v2 = expected_v3;
+        original_v2["schema_version"] = 2;
+        const std::string original_bytes = original_v2.dump() + '\n';
+        std::ofstream(v2_path, std::ios::binary) << original_bytes;
+
+        std::filesystem::create_directory(v2_backup);
+        ActionRepository blocked(v2_path);
+        Check(blocked.Load(error));
+        Check(!blocked.LastWarning().empty());
+        Check(!blocked.RenamePage("g2", "p2", "Blocked", error));
+        Check(textlt::LoadJsonValue(v2_path) == original_v2);
+        std::filesystem::remove(v2_backup);
+
+        int writes = 0;
+        ActionRepository v2_repo(v2_path, [&](const auto& destination, const auto& document,
+                                             std::string& message) {
+            if (++writes == 1) {
+                message = "injected migration write failure";
+                return false;
+            }
+            return ActionSerializer::Save(destination, document, message);
+        });
+        Check(v2_repo.Load(error));
+        Check(!v2_repo.LastWarning().empty());
+        Check(v2_repo.Data().schema_version == 3);
+        Check(textlt::LoadJsonValue(v2_path) == original_v2);
+        Check(v2_repo.Load(error));
+        Check(v2_repo.LastWarning().empty());
+        Check(textlt::LoadJsonValue(v2_path) == expected_v3);
+        {
+            std::ifstream backup(v2_backup, std::ios::binary);
+            const std::string backup_bytes((std::istreambuf_iterator<char>(backup)), {});
+            Check(backup_bytes == original_bytes);
+        }
+        Check(v2_repo.Load(error));
+        Check(writes == 2);
+
+        const auto future_path = migration_root / "future-actions.json";
+        auto future_document = expected_v3;
+        future_document["schema_version"] = 4;
+        Check(textlt::WriteJsonAtomically(future_path, future_document));
+        ActionRepository future_repo(future_path);
+        Check(!future_repo.Load(error));
+        Check(!future_repo.Save(error));
+        Check(textlt::LoadJsonValue(future_path) == future_document);
         std::filesystem::remove_all(migration_root);
     }
 

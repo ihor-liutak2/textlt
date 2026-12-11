@@ -11,6 +11,7 @@ namespace textlt::actions {
 constexpr std::size_t kActionMetadataCharacterLimit = 30;
 constexpr std::size_t kActionCaptionCharacterLimit = 12;
 constexpr std::size_t kMaxActionTabs = 8;
+constexpr int kActionsSchemaVersion = 3;
 
 std::string LimitUtf8Characters(
     const std::string& value, std::size_t max_characters);
@@ -68,7 +69,7 @@ struct ActionGroup {
 };
 
 struct ActionsDocument {
-    int schema_version = 2;
+    int schema_version = kActionsSchemaVersion;
     std::vector<ActionGroup> groups;
 };
 

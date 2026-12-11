@@ -2,7 +2,6 @@
 
 #include <stdexcept>
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "c_api/formulon_c.h"
 #include "parser/ref_transforms.h"
 #include "sheet/formulon_workbook.hpp"
@@ -581,40 +580,3 @@ void SpreadsheetSession::ReadNativePivots() {
 }
 
 } // namespace textlt
-
-#else
-
-namespace textlt {
-
-bool SpreadsheetSession::NativeAvailable() { return false; }
-
-SpreadsheetSession SpreadsheetSession::LoadXlsx(const std::vector<uint8_t>&) {
-    throw std::runtime_error("XLSX requires a build with Formulon enabled.");
-}
-
-std::vector<uint8_t> SpreadsheetSession::SaveXlsx() {
-    throw std::runtime_error("XLSX requires a build with Formulon enabled.");
-}
-
-FormulaResultStatus SpreadsheetSession::ResultStatus(size_t, CellAddress) const {
-    return FormulaResultStatus::Current;
-}
-
-SpreadsheetSession::Recalculation SpreadsheetSession::Recalculate() {
-    throw std::runtime_error("Recalculation requires a build with Formulon enabled.");
-}
-
-void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift, Sheet replacement, bool) {
-    At(sheet) = std::move(replacement);
-}
-
-void SpreadsheetSession::ApplySheetName(size_t index, std::string name, const std::vector<std::string*>&) {
-    At(index).name = std::move(name);
-    ++content_revision_;
-}
-
-void SpreadsheetSession::Synchronize() { ++content_revision_; }
-
-} // namespace textlt
-
-#endif

@@ -1,9 +1,7 @@
 #include "sheet/pivot_calculation.hpp"
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "sheet/formulon_workbook.hpp"
 #include "c_api/formulon_c.h"
-#endif
 
 #include <algorithm>
 #include <charconv>
@@ -128,7 +126,6 @@ std::vector<Cell> PivotFilterItems(const Sheet& sheet, const CellRange& source, 
 
 std::vector<std::vector<Cell>> PreviewPivot(const Sheet& sheet, const CellRange& range, const PivotFields& fields,
     const Cell* filter) {
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     if (range.First().row == range.Last().row || range.Area() > 500'000) {
         throw std::runtime_error("Choose a source with a header row and data (up to 500,000 cells).");
     }
@@ -157,13 +154,6 @@ std::vector<std::vector<Cell>> PreviewPivot(const Sheet& sheet, const CellRange&
         result[row][cell.column].text = cell.number ? FormatSpreadsheetNumber(*cell.number) : cell.text;
     }
     return result;
-#else
-    (void)sheet;
-    (void)range;
-    (void)fields;
-    (void)filter;
-    throw std::runtime_error("Pivot tables require Formulon.");
-#endif
 }
 
 } // namespace textlt

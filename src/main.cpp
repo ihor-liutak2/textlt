@@ -4,9 +4,7 @@
 #include "terminal_flow_control_guard.hpp"
 #include "startup_check.hpp"
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "sheet/formulon_check.hpp"
-#endif
 
 #include "ftxui/screen/terminal.hpp"
 
@@ -35,11 +33,9 @@ int main(int argc, char* argv[]) {
     SetConsoleOutputCP(CP_UTF8);
 #endif
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     if (argc == 3 && textlt::Utf8FromPath(argv[1]) == "--formulon-check") {
         return textlt::CheckFormulonFile(std::filesystem::path(argv[2])) ? 0 : 1;
     }
-#endif
     bool startup_check = false;
     if (argc == 2) {
         const std::string option = textlt::Utf8FromPath(argv[1]);
@@ -47,20 +43,16 @@ int main(int argc, char* argv[]) {
             std::cout << "textlt " TEXTLT_VERSION "\n";
             return 0;
         }
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
         if (option == "--formulon-check") {
             return textlt::CheckFormulon() ? 0 : 1;
         }
-#endif
         if (option == "--help" || option == "-h") {
             std::cout
                 << "textlt " TEXTLT_VERSION " - Native Non-Modal Text Editor\n"
                 << "Usage: textlt [file ...]\n"
                 << "       textlt --version\n"
                 << "       textlt --startup-check  (check runtime dependencies and user storage)\n";
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
             std::cout << "       textlt --formulon-check [file.xlsx]  (check formula locales or an XLSX pivot round trip)\n";
-#endif
             return 0;
         }
         startup_check = option == "--startup-check";

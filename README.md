@@ -416,6 +416,8 @@ includes **Document conversions → Conversions** in the Actions workspace.
 TextLT v1.1.0 Actions store copyable commands. Copy the command, adjust its
 quoted paths, and run it in the container’s Bash shell. The same commands
 work directly with an existing Actions library or an older state volume.
+On startup, TextLT upgrades Actions libraries from v1 or v2 to v3 and keeps
+the original file as `actions.json.v1.bak` or `actions.json.v2.bak`.
 
 ```bash
 ./docs/docker/compose run --rm --entrypoint bash textlt
@@ -693,9 +695,8 @@ Run from the build directory:
 
 #### XLSX and Formulon
 
-The default build uses Formulon for XLSX, formulas, and pivot tables and requires
-CMake 4.2.3 or newer. Set `-DTEXTLT_ENABLE_SHEET_FORMULAS=OFF` to build without
-XLSX support.
+TextLT includes Formulon for XLSX, formulas, and pivot tables. Building from
+source requires CMake 4.2.3 or newer.
 
 Enter a formula starting with `=`. The grid shows its result, and the edit
 field shows the formula. Open **Pivot Table…** from the **Sheet** menu to create

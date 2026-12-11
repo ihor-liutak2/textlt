@@ -14,9 +14,7 @@
 #include "json_utils.hpp"
 #include "path_utils.hpp"
 #include "sheet/pivot_calculation.hpp"
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "sheet/formulon_workbook.hpp"
-#endif
 #include "windows_environment_path.hpp"
 
 namespace textlt {
@@ -202,7 +200,6 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
     workbook.date1904 = JsonBool(value, "date1904", false);
     const auto pivots = value.find("pivots");
     if (pivots == value.end() || pivots->empty()) return workbook;
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
     if (!pivots->is_array()) return std::nullopt;
     try {
         for (const auto& item : *pivots) {
@@ -242,9 +239,6 @@ std::optional<SpreadsheetSession> WorkbookDraftFromJson(const Json& value) {
         return std::nullopt;
     }
     return workbook;
-#else
-    return std::nullopt;
-#endif
 }
 
 } // namespace

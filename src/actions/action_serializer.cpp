@@ -1,5 +1,6 @@
 #include "actions/action_serializer.hpp"
 
+#include <cstdint>
 #include <fstream>
 #include <unordered_set>
 
@@ -22,14 +23,14 @@ bool AddId(const std::string& id, std::unordered_set<std::string>& ids) {
 } // namespace
 
 bool ActionSerializer::Load(const std::filesystem::path& path,
-    ActionsDocument& document, std::string& error, bool* migrated) {
+    ActionsDocument& document, std::string& error, int* source_version) {
     error.clear();
-    if (migrated) *migrated = false;
-    if (!std::filesystem::exists(path)) {
-        document = {};
-        return true;
-    }
     try {
+        if (!std::filesystem::exists(path)) {
+            document = {};
+            if (source_version) *source_version = kActionsSchemaVersion;
+            return true;
+        }
         std::ifstream input(path, std::ios::binary);
         if (!input) { error = "Could not open actions file."; return false; }
         Json json = Json::parse(input, nullptr, false);
@@ -47,19 +48,16 @@ bool ActionSerializer::Load(const std::filesystem::path& path,
         // Treat a missing version as version 1 and only accept known versions.
         int schema_version = 1;
         if (json.contains("schema_version") && !json["schema_version"].is_null()) {
-            if (!json["schema_version"].is_number_integer()) {
+            const auto& version = json["schema_version"];
+            const auto number = version.is_number_integer() ? version.get<std::uint64_t>() : 0;
+            if (number < 1 || number > kActionsSchemaVersion) {
                 error = "Unsupported actions schema version.";
                 return false;
             }
-            schema_version = json["schema_version"].get<int>();
-        }
-        if (schema_version < 1 || schema_version > 2) {
-            error = "Unsupported actions format or schema version.";
-            return false;
+            schema_version = static_cast<int>(number);
         }
 
         ActionsDocument parsed;
-        parsed.schema_version = 2;
         std::unordered_set<std::string> ids;
         for (const Json& group_json : json["groups"]) {
             if (!group_json.is_object()) { error = "Invalid actions group."; return false; }
@@ -132,7 +130,7 @@ bool ActionSerializer::Load(const std::filesystem::path& path,
             }
             parsed.groups.push_back(std::move(group));
         }
-        if (migrated) *migrated = schema_version < 2;
+        if (source_version) *source_version = schema_version;
         document = std::move(parsed);
         return true;
     } catch (const std::exception& exception) {
@@ -154,7 +152,7 @@ bool ActionSerializer::Save(const std::filesystem::path& path,
             }
         }
     }
-    Json json = {{"format", "textlt-actions"}, {"schema_version", 2},
+    Json json = {{"format", "textlt-actions"}, {"schema_version", kActionsSchemaVersion},
         {"groups", Json::array()}};
     for (const auto& group : document.groups) {
         Json group_json = {{"id", group.id}, {"name", group.name},

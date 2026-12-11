@@ -8,8 +8,7 @@ endif()
 
 project(textlt VERSION 1.1.2 LANGUAGES C CXX)
 
-option(TEXTLT_ENABLE_SHEET_FORMULAS "Enable Formulon XLSX, formulas and pivot tables" ON)
-if(TEXTLT_ENABLE_SHEET_FORMULAS AND CMAKE_VERSION VERSION_LESS 4.2.3)
+if(CMAKE_VERSION VERSION_LESS 4.2.3)
   message(FATAL_ERROR "Building TextLT with Formulon requires CMake 4.2.3 or newer.")
 endif()
 
@@ -425,134 +424,131 @@ target_link_libraries(textlt PRIVATE
   Threads::Threads
 )
 
-if(TEXTLT_ENABLE_SHEET_FORMULAS)
-  set(FM_BUILD_TESTING OFF)
-  set(FM_BUILD_CLI OFF)
-  FetchContent_Declare(formulon
-    GIT_REPOSITORY https://github.com/libraz/formulon.git
-    GIT_TAG e49de9e5fcd9308af6d1f4849fc33f14a6c1db4e # v0.19.0
-    PATCH_COMMAND ${CMAKE_COMMAND}
-      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pugixml.patch
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
-  )
-  # Formulon forces static linkage for its dependencies. Keep the parent
-  # project's shared-library preference across reconfiguration.
-  block(SCOPE_FOR VARIABLES)
-    get_property(textlt_shared_libs CACHE BUILD_SHARED_LIBS PROPERTY VALUE)
-    set(BUILD_SHARED_LIBS OFF)
-    FetchContent_MakeAvailable(formulon)
-    if(MSVC AND TARGET formulon_core)
-      # Formulon's /EHs-c- conflicts with both CMake's /EHsc default and
-      # exception handlers used by the MSVC standard library. Keep /EHsc.
-      get_target_property(_textlt_formulon_options formulon_core COMPILE_OPTIONS)
-      list(REMOVE_ITEM _textlt_formulon_options /EHs-c-)
-      set_property(TARGET formulon_core PROPERTY COMPILE_OPTIONS "${_textlt_formulon_options}")
+set(FM_BUILD_TESTING OFF)
+set(FM_BUILD_CLI OFF)
+FetchContent_Declare(formulon
+  GIT_REPOSITORY https://github.com/libraz/formulon.git
+  GIT_TAG e49de9e5fcd9308af6d1f4849fc33f14a6c1db4e # v0.19.0
+  PATCH_COMMAND ${CMAKE_COMMAND}
+    -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pugixml.patch
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
+)
+# Formulon forces static linkage for its dependencies. Keep the parent
+# project's shared-library preference across reconfiguration.
+block(SCOPE_FOR VARIABLES)
+  get_property(textlt_shared_libs CACHE BUILD_SHARED_LIBS PROPERTY VALUE)
+  set(BUILD_SHARED_LIBS OFF)
+  FetchContent_MakeAvailable(formulon)
+  if(MSVC AND TARGET formulon_core)
+    # Formulon's /EHs-c- conflicts with both CMake's /EHsc default and
+    # exception handlers used by the MSVC standard library. Keep /EHsc.
+    get_target_property(_textlt_formulon_options formulon_core COMPILE_OPTIONS)
+    list(REMOVE_ITEM _textlt_formulon_options /EHs-c-)
+    set_property(TARGET formulon_core PROPERTY COMPILE_OPTIONS "${_textlt_formulon_options}")
 
-      # Formulon uses GNU's noinline attribute in several translation units.
-      # Preserve its intent using the MSVC spelling instead of ignoring it.
-      get_target_property(_textlt_formulon_source_dir formulon_core SOURCE_DIR)
-      file(GLOB_RECURSE _textlt_formulon_cpp_sources
-        "${_textlt_formulon_source_dir}/src/*.cpp")
-      foreach(_textlt_source IN LISTS _textlt_formulon_cpp_sources)
-        file(READ "${_textlt_source}" _textlt_source_before)
-        string(REPLACE "[[gnu::noinline]]" "__declspec(noinline)"
-          _textlt_source_after "${_textlt_source_before}")
-        if(NOT "${_textlt_source_before}" STREQUAL "${_textlt_source_after}")
-          file(WRITE "${_textlt_source}" "${_textlt_source_after}")
-        endif()
-      endforeach()
+    # Formulon uses GNU's noinline attribute in several translation units.
+    # Preserve its intent using the MSVC spelling instead of ignoring it.
+    get_target_property(_textlt_formulon_source_dir formulon_core SOURCE_DIR)
+    file(GLOB_RECURSE _textlt_formulon_cpp_sources
+      "${_textlt_formulon_source_dir}/src/*.cpp")
+    foreach(_textlt_source IN LISTS _textlt_formulon_cpp_sources)
+      file(READ "${_textlt_source}" _textlt_source_before)
+      string(REPLACE "[[gnu::noinline]]" "__declspec(noinline)"
+        _textlt_source_after "${_textlt_source_before}")
+      if(NOT "${_textlt_source_before}" STREQUAL "${_textlt_source_after}")
+        file(WRITE "${_textlt_source}" "${_textlt_source_after}")
+      endif()
+    endforeach()
 
-      # The byte operands are promoted to int, while the conditional's 0U
-      # makes its result unsigned. Avoid MSVC C4389 on this mixed comparison.
-      set(_textlt_pivot_cache_source
-        "${_textlt_formulon_source_dir}/src/io/xlsb/pivot_cache_definition_records.cpp")
-      file(READ "${_textlt_pivot_cache_source}" _textlt_pivot_cache_text)
-      set(_textlt_pivot_cache_original
-        "!= (records_rel ? kCacheRecordsRelPresent : 0U) ||")
-      set(_textlt_pivot_cache_fixed
-        "!= static_cast<std::uint8_t>(records_rel ? kCacheRecordsRelPresent : 0U) ||")
-      string(FIND "${_textlt_pivot_cache_text}" "${_textlt_pivot_cache_original}"
-        _textlt_pivot_cache_original_pos)
-      string(FIND "${_textlt_pivot_cache_text}" "${_textlt_pivot_cache_fixed}"
-        _textlt_pivot_cache_fixed_pos)
-      if(_textlt_pivot_cache_original_pos GREATER_EQUAL 0)
-        string(REPLACE "${_textlt_pivot_cache_original}" "${_textlt_pivot_cache_fixed}"
-          _textlt_pivot_cache_text "${_textlt_pivot_cache_text}")
-        file(WRITE "${_textlt_pivot_cache_source}" "${_textlt_pivot_cache_text}")
-      elseif(_textlt_pivot_cache_fixed_pos LESS 0)
-        message(FATAL_ERROR
-          "Unexpected Formulon pivot cache source; cannot apply MSVC C4389 fix")
-      endif()
-
-      # MSVC C4125 warns when a decimal digit immediately follows an octal
-      # escape. Adjacent literals preserve the table bytes while ending the
-      # escape before the digit.
-      set(_textlt_locale_names_source
-        "${_textlt_formulon_source_dir}/src/eval/locale_function_names.cpp")
-      file(READ "${_textlt_locale_names_source}" _textlt_locale_names_text)
-      set(_textlt_octal_2302 [=[\2302]=])
-      set(_textlt_octal_2302_fixed [=[\230" "2]=])
-      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_2302}"
-        _textlt_octal_2302_pos)
-      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_2302_fixed}"
-        _textlt_octal_2302_fixed_pos)
-      if(_textlt_octal_2302_pos GREATER_EQUAL 0)
-        string(REPLACE "${_textlt_octal_2302}" "${_textlt_octal_2302_fixed}"
-          _textlt_locale_names_text "${_textlt_locale_names_text}")
-      elseif(_textlt_octal_2302_fixed_pos LESS 0)
-        message(FATAL_ERROR
-          "Unexpected Formulon locale name source; cannot apply MSVC C4125 fix")
-      endif()
-      set(_textlt_octal_231360 [=[\231360]=])
-      set(_textlt_octal_231360_fixed [=[\231" "360]=])
-      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_231360}"
-        _textlt_octal_231360_pos)
-      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_231360_fixed}"
-        _textlt_octal_231360_fixed_pos)
-      if(_textlt_octal_231360_pos GREATER_EQUAL 0)
-        string(REPLACE "${_textlt_octal_231360}" "${_textlt_octal_231360_fixed}"
-          _textlt_locale_names_text "${_textlt_locale_names_text}")
-      elseif(_textlt_octal_231360_fixed_pos LESS 0)
-        message(FATAL_ERROR
-          "Unexpected Formulon locale name source; cannot apply MSVC C4125 fix")
-      endif()
-      file(WRITE "${_textlt_locale_names_source}" "${_textlt_locale_names_text}")
+    # The byte operands are promoted to int, while the conditional's 0U
+    # makes its result unsigned. Avoid MSVC C4389 on this mixed comparison.
+    set(_textlt_pivot_cache_source
+      "${_textlt_formulon_source_dir}/src/io/xlsb/pivot_cache_definition_records.cpp")
+    file(READ "${_textlt_pivot_cache_source}" _textlt_pivot_cache_text)
+    set(_textlt_pivot_cache_original
+      "!= (records_rel ? kCacheRecordsRelPresent : 0U) ||")
+    set(_textlt_pivot_cache_fixed
+      "!= static_cast<std::uint8_t>(records_rel ? kCacheRecordsRelPresent : 0U) ||")
+    string(FIND "${_textlt_pivot_cache_text}" "${_textlt_pivot_cache_original}"
+      _textlt_pivot_cache_original_pos)
+    string(FIND "${_textlt_pivot_cache_text}" "${_textlt_pivot_cache_fixed}"
+      _textlt_pivot_cache_fixed_pos)
+    if(_textlt_pivot_cache_original_pos GREATER_EQUAL 0)
+      string(REPLACE "${_textlt_pivot_cache_original}" "${_textlt_pivot_cache_fixed}"
+        _textlt_pivot_cache_text "${_textlt_pivot_cache_text}")
+      file(WRITE "${_textlt_pivot_cache_source}" "${_textlt_pivot_cache_text}")
+    elseif(_textlt_pivot_cache_fixed_pos LESS 0)
+      message(FATAL_ERROR
+        "Unexpected Formulon pivot cache source; cannot apply MSVC C4389 fix")
     endif()
-    # PCRE2 10.49 proves availableK fits in uint32_t before this assignment,
-    # but MSVC does not infer that from the preceding bounds check.
-    if(MSVC AND TARGET pcre2-8-static)
-      get_target_property(_textlt_pcre2_source_dir pcre2-8-static SOURCE_DIR)
-      set(_textlt_pcre2_dfa_match "${_textlt_pcre2_source_dir}/src/pcre2_dfa_match.c")
-      file(READ "${_textlt_pcre2_dfa_match}" _textlt_pcre2_dfa_match_source)
-      string(FIND "${_textlt_pcre2_dfa_match_source}" "newsizeK = availableK;" _textlt_pcre2_cast_pos)
-      if(_textlt_pcre2_cast_pos GREATER_EQUAL 0)
-        string(REPLACE "newsizeK = availableK;" "newsizeK = (uint32_t)availableK;"
-          _textlt_pcre2_dfa_match_source "${_textlt_pcre2_dfa_match_source}")
-        file(WRITE "${_textlt_pcre2_dfa_match}" "${_textlt_pcre2_dfa_match_source}")
-      elseif(NOT _textlt_pcre2_dfa_match_source MATCHES "newsizeK = [(]uint32_t[)]availableK;")
-        message(FATAL_ERROR "Unexpected PCRE2 pcre2_dfa_match.c source; cannot apply C4267 fix")
-      endif()
-    endif()
-    if(DEFINED textlt_shared_libs)
-      set(BUILD_SHARED_LIBS "${textlt_shared_libs}" CACHE BOOL "Build shared libraries" FORCE)
-    else()
-      unset(BUILD_SHARED_LIBS CACHE)
-    endif()
-  endblock()
 
-  target_sources(textlt PRIVATE
-    src/sheet/formulon_check.cpp
-    src/sheet/formulon_workbook.cpp)
-  target_link_libraries(textlt PRIVATE formulon_static)
-  target_compile_definitions(textlt PRIVATE TEXTLT_ENABLE_SHEET_FORMULAS)
-  # The copy transform extends Formulon's parser interface, which is built without RTTI.
-  if(MSVC)
-    set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS /GR-)
-  else()
-    set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
+    # MSVC C4125 warns when a decimal digit immediately follows an octal
+    # escape. Adjacent literals preserve the table bytes while ending the
+    # escape before the digit.
+    set(_textlt_locale_names_source
+      "${_textlt_formulon_source_dir}/src/eval/locale_function_names.cpp")
+    file(READ "${_textlt_locale_names_source}" _textlt_locale_names_text)
+    set(_textlt_octal_2302 [=[\2302]=])
+    set(_textlt_octal_2302_fixed [=[\230" "2]=])
+    string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_2302}"
+      _textlt_octal_2302_pos)
+    string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_2302_fixed}"
+      _textlt_octal_2302_fixed_pos)
+    if(_textlt_octal_2302_pos GREATER_EQUAL 0)
+      string(REPLACE "${_textlt_octal_2302}" "${_textlt_octal_2302_fixed}"
+        _textlt_locale_names_text "${_textlt_locale_names_text}")
+    elseif(_textlt_octal_2302_fixed_pos LESS 0)
+      message(FATAL_ERROR
+        "Unexpected Formulon locale name source; cannot apply MSVC C4125 fix")
+    endif()
+    set(_textlt_octal_231360 [=[\231360]=])
+    set(_textlt_octal_231360_fixed [=[\231" "360]=])
+    string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_231360}"
+      _textlt_octal_231360_pos)
+    string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_231360_fixed}"
+      _textlt_octal_231360_fixed_pos)
+    if(_textlt_octal_231360_pos GREATER_EQUAL 0)
+      string(REPLACE "${_textlt_octal_231360}" "${_textlt_octal_231360_fixed}"
+        _textlt_locale_names_text "${_textlt_locale_names_text}")
+    elseif(_textlt_octal_231360_fixed_pos LESS 0)
+      message(FATAL_ERROR
+        "Unexpected Formulon locale name source; cannot apply MSVC C4125 fix")
+    endif()
+    file(WRITE "${_textlt_locale_names_source}" "${_textlt_locale_names_text}")
   endif()
-  add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
+  # PCRE2 10.49 proves availableK fits in uint32_t before this assignment,
+  # but MSVC does not infer that from the preceding bounds check.
+  if(MSVC AND TARGET pcre2-8-static)
+    get_target_property(_textlt_pcre2_source_dir pcre2-8-static SOURCE_DIR)
+    set(_textlt_pcre2_dfa_match "${_textlt_pcre2_source_dir}/src/pcre2_dfa_match.c")
+    file(READ "${_textlt_pcre2_dfa_match}" _textlt_pcre2_dfa_match_source)
+    string(FIND "${_textlt_pcre2_dfa_match_source}" "newsizeK = availableK;" _textlt_pcre2_cast_pos)
+    if(_textlt_pcre2_cast_pos GREATER_EQUAL 0)
+      string(REPLACE "newsizeK = availableK;" "newsizeK = (uint32_t)availableK;"
+        _textlt_pcre2_dfa_match_source "${_textlt_pcre2_dfa_match_source}")
+      file(WRITE "${_textlt_pcre2_dfa_match}" "${_textlt_pcre2_dfa_match_source}")
+    elseif(NOT _textlt_pcre2_dfa_match_source MATCHES "newsizeK = [(]uint32_t[)]availableK;")
+      message(FATAL_ERROR "Unexpected PCRE2 pcre2_dfa_match.c source; cannot apply C4267 fix")
+    endif()
+  endif()
+  if(DEFINED textlt_shared_libs)
+    set(BUILD_SHARED_LIBS "${textlt_shared_libs}" CACHE BOOL "Build shared libraries" FORCE)
+  else()
+    unset(BUILD_SHARED_LIBS CACHE)
+  endif()
+endblock()
+
+target_sources(textlt PRIVATE
+  src/sheet/formulon_check.cpp
+  src/sheet/formulon_workbook.cpp)
+target_link_libraries(textlt PRIVATE formulon_static)
+# The copy transform extends Formulon's parser interface, which is built without RTTI.
+if(MSVC)
+  set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS /GR-)
+else()
+  set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
 endif()
+add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
 
 install(TARGETS textlt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS textlt-piper-server RUNTIME DESTINATION ${CMAKE_INSTALL_DATADIR}/textlt/piper/bin)
@@ -1168,68 +1164,66 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/open_files_bar_pty_test.py $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_open_files_bar_pty_test PROPERTIES TIMEOUT 60)
-    if(TEXTLT_ENABLE_SHEET_FORMULAS)
-      add_test(NAME textlt_spreadsheet_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
-      set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_csv_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_csv_pty_test.py $<TARGET_FILE:textlt>)
-      set_tests_properties(textlt_spreadsheet_csv_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_function_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_function_pty_test.py $<TARGET_FILE:textlt>)
-      set_tests_properties(textlt_spreadsheet_function_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_recalculation_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_recalculation_pty_test.py $<TARGET_FILE:textlt>)
-      set_tests_properties(textlt_spreadsheet_recalculation_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_axis_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_axis_pty_test.py $<TARGET_FILE:textlt>)
-      set_tests_properties(textlt_spreadsheet_axis_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_pivot_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)
-      set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_pivot_conditions_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt> conditions)
-      set_tests_properties(textlt_spreadsheet_pivot_conditions_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_sort_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> sort)
-      set_tests_properties(textlt_spreadsheet_sort_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_ranges_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> ranges)
-      set_tests_properties(textlt_spreadsheet_ranges_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_fill_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> fill)
-      set_tests_properties(textlt_spreadsheet_fill_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_tabs_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> tabs)
-      set_tests_properties(textlt_spreadsheet_tabs_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_edit_conflict_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> conflict)
-      set_tests_properties(textlt_spreadsheet_edit_conflict_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_view_settings_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> view)
-      set_tests_properties(textlt_spreadsheet_view_settings_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_find_rename_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> find-rename)
-      set_tests_properties(textlt_spreadsheet_find_rename_pty_test PROPERTIES TIMEOUT 45)
-      add_test(NAME textlt_spreadsheet_formula_copy_pty_test
-        COMMAND ${Python3_EXECUTABLE} -B
-          ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> formula-copy)
-      set_tests_properties(textlt_spreadsheet_formula_copy_pty_test PROPERTIES TIMEOUT 45)
-    endif()
+    add_test(NAME textlt_spreadsheet_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_csv_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_csv_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_csv_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_function_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_function_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_function_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_recalculation_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_recalculation_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_recalculation_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_axis_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_axis_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_axis_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_pivot_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_pivot_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_pivot_conditions_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt> conditions)
+    set_tests_properties(textlt_spreadsheet_pivot_conditions_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_sort_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> sort)
+    set_tests_properties(textlt_spreadsheet_sort_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_ranges_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> ranges)
+    set_tests_properties(textlt_spreadsheet_ranges_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_fill_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> fill)
+    set_tests_properties(textlt_spreadsheet_fill_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_tabs_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> tabs)
+    set_tests_properties(textlt_spreadsheet_tabs_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_edit_conflict_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> conflict)
+    set_tests_properties(textlt_spreadsheet_edit_conflict_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_view_settings_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> view)
+    set_tests_properties(textlt_spreadsheet_view_settings_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_find_rename_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> find-rename)
+    set_tests_properties(textlt_spreadsheet_find_rename_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_formula_copy_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> formula-copy)
+    set_tests_properties(textlt_spreadsheet_formula_copy_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)

@@ -12,10 +12,8 @@
 #include "modals/modal_window.hpp"
 #include "sheet/function_descriptions.hpp"
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
 #include "c_api/formulon_c.h"
 #include "sheet/formulon_workbook.hpp"
-#endif
 
 namespace textlt {
 namespace {
@@ -39,7 +37,6 @@ struct Function {
 const std::vector<Function>& FunctionCatalog() {
     static const auto functions = [] {
         std::vector<Function> result;
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
         size_t count = 0;
         RequireFormulon(fm_get_function_count(&count), "Read the function catalog");
         result.reserve(count);
@@ -72,7 +69,6 @@ const std::vector<Function>& FunctionCatalog() {
             }
             result.push_back(function);
         }
-#endif
         return result;
     }();
     return functions;
@@ -339,7 +335,6 @@ private:
         }
         while (count > function_->required && IsBlank(arguments_[count - 1]->value)) --count;
 
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
         const char* canonical = nullptr;
         for (size_t i = 0; i < count; ++i) {
             const auto& argument = arguments_[i]->value;
@@ -352,7 +347,6 @@ private:
                 return;
             }
         }
-#endif
         std::string expression(function_->name);
         expression += '(';
         for (size_t i = 0; i < count; ++i) {
@@ -360,7 +354,6 @@ private:
             if (!IsBlank(arguments_[i]->value)) expression += arguments_[i]->value;
         }
         expression += ')';
-#ifdef TEXTLT_ENABLE_SHEET_FORMULAS
         const std::string formula = "=" + expression;
         const auto status = fm_canonicalize_formula(formula.c_str(), "win-365-en_US", nullptr, &canonical);
         if (status != FM_STATUS_OK) {
@@ -387,7 +380,6 @@ private:
             error_ = error.what();
             return;
         }
-#endif
         if (insert_(std::string(function_->name), std::move(expression))) close_();
         else error_ = "The target cell is unavailable for formulas.";
     }

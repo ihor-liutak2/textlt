@@ -4,9 +4,9 @@ set -euo pipefail
 readonly DEFAULT_REPO="ihor-liutak2/textlt"
 readonly OPENSSL_VERSION="3.5.9"
 readonly OPENSSL_SHA256="603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
-readonly CMAKE_VERSION="3.31.8"
-readonly CMAKE_X86_64_SHA256="630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0"
-readonly CMAKE_AARCH64_SHA256="609735983e3bdf24b6ab379d918458d64196fe72b98226f62dd5e9fe7b2997cc"
+readonly CMAKE_VERSION="4.2.3"
+readonly CMAKE_X86_64_SHA256="5bb505d5e0cca0480a330f7f27ccf52c2b8b5214c5bba97df08899f5ef650c23"
+readonly CMAKE_AARCH64_SHA256="e529c75f18f27ba27c52b329efe7b1f98dc32ccc0c6d193c7ab343f888962672"
 
 die() {
   echo "Error: $*" >&2
@@ -231,7 +231,7 @@ source_dir="$source_extract/$archive_root"
 
 cmake_bin="$(command -v cmake)"
 system_cmake_version="$("$cmake_bin" --version | awk 'NR == 1 { print $3 }')"
-if ! version_at_least "$system_cmake_version" "3.14"; then
+if ! version_at_least "$system_cmake_version" "$CMAKE_VERSION"; then
   case "$(uname -m)" in
     x86_64)
       cmake_arch="x86_64"
@@ -244,7 +244,7 @@ if ! version_at_least "$system_cmake_version" "3.14"; then
     *) die "CMake $system_cmake_version is too old, and no bundled CMake is available for $(uname -m)." ;;
   esac
   cmake_archive="$work_dir/cmake.tar.gz"
-  cmake_url="https://cmake.org/files/v3.31/cmake-$CMAKE_VERSION-linux-$cmake_arch.tar.gz"
+  cmake_url="https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/cmake-$CMAKE_VERSION-linux-$cmake_arch.tar.gz"
   echo "System CMake $system_cmake_version is too old; downloading CMake $CMAKE_VERSION..."
   curl -fL --retry 3 "$cmake_url" -o "$cmake_archive"
   printf '%s  %s\n' "$cmake_sha256" "$cmake_archive" |

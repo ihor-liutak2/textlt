@@ -35,7 +35,7 @@ public:
     bool Save(std::string& error) const;
     const ActionsDocument& Data() const { return data_; }
     std::uint64_t Revision() const { return revision_; }
-    // Non-fatal message from the last Load, for example when a v1 file was
+    // Non-fatal message from the last Load, for example when an older file was
     // migrated in memory but could not be rewritten immediately.
     const std::string& LastWarning() const { return warning_; }
 
@@ -91,12 +91,15 @@ public:
     static std::filesystem::path DefaultPath();
 
 private:
+    bool Write(const ActionsDocument& document, std::string& error) const;
     bool Commit(ActionsDocument candidate, std::string& error);
     static ActionGroup* FindGroup(ActionsDocument& data, const std::string& id);
     static ActionPage* FindPage(ActionGroup& group, const std::string& id);
     std::filesystem::path path_;
     Writer writer_;
     ActionsDocument data_;
+    mutable int source_schema_version_ = kActionsSchemaVersion;
+    bool load_failed_ = false;
     std::uint64_t revision_ = 0;
     std::string warning_;
 };
