@@ -460,6 +460,62 @@ if(TEXTLT_ENABLE_SHEET_FORMULAS)
           file(WRITE "${_textlt_source}" "${_textlt_source_after}")
         endif()
       endforeach()
+
+      # The byte operands are promoted to int, while the conditional's 0U
+      # makes its result unsigned. Avoid MSVC C4389 on this mixed comparison.
+      set(_textlt_pivot_cache_source
+        "${_textlt_formulon_source_dir}/src/io/xlsb/pivot_cache_definition_records.cpp")
+      file(READ "${_textlt_pivot_cache_source}" _textlt_pivot_cache_text)
+      set(_textlt_pivot_cache_original
+        "!= (records_rel ? kCacheRecordsRelPresent : 0U) ||")
+      set(_textlt_pivot_cache_fixed
+        "!= static_cast<std::uint8_t>(records_rel ? kCacheRecordsRelPresent : 0U) ||")
+      string(FIND "${_textlt_pivot_cache_text}" "${_textlt_pivot_cache_original}"
+        _textlt_pivot_cache_original_pos)
+      string(FIND "${_textlt_pivot_cache_text}" "${_textlt_pivot_cache_fixed}"
+        _textlt_pivot_cache_fixed_pos)
+      if(_textlt_pivot_cache_original_pos GREATER_EQUAL 0)
+        string(REPLACE "${_textlt_pivot_cache_original}" "${_textlt_pivot_cache_fixed}"
+          _textlt_pivot_cache_text "${_textlt_pivot_cache_text}")
+        file(WRITE "${_textlt_pivot_cache_source}" "${_textlt_pivot_cache_text}")
+      elseif(_textlt_pivot_cache_fixed_pos LESS 0)
+        message(FATAL_ERROR
+          "Unexpected Formulon pivot cache source; cannot apply MSVC C4389 fix")
+      endif()
+
+      # MSVC C4125 warns when a decimal digit immediately follows an octal
+      # escape. Adjacent literals preserve the table bytes while ending the
+      # escape before the digit.
+      set(_textlt_locale_names_source
+        "${_textlt_formulon_source_dir}/src/eval/locale_function_names.cpp")
+      file(READ "${_textlt_locale_names_source}" _textlt_locale_names_text)
+      set(_textlt_octal_2302 [=[\2302]=])
+      set(_textlt_octal_2302_fixed [=[\230" "2]=])
+      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_2302}"
+        _textlt_octal_2302_pos)
+      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_2302_fixed}"
+        _textlt_octal_2302_fixed_pos)
+      if(_textlt_octal_2302_pos GREATER_EQUAL 0)
+        string(REPLACE "${_textlt_octal_2302}" "${_textlt_octal_2302_fixed}"
+          _textlt_locale_names_text "${_textlt_locale_names_text}")
+      elseif(_textlt_octal_2302_fixed_pos LESS 0)
+        message(FATAL_ERROR
+          "Unexpected Formulon locale name source; cannot apply MSVC C4125 fix")
+      endif()
+      set(_textlt_octal_231360 [=[\231360]=])
+      set(_textlt_octal_231360_fixed [=[\231" "360]=])
+      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_231360}"
+        _textlt_octal_231360_pos)
+      string(FIND "${_textlt_locale_names_text}" "${_textlt_octal_231360_fixed}"
+        _textlt_octal_231360_fixed_pos)
+      if(_textlt_octal_231360_pos GREATER_EQUAL 0)
+        string(REPLACE "${_textlt_octal_231360}" "${_textlt_octal_231360_fixed}"
+          _textlt_locale_names_text "${_textlt_locale_names_text}")
+      elseif(_textlt_octal_231360_fixed_pos LESS 0)
+        message(FATAL_ERROR
+          "Unexpected Formulon locale name source; cannot apply MSVC C4125 fix")
+      endif()
+      file(WRITE "${_textlt_locale_names_source}" "${_textlt_locale_names_text}")
     endif()
     # PCRE2 10.49 proves availableK fits in uint32_t before this assignment,
     # but MSVC does not infer that from the preceding bounds check.
