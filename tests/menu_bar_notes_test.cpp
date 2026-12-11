@@ -239,9 +239,11 @@ int main() {
         "The Actions menu should expose New Group first.");
     Expect(menu_bar.CommandIdAt(actions_index, 3) == "actions.merge_group",
         "The Actions menu should expose Merge Group in the group section.");
-    Expect(menu_bar.CommandIdAt(actions_index, 12) == "actions.import",
-        "The Actions menu should expose file import after Add Action.");
-    Expect(menu_bar.CommandIdAt(actions_index, 17) == "actions.merge",
+    Expect(menu_bar.CommandIdAt(actions_index, 11) == "actions.add" &&
+               menu_bar.CommandIdAt(actions_index, 12) == "actions.variables" &&
+               menu_bar.CommandIdAt(actions_index, 13) == "actions.import",
+        "The Actions menu should expose Add Action, Variables, and Import Actions in that order.");
+    Expect(menu_bar.CommandIdAt(actions_index, 18) == "actions.merge",
         "The Actions menu should expose Merge Next Action.");
     menu_bar.SetActionsMenuVisible(false);
 
