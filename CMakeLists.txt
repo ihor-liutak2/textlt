@@ -440,6 +440,42 @@ if(TEXTLT_ENABLE_SHEET_FORMULAS)
     get_property(textlt_shared_libs CACHE BUILD_SHARED_LIBS PROPERTY VALUE)
     set(BUILD_SHARED_LIBS OFF)
     FetchContent_MakeAvailable(formulon)
+    if(MSVC AND TARGET formulon_core)
+      # Formulon's /EHs-c- conflicts with both CMake's /EHsc default and
+      # exception handlers used by the MSVC standard library. Keep /EHsc.
+      get_target_property(_textlt_formulon_options formulon_core COMPILE_OPTIONS)
+      list(REMOVE_ITEM _textlt_formulon_options /EHs-c-)
+      set_property(TARGET formulon_core PROPERTY COMPILE_OPTIONS "${_textlt_formulon_options}")
+
+      # Formulon uses GNU's noinline attribute in several translation units.
+      # Preserve its intent using the MSVC spelling instead of ignoring it.
+      get_target_property(_textlt_formulon_source_dir formulon_core SOURCE_DIR)
+      file(GLOB_RECURSE _textlt_formulon_cpp_sources
+        "${_textlt_formulon_source_dir}/src/*.cpp")
+      foreach(_textlt_source IN LISTS _textlt_formulon_cpp_sources)
+        file(READ "${_textlt_source}" _textlt_source_before)
+        string(REPLACE "[[gnu::noinline]]" "__declspec(noinline)"
+          _textlt_source_after "${_textlt_source_before}")
+        if(NOT "${_textlt_source_before}" STREQUAL "${_textlt_source_after}")
+          file(WRITE "${_textlt_source}" "${_textlt_source_after}")
+        endif()
+      endforeach()
+    endif()
+    # PCRE2 10.49 proves availableK fits in uint32_t before this assignment,
+    # but MSVC does not infer that from the preceding bounds check.
+    if(MSVC AND TARGET pcre2-8-static)
+      get_target_property(_textlt_pcre2_source_dir pcre2-8-static SOURCE_DIR)
+      set(_textlt_pcre2_dfa_match "${_textlt_pcre2_source_dir}/src/pcre2_dfa_match.c")
+      file(READ "${_textlt_pcre2_dfa_match}" _textlt_pcre2_dfa_match_source)
+      string(FIND "${_textlt_pcre2_dfa_match_source}" "newsizeK = availableK;" _textlt_pcre2_cast_pos)
+      if(_textlt_pcre2_cast_pos GREATER_EQUAL 0)
+        string(REPLACE "newsizeK = availableK;" "newsizeK = (uint32_t)availableK;"
+          _textlt_pcre2_dfa_match_source "${_textlt_pcre2_dfa_match_source}")
+        file(WRITE "${_textlt_pcre2_dfa_match}" "${_textlt_pcre2_dfa_match_source}")
+      elseif(NOT _textlt_pcre2_dfa_match_source MATCHES "newsizeK = [(]uint32_t[)]availableK;")
+        message(FATAL_ERROR "Unexpected PCRE2 pcre2_dfa_match.c source; cannot apply C4267 fix")
+      endif()
+    endif()
     if(DEFINED textlt_shared_libs)
       set(BUILD_SHARED_LIBS "${textlt_shared_libs}" CACHE BOOL "Build shared libraries" FORCE)
     else()
