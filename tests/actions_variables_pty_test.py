@@ -8,6 +8,17 @@ import editor_context_menu_pty_test as terminal_driver
 from editor_context_menu_pty_test import Terminal
 
 
+def prepare_actions_storage(root):
+    # Without HOME or XDG_DATA_HOME, both Linux and macOS use the working directory.
+    env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=str(root / "config"),
+               XDG_STATE_HOME=str(root / "state"), XDG_CACHE_HOME=str(root / "cache"))
+    env.pop("HOME", None)
+    env.pop("XDG_DATA_HOME", None)
+    storage = root / ".textlt" / "actions.json"
+    storage.parent.mkdir(parents=True)
+    return storage, env
+
+
 def edit_input(term, row, column, previous, new):
     x, _ = term.position(column)
     _, y = term.position(row)
@@ -18,8 +29,7 @@ def edit_input(term, row, column, previous, new):
 def run(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-action-variables-") as folder:
         root = Path(folder)
-        storage = root / "data" / "textlt" / "actions.json"
-        storage.parent.mkdir(parents=True)
+        storage, env = prepare_actions_storage(root)
         page = {"id": "page", "name": "Release", "items": [
             {"id": "item", "title": "Report", "tabs": [
                 {"caption": "Copy Result", "content": "result=@total@"}
@@ -27,11 +37,6 @@ def run(binary):
         ]}
         storage.write_text(json.dumps({"format": "textlt-actions", "schema_version": 3,
             "groups": [{"id": "group", "name": "Smoke Group", "pages": [page]}]}))
-        env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=str(root / "config"),
-            XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
-            XDG_CACHE_HOME=str(root / "cache"))
-        env.pop("HOME", None)
-
         def open_page(term):
             term.click("Actions")
             term.wait_for("Release")
@@ -92,8 +97,7 @@ def run(binary):
 def run_functions(binary, compact=False):
     with tempfile.TemporaryDirectory(prefix="textlt-action-functions-") as folder:
         root = Path(folder)
-        storage = root / "data" / "textlt" / "actions.json"
-        storage.parent.mkdir(parents=True)
+        storage, env = prepare_actions_storage(root)
         settings = {
             "active_option": "staging",
             "definitions": [{"id": key, "name": key, "input": value} for key, value in [
@@ -108,11 +112,6 @@ def run_functions(binary, compact=False):
                 {"id": "page", "name": "Release", "items": [], "variables": settings},
             ]},
         ]}))
-        env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=str(root / "config"),
-            XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
-            XDG_CACHE_HOME=str(root / "cache"))
-        env.pop("HOME", None)
-
         def open_function(term, row):
             x, _ = term.position("f(x)")
             _, y = term.position(row)
