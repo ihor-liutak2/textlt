@@ -13,12 +13,23 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 namespace textlt {
+namespace {
+
+uint32_t NativeCellIndex(size_t index) {
+    if (index > std::numeric_limits<uint32_t>::max()) {
+        throw std::out_of_range("Worksheet cell index exceeds the native API limit.");
+    }
+    return static_cast<uint32_t>(index);
+}
+
+} // namespace
 
 void RequireFormulon(int32_t status, const char* operation) {
     if (status != FM_STATUS_OK) {
@@ -101,7 +112,8 @@ std::vector<uint8_t> FormulonWorkbook::SaveXlsx() {
 
 void FormulonWorkbook::SetCell(size_t sheet, CellAddress address, const Cell& cell) {
     if (!cell.formula.empty()) {
-        RequireFormulon(fm_sheet_set_formula(Get(), sheet, address.row, address.column, cell.formula.c_str()),
+        RequireFormulon(fm_sheet_set_formula(Get(), sheet, NativeCellIndex(address.row),
+            NativeCellIndex(address.column), cell.formula.c_str()),
             "Write formula");
         return;
     }

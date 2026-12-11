@@ -19,9 +19,23 @@ CellRange Range(const fm_cell_rect_t& rect) {
     return {{rect.first_row, rect.first_col}, {rect.last_row, rect.last_col}};
 }
 
+uint32_t NativeCellIndex(size_t index) {
+    if (index > std::numeric_limits<uint32_t>::max()) {
+        throw std::out_of_range("Worksheet cell index exceeds the native API limit.");
+    }
+    return static_cast<uint32_t>(index);
+}
+
+int32_t NativeLocalSheetIndex(size_t index) {
+    if (index > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        throw std::out_of_range("Worksheet index exceeds the native API limit.");
+    }
+    return static_cast<int32_t>(index);
+}
+
 fm_cell_rect_t Rect(const CellRange& range) {
-    return {static_cast<uint32_t>(range.First().row), static_cast<uint32_t>(range.First().column),
-        static_cast<uint32_t>(range.Last().row), static_cast<uint32_t>(range.Last().column)};
+    return {NativeCellIndex(range.First().row), NativeCellIndex(range.First().column),
+        NativeCellIndex(range.Last().row), NativeCellIndex(range.Last().column)};
 }
 
 bool SameRange(const CellRange& left, const CellRange& right) {
@@ -83,7 +97,7 @@ void ReadLockedRanges(const fm_workbook_t* book, size_t index, Sheet& sheet) {
     fm_defined_name_t name{};
     name.struct_size = sizeof(name);
     int32_t present = 0;
-    RequireFormulon(fm_workbook_get_defined_name(book, kLockedRanges, index, &present, &name),
+    RequireFormulon(fm_workbook_get_defined_name(book, kLockedRanges, NativeLocalSheetIndex(index), &present, &name),
         "Read TextLT locked ranges");
     if (!present || !name.hidden || !name.comment) return;
     std::string_view ranges = name.comment;
@@ -100,7 +114,7 @@ void WriteLockedRanges(fm_workbook_t* book, size_t index, const Sheet& sheet, co
     const auto& old = before.LockedRanges();
     if (std::equal(ranges.begin(), ranges.end(), old.begin(), old.end(), SameRange)) return;
     if (ranges.empty()) {
-        const auto status = fm_workbook_remove_defined_name(book, kLockedRanges, index);
+        const auto status = fm_workbook_remove_defined_name(book, kLockedRanges, NativeLocalSheetIndex(index));
         if (status != FM_STATUS_NOT_FOUND) RequireFormulon(status, "Clear TextLT locked ranges");
         return;
     }
@@ -109,7 +123,7 @@ void WriteLockedRanges(fm_workbook_t* book, size_t index, const Sheet& sheet, co
         if (!list.empty()) list += ',';
         list += PivotRangeLabel(range);
     }
-    const fm_defined_name_t name{sizeof(name), kLockedRanges, "=TRUE", static_cast<int32_t>(index), list.c_str(), 1};
+    const fm_defined_name_t name{sizeof(name), kLockedRanges, "=TRUE", NativeLocalSheetIndex(index), list.c_str(), 1};
     RequireFormulon(fm_workbook_set_defined_name(book, &name), "Write TextLT locked ranges");
 }
 
@@ -215,12 +229,14 @@ void WriteGeometry(fm_workbook_t* book, size_t index, const Sheet& sheet, const 
         for (const auto& [position, size] : next.Overrides()) {
             const auto old = previous.Overrides().find(position);
             if (old == previous.Overrides().end() || old->second != size) {
-                RequireFormulon(set(book, index, position, position, size), "Resize worksheet axis");
+                const auto native_position = NativeCellIndex(position);
+                RequireFormulon(set(book, index, native_position, native_position, size), "Resize worksheet axis");
             }
         }
         for (const auto& [position, size] : previous.Overrides()) {
             if (!next.Overrides().count(position)) {
-                RequireFormulon(reset(book, index, position, position), "Reset worksheet axis size");
+                const auto native_position = NativeCellIndex(position);
+                RequireFormulon(reset(book, index, native_position, native_position), "Reset worksheet axis size");
             }
         }
     };
@@ -243,8 +259,10 @@ void UndoCellWrites(FormulonWorkbook& book, const std::vector<CellWrite>& writes
         if (wrote_value) book.SetCell(sheet, address, *previous);
         if (wrote_format) {
             const auto status = xf
-                ? fm_sheet_set_cell_xf_index(book.Get(), sheet, address.row, address.column, *xf)
-                : fm_sheet_reset_cell_xf_index(book.Get(), sheet, address.row, address.column);
+                ? fm_sheet_set_cell_xf_index(book.Get(), sheet, NativeCellIndex(address.row),
+                    NativeCellIndex(address.column), *xf)
+                : fm_sheet_reset_cell_xf_index(book.Get(), sheet, NativeCellIndex(address.row),
+                    NativeCellIndex(address.column));
             RequireFormulon(status, "Restore previous cell format");
         }
     }
@@ -261,7 +279,8 @@ void WriteCells(FormulonWorkbook& book, size_t index, const Sheet& sheet, const 
         if (changed_format) {
             fm_effective_style_info_t style{};
             style.struct_size = sizeof(style);
-            RequireFormulon(fm_sheet_get_effective_style(book.Get(), index, address.row, address.column, &style),
+            RequireFormulon(fm_sheet_get_effective_style(book.Get(), index, NativeCellIndex(address.row),
+                NativeCellIndex(address.column), &style),
                 "Read previous cell format");
             if (style.source == FM_EFFECTIVE_STYLE_SOURCE_CELL) undo.previous_xf = style.xf_index;
         }
@@ -313,7 +332,8 @@ FormulaResultStatus SpreadsheetSession::ResultStatus(size_t sheet, CellAddress a
     const auto& cell = At(sheet).CellAt(address);
     if (cell.formula.empty()) return FormulaResultStatus::Current;
     int32_t stale = 0;
-    if (fm_sheet_is_cell_stale(Native().Get(), sheet, address.row, address.column, &stale) != FM_STATUS_OK || !stale) {
+    if (fm_sheet_is_cell_stale(Native().Get(), sheet, NativeCellIndex(address.row),
+        NativeCellIndex(address.column), &stale) != FM_STATUS_OK || !stale) {
         return FormulaResultStatus::Current;
     }
     return cell.formula_result_blank ? FormulaResultStatus::Missing : FormulaResultStatus::Stale;
@@ -441,7 +461,8 @@ void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift shift, Shee
     const auto operation = range.axis == SheetAxis::Row
         ? (insert ? fm_sheet_insert_rows : fm_sheet_delete_rows)
         : (insert ? fm_sheet_insert_columns : fm_sheet_delete_columns);
-    RequireFormulon(operation(Native().Get(), sheet, range.first, range.first + range.count - 1),
+    RequireFormulon(operation(Native().Get(), sheet, NativeCellIndex(range.first),
+        NativeCellIndex(range.first + range.count - 1)),
         insert ? "Insert worksheet axis" : "Delete worksheet axis");
     ReadNative();
     auto& shifted = At(sheet);

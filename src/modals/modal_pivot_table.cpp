@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -529,7 +530,8 @@ private:
             base_item_ = *value.base_item == 1048828 ? "previous" : *value.base_item == 1048829 ? "next"
                 : std::to_string(*value.base_item);
         }
-        value_source_ = value.field;
+        value_source_ = value.field > static_cast<size_t>(std::numeric_limits<int>::max())
+            ? 0 : static_cast<int>(value.field);
     }
 
     bool CanSortByValue() const {
