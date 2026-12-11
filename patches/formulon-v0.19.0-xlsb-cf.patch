@@ -1,0 +1,19 @@
+diff --git a/src/io/xlsb/cf_records.cpp b/src/io/xlsb/cf_records.cpp
+--- a/src/io/xlsb/cf_records.cpp
++++ b/src/io/xlsb/cf_records.cpp
+@@ -606,9 +606,12 @@ Expected<void, Error> EmitRule(std::vector<std::uint8_t>& dst, const cf::CFRule& ru
+   }
+   if (has_payload) {
+     emit_frt_begin(dst, kFrtVersionWord);
+-    std::vector<std::uint8_t> ext(4U, 0U);
+-    ext.insert(ext.end(), guid.begin(), guid.end());
+-    emit_record(dst, kCfRuleExt, ext);
++    // The payload is a four-byte zero header followed by the GUID.
++    // GCC 11 diagnoses growing the header vector here as a string overread.
++    constexpr std::size_t kHeaderBytes = 4U;
++    std::array<std::uint8_t, kHeaderBytes + kGuidBytes> ext{};
++    std::copy(guid.begin(), guid.end(), ext.begin() + kHeaderBytes);
++    emit_record(dst, kCfRuleExt, ByteSpan{ext.data(), ext.size()});
+     emit_record(dst, kFrtEnd, ByteSpan{});
+   }
+   emit_record(dst, kBrtEndCFRule, ByteSpan{});

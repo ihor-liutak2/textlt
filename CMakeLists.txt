@@ -434,9 +434,14 @@ set(FM_BUILD_CLI OFF)
 FetchContent_Declare(formulon
   GIT_REPOSITORY https://github.com/libraz/formulon.git
   GIT_TAG e49de9e5fcd9308af6d1f4849fc33f14a6c1db4e # v0.19.0
-  PATCH_COMMAND ${CMAKE_COMMAND}
-    -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pugixml.patch
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
+  PATCH_COMMAND
+    ${CMAKE_COMMAND}
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pugixml.patch
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
+    COMMAND
+    ${CMAKE_COMMAND}
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-xlsb-cf.patch
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
 )
 # Formulon forces static linkage for its dependencies. Keep the parent
 # project's shared-library preference across reconfiguration.
