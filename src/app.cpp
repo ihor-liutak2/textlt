@@ -37,7 +37,7 @@ Theme ResolveConfiguredTheme(
     const auto overrides = config.theme_color_overrides.find(theme.name);
     if (overrides != config.theme_color_overrides.end()) {
         ApplyThemeColorOverrides(theme, overrides->second);
-    }
+                }
     return theme;
 }
 
@@ -137,17 +137,8 @@ TextltApp::TextltApp()
                        break;
                }
           },
-          [this] { return SidebarProjects(); },
-          [this](const std::string& id) { ActivateProject(id); },
-          [this](const std::filesystem::path&) { OpenFilesModal(FilesModalMode::SelectDirectory); },
-          [this](const std::string& id) { OpenRenameProject(id); },
-          [this](const std::string& id) { RequestRemoveProject(id); },
-          [this](const std::string& id) { OpenProjectRemote(id); },
-          [this](const std::string& id) { AssignProjectConnection(id); },
-          [this](const std::string& id) { EditProjectConnection(id); },
-           [this](const std::string& id) { UnlinkProjectConnection(id); },
            [this](SidebarPanel::ContextCommand command,
-                  const std::filesystem::path& path, const std::string& project_id) {
+                   const std::filesystem::path& path, const std::string&) {
                auto sidebar = std::static_pointer_cast<SidebarPanel>(sidebar_panel_);
                std::string error;
                switch (command) {
@@ -247,13 +238,7 @@ TextltApp::TextltApp()
                            else active_action_ = error;
                        }
                        break;
-                   case SidebarPanel::ContextCommand::RenameProject:
-                       OpenRenameProject(project_id);
-                       return;
-                   case SidebarPanel::ContextCommand::RemoveProject:
-                       RequestRemoveProject(project_id);
-                       return;
-               }
+                }
                if (sidebar) sidebar->Refresh();
                screen_.PostEvent(ftxui::Event::Custom);
            })),
@@ -297,28 +282,35 @@ TextltApp::TextltApp()
       recent_files_modal_(
           &current_theme_,
           &document_file_controller_,
-          [this](const std::filesystem::path& path, std::string& error) {
-              const bool opened = OpenFile(Utf8FromPath(path), error);
-              if (opened) {
-                  FocusEditor();
-                  screen_.PostEvent(ftxui::Event::Custom);
-              }
-              return opened;
+           [this](const std::filesystem::path& path, std::string& error) {
+               const bool opened = OpenFile(Utf8FromPath(path), error);
+               if (opened) {
+                   FocusEditor();
+                   screen_.PostEvent(ftxui::Event::Custom);
+               }
+               return opened;
+           }),
+      project_management_modal_(
+          &current_theme_,
+          [this] { return ProjectManagementEntries(); },
+          [this](ProjectManagementAction action, const std::string& project_id) {
+              HandleProjectManagementAction(action, project_id);
+          },
+          [this] { CloseProjectManagementModal(); }),
+      search_files_modal_(
+          &current_theme_,
+          [this] {
+              return CurrentSearchFileRoots();
+          },
+          [this](const FileSearchMatch& match, std::string& error) {
+              return OpenSearchFileMatch(match, error);
+          },
+          [this](ClipboardController::PasteCallback deliver) {
+              clipboard_controller_.ReadText(std::move(deliver));
+          },
+          [this](const std::string& text) {
+              return clipboard_controller_.WriteText(text);
           }),
-          search_files_modal_(
-              &current_theme_,
-              [this] {
-                  return CurrentSearchFileRoots();
-              },
-              [this](const FileSearchMatch& match, std::string& error) {
-                  return OpenSearchFileMatch(match, error);
-              },
-              [this](ClipboardController::PasteCallback deliver) {
-                  clipboard_controller_.ReadText(std::move(deliver));
-              },
-              [this](const std::string& text) {
-                  return clipboard_controller_.WriteText(text);
-              }),
       files_modal_(
           &current_theme_,
           &file_manager_,
@@ -948,6 +940,7 @@ TextltApp::TextltApp()
         quick_ai_modal_.View(),
         ai_settings_modal_.View(),
         assistant_settings_modal_.View(),
+        project_management_modal_.View(),
         rename_project_popup_,
         remove_project_popup_,
         rename_sidebar_item_popup_,

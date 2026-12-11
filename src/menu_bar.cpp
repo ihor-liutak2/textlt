@@ -89,7 +89,7 @@ MenuBarComponent::MenuBarComponent(
               {" Exit ", "app.exit"},
           },
           {
-              {" Projects Sidebar ", "project.show"},
+              {" Manage Projects... ", "project.manage"},
               {" Add Project... ", "project.add"},
               {" Add Current Folder as Project ", "project.add_current"},
               {" Rename Current Project... ", "project.rename"},

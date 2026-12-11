@@ -44,6 +44,7 @@ private:
         Line,
         Workspace,
         Branch,
+        Project,
         Theme,
     };
 

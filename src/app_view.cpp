@@ -72,6 +72,8 @@ BottomBarRowState TextltApp::CurrentBottomBarRowState() {
 
     if (const ProjectRecord* project = ActiveWorkspaceProject()) {
         state.project_name = project->name;
+    } else {
+        state.project_name = "No project";
     }
 
     return state;
@@ -253,6 +255,9 @@ ftxui::Element TextltApp::Render() {
     }
     if (custom_processor_builder_modal_.IsOpen()) {
         layers.push_back(custom_processor_builder_modal_.View()->Render() | clear_under | center);
+    }
+    if (ActiveLayer() == UiLayer::ProjectManagement) {
+        layers.push_back(project_management_modal_.View()->Render() | clear_under | center);
     }
     if (recent_files_modal_.IsOpen()) {
         layers.push_back(recent_files_modal_.View()->Render() | clear_under | center);
@@ -447,6 +452,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::QuickAi: return quick_ai_modal_.IsOpen();
         case UiLayer::AiSettings: return ai_settings_modal_.IsOpen();
         case UiLayer::AssistantSettings: return assistant_settings_modal_.IsOpen();
+        case UiLayer::ProjectManagement: return project_management_modal_.IsOpen();
         case UiLayer::RenameProject: return !rename_project_id_.empty();
         case UiLayer::RemoveProject: return !remove_project_id_.empty();
         case UiLayer::RenameSidebarItem:

@@ -21,6 +21,9 @@ bool IsWorkspaceModalCommand(const std::string& command_id) {
         command_id == "file.import" ||
         command_id == "file.import_csv" ||
         command_id == "file.recent" ||
+        command_id == "project.manage" ||
+        command_id == "project.show" ||
+        command_id == "sidebar.show_projects" ||
         command_id == "project.add" ||
         command_id == "project.rename" ||
         command_id == "project.remote_files" ||
@@ -85,7 +88,13 @@ void TextltApp::InitializeCommands() {
     add("file.save_all", "Save All", "File", "", [this] { CommandFileSaveAll(); });
     add("file.toggle_favorite", "Toggle Favorite", "File", "", [this] { CommandFileToggleFavorite(); });
 
-    add("project.show", "Projects Sidebar", "Project", "", [this] { ShowProjectsSidebar(); });
+    add("project.manage", "Manage Projects", "Project", "", [this] {
+        OpenProjectManagementModal();
+    });
+    // Keep the old command IDs working for saved shortcuts and integrations.
+    add("project.show", "Manage Projects", "Project", "", [this] {
+        OpenProjectManagementModal();
+    });
     add("project.add", "Add Project", "Project", "", [this] {
         OpenFilesModal(FilesModalMode::SelectDirectory);
     });
@@ -172,7 +181,9 @@ void TextltApp::InitializeCommands() {
     add("json_tools.open", "JSON Tools", "Options", "", [this] { OpenJsonToolsModal(); });
     add("text_processors.quick", "Quick Text Formatting", "Options", "Alt+B", [this] { OpenTextProcessorsModal(true); });
     add("sidebar.show_project", "Folder Sidebar", "Options", "", [this] { ShowProjectSidebar(); });
-    add("sidebar.show_projects", "Projects Sidebar", "Options", "", [this] { ShowProjectsSidebar(); });
+    add("sidebar.show_projects", "Manage Projects", "Options", "", [this] {
+        OpenProjectManagementModal();
+    });
     add("sidebar.show_favorites", "Favorites Sidebar", "Options", "", [this] { ShowFavoritesSidebar(); });
     add("sidebar.show_opened_files", "Opened Files", "Options", "", [this] { ShowOpenFileList(); });
     add("sidebar.toggle_opened_project", "Toggle File Explorer Tab", "Options", "", [this] { ToggleOpenFilesAndFolder(); });
@@ -383,7 +394,7 @@ bool TextltApp::RunTextShortcut(ftxui::Event event) {
 bool TextltApp::RunCommand(const std::string& command_id) {
     if (workspace_mode_ != WorkspaceMode::Documents &&
         (command_id == "sidebar.show_opened_files" || command_id == "sidebar.show_favorites" ||
-         command_id == "sidebar.show_project" || command_id == "sidebar.show_projects")) {
+         command_id == "sidebar.show_project")) {
         ShowDocumentsWorkspace();
     }
 
@@ -393,6 +404,7 @@ bool TextltApp::RunCommand(const std::string& command_id) {
             command_id == "notes.toggle" || command_id == "actions.open" ||
             command_id == "edit.paste" ||
             command_id == "sidebar.ctrl_b_file_explorer" ||
+            command_id == "sidebar.show_projects" ||
             (IsWorkspaceModalCommand(command_id) && command_id.rfind("sidebar.", 0) != 0);
         if (!allowed) {
             active_action_ = "This command is unavailable in Connect view";

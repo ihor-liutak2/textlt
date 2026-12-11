@@ -53,7 +53,7 @@ void SidebarShortcutModalContent::Open(bool text_view) {
         {'O', "Opened files (Text)", "sidebar.show_opened_files", true},
         {'F', "Favorites (Text)", "sidebar.show_favorites", true},
         {'D', "Folder (Text)", "sidebar.show_project", true},
-        {'P', "Projects (Text)", "sidebar.show_projects", true},
+        {'P', "Project Management", "sidebar.show_projects", true},
         {'N', "Notes view", "notes.toggle", true},
         {'A', "Actions view", "actions.open", true},
         {'C', "Connect", "connect.open", true},

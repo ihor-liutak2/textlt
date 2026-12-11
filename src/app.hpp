@@ -41,6 +41,7 @@
 #include "modals/modal_irc_settings.hpp"
 #include "modals/modal_textlt_config.hpp"
 #include "modals/modal_recent_files.hpp"
+#include "modals/modal_project_management.hpp"
 #include "modals/modal_tts.hpp"
 #include "modals/modal_view_layout.hpp"
 #include "sheet/spreadsheet_component.hpp"
@@ -127,6 +128,7 @@ private:
         QuickAi,
         AiSettings,
         AssistantSettings,
+        ProjectManagement,
         RenameProject,
         RemoveProject,
         RenameSidebarItem,
@@ -368,7 +370,10 @@ private:
     void ToggleFileExplorer();
     void ShowOpenFileList();
     void ShowProjectSidebar();
-    void ShowProjectsSidebar();
+    void OpenProjectManagementModal();
+    void CloseProjectManagementModal();
+    void HandleProjectManagementAction(
+        ProjectManagementAction action, const std::string& project_id);
     void ShowFavoritesSidebar();
     void ToggleNotesWorkspace();
     void ShowNotesWorkspace();
@@ -395,7 +400,7 @@ private:
     void NotifyError(std::string message);
     void InitializeProjects();
     void SyncNotesProjectContext();
-    std::vector<SidebarPanel::ProjectEntry> SidebarProjects() const;
+    std::vector<ProjectManagementEntry> ProjectManagementEntries() const;
     bool RegisterProject(const std::filesystem::path& root, std::string& error);
     bool ActivateProject(const std::string& id);
     void RequestRemoveProject(const std::string& id);
@@ -583,6 +588,7 @@ private:
     TextStatisticsModal text_statistics_modal_;
     CustomProcessorBuilderModal custom_processor_builder_modal_;
     RecentFilesModal recent_files_modal_;
+    ProjectManagementModal project_management_modal_;
 
     SearchFilesModal search_files_modal_;
     FilesModal files_modal_;

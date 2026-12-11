@@ -24,7 +24,6 @@ class SidebarPanel : public ftxui::ComponentBase {
 private:
     enum class SidebarMode {
         Folder,
-        Projects,
         Favorites,
         Actions,
     };
@@ -33,7 +32,6 @@ private:
         Directory,
         File,
         FavoriteFile,
-        Project,
         Placeholder,
         ActionGroup,
         ActionPage,
@@ -41,15 +39,6 @@ private:
     };
 
 public:
-    struct ProjectEntry {
-        std::string id;
-        std::string name;
-        std::filesystem::path root;
-        bool active = false;
-        bool missing = false;
-        bool has_remote = false;
-        bool remote_missing = false;
-    };
     struct ActionGroupEntry {
         std::string id;
         std::string name;
@@ -63,11 +52,8 @@ public:
     using OpenFilesModalCallback = std::function<void()>;
     using CopyPathCallback = std::function<void(const std::filesystem::path&)>;
     using ShortcutLabelProvider = std::function<std::string(const std::string& command_id)>;
-    using ProjectsProvider = std::function<std::vector<ProjectEntry>()>;
-    using ProjectIdCallback = std::function<void(const std::string&)>;
     using ActionNavigationCallback = std::function<void(
         const std::string& group_id, const std::string& page_id)>;
-    using AddProjectCallback = std::function<void(const std::filesystem::path&)>;
     enum class ActionCommand {
         NewGroup, RenameGroup, DeleteGroup, NewPage, RenamePage, DeletePage,
     };
@@ -75,7 +61,6 @@ public:
     enum class ContextCommand {
         Copy, Cut, Paste, Rename, CopyPath, Delete, SendTo, RemoveFavorite,
         MoveFavoriteUp, MoveFavoriteDown, AddFavorite,
-        RenameProject, RemoveProject,
     };
     using ContextCommandCallback = std::function<void(
         ContextCommand, const std::filesystem::path&, const std::string&)>;
@@ -92,15 +77,6 @@ public:
         ShortcutLabelProvider shortcut_label_provider,
         ActionNavigationCallback on_action_navigation,
         ActionCommandCallback on_action_command,
-        ProjectsProvider projects_provider,
-        ProjectIdCallback on_project_select,
-        AddProjectCallback on_project_add,
-        ProjectIdCallback on_project_rename,
-        ProjectIdCallback on_project_remove,
-        ProjectIdCallback on_project_remote,
-        ProjectIdCallback on_project_assign_remote,
-        ProjectIdCallback on_project_edit_remote,
-        ProjectIdCallback on_project_unlink_remote,
         ContextCommandCallback on_context_command = {});
 
     ftxui::Element OnRender() override;
@@ -113,13 +89,11 @@ public:
     // clicks in the reused area.
     void ClearHitboxes();
     void ShowProject();
-    void ShowProjects();
     void ShowFavorites();
     void ShowActions();
     void SetActionGroups(std::vector<ActionGroupEntry> groups,
         const std::string& selected_id, const std::string& selected_page_id);
     bool IsProjectMode() const { return mode_ == SidebarMode::Folder; }
-    bool IsProjectsMode() const { return mode_ == SidebarMode::Projects; }
     bool IsFavoritesMode() const { return mode_ == SidebarMode::Favorites; }
     bool IsActionsMode() const { return mode_ == SidebarMode::Actions; }
 
@@ -204,7 +178,6 @@ private:
     void ExecuteItemContextCommand(size_t command_index);
     void RebuildEntries();
     void RebuildProjectEntries();
-    void RebuildProjectsEntries();
     void RebuildFavoriteEntries();
     void RebuildActionEntries();
     void AddEntry(std::filesystem::path path, std::string label, EntryKind kind);
@@ -235,15 +208,6 @@ private:
     ShortcutLabelProvider shortcut_label_provider_;
     ActionNavigationCallback on_action_navigation_;
     ActionCommandCallback on_action_command_;
-    ProjectsProvider projects_provider_;
-    ProjectIdCallback on_project_select_;
-    AddProjectCallback on_project_add_;
-    ProjectIdCallback on_project_rename_;
-    ProjectIdCallback on_project_remove_;
-    ProjectIdCallback on_project_remote_;
-    ProjectIdCallback on_project_assign_remote_;
-    ProjectIdCallback on_project_edit_remote_;
-    ProjectIdCallback on_project_unlink_remote_;
     ContextCommandCallback on_context_command_;
     std::filesystem::path project_root_;
     std::filesystem::path current_path_;
@@ -252,7 +216,6 @@ private:
     std::vector<EntryKind> entry_kinds_;
     std::vector<std::string> entry_ids_;
     std::vector<std::string> entry_parent_ids_;
-    std::vector<ProjectEntry> project_entries_;
     std::vector<ActionGroupEntry> action_group_entries_;
     std::string selected_action_group_id_;
     std::string selected_action_page_id_;
@@ -278,14 +241,12 @@ private:
     SidebarMode mode_ = SidebarMode::Folder;
     std::chrono::steady_clock::time_point last_click_time_{};
     ftxui::Box project_tab_box_;
-    ftxui::Box projects_tab_box_;
     ftxui::Box favorites_tab_box_;
     ftxui::Box action_primary_box_;
     ftxui::Box action_secondary_box_;
     ftxui::Box action_tertiary_box_;
     ftxui::Box action_quaternary_box_;
     ftxui::Box action_quinary_box_;
-    ftxui::Box project_rename_box_;
     std::array<ftxui::Box, 3> action_context_item_boxes_{};
     ftxui::Box action_context_box_;
     ftxui::Box panel_box_;

@@ -7,6 +7,7 @@
 #include "ftxui/component/event.hpp"
 #include "ftxui/component/mouse.hpp"
 #include "ftxui/dom/elements.hpp"
+#include "ftxui/screen/string.hpp"
 
 namespace textlt {
 
@@ -28,9 +29,7 @@ std::string TruncateLabel(const std::string& value, std::size_t max_length) {
 }
 
 int DisplayWidth(const std::string& value) {
-    // Status labels are ASCII today, and branch/theme names are treated as a
-    // compact hit-test approximation. Rendering remains correct for UTF-8 text.
-    return static_cast<int>(value.size());
+    return ftxui::string_width(value);
 }
 
 } // namespace
@@ -128,7 +127,8 @@ ftxui::Element BottomBarRowComponent::OnRender() {
         parts.push_back(clickable_text(branch, Segment::Branch, true));
     }
     if (has_project) {
-        parts.push_back(static_text(" | Project: " + project));
+        parts.push_back(static_text(" | "));
+        parts.push_back(clickable_text("Project: " + project + " v", Segment::Project, true));
     }
     parts.push_back(static_text(" | " + std::to_string(state.document_percent) + "%"));
     parts.push_back(static_text(" | Theme: "));
@@ -155,6 +155,10 @@ void BottomBarRowComponent::ActivateSegment(Segment segment) {
     }
     if (segment == Segment::Branch) {
         callbacks_.run_command("git.open_branches");
+        return;
+    }
+    if (segment == Segment::Project) {
+        callbacks_.run_command("project.manage");
         return;
     }
     callbacks_.run_command("theme.open");

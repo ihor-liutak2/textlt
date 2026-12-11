@@ -22,21 +22,29 @@ def run(binary):
                    TEXTLT_INITIAL_WORKSPACE=str(project))
 
         with Terminal(binary, project, [], env) as term:
-            projects_tab = term.wait_for(" Proj ")
+            assert all(" Proj " not in row for row in term.rows), term.rows
+            term.click("Project:")
+            term.wait_for("Add Project")
+            term.position(project.name)
+            term.position("Rename")
+            term.position("Remove")
+            term.position("Set Connection")
+            term.position("Remote Files")
+            term.click("Add Current")
+            term.wait_for("Project:")
+
+            term.click("Project:")
+            term.wait_for("Add Project")
+            term.send("\x1b")
+
             term.click("Actions")
             term.wait_for("Groups / Pages")
 
-            # The Actions group overlaps the old Documents sidebar tab.
             group_x, group_y = term.wait_for(project.name)
-            tab_x, tab_y = projects_tab
-            assert group_y == tab_y and group_x <= tab_x < group_x + len(project.name)
-            term.click_at(projects_tab)
-            term.position("Groups / Pages")
-            term.position(project.name)
+            assert group_x > 0 and group_y >= 1
 
             term.click("Text    Notes")
-            term.click_at(term.wait_for(" Proj "))
-            term.wait_for(" Projects:")
+            assert all(" Projects:" not in row for row in term.rows), term.rows
 
 
 if __name__ == "__main__":

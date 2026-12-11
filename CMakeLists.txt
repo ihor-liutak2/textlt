@@ -331,6 +331,7 @@ add_executable(textlt
   src/modals/modal_text_statistics.cpp
   src/modals/modal_tts.cpp
   src/modals/modal_view_layout.cpp
+  src/modals/modal_project_management.cpp
   src/modals/modal_distraction_options.cpp
   src/modals/modal_theme_colors.cpp
   src/modals/modal_window.cpp

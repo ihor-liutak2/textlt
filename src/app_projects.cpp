@@ -73,15 +73,15 @@ void TextltApp::SyncNotesProjectContext() {
         std::move(active_project), std::move(known_project_ids), project_store_.IsUsable());
 }
 
-std::vector<SidebarPanel::ProjectEntry> TextltApp::SidebarProjects() const {
-    std::vector<SidebarPanel::ProjectEntry> entries;
+std::vector<ProjectManagementEntry> TextltApp::ProjectManagementEntries() const {
+    std::vector<ProjectManagementEntry> entries;
     entries.reserve(project_store_.Projects().size());
     for (const ProjectRecord& project : project_store_.Projects()) {
         std::error_code error;
-        SidebarPanel::ProjectEntry entry;
+        ProjectManagementEntry entry;
         entry.id = project.id;
         entry.name = project.name;
-        entry.root = project.local_root;
+        entry.root = Utf8FromPath(project.local_root);
         entry.active = project.id == workspace_project_id_;
         entry.missing = !std::filesystem::is_directory(project.local_root, error);
         entry.has_remote = !project.remote_connection_id.empty();
@@ -112,11 +112,59 @@ bool TextltApp::RegisterProject(const std::filesystem::path& root, std::string& 
     }
 
     ActivateProject(project->id);
-    if (workspace_mode_ != WorkspaceMode::Actions) {
-        std::static_pointer_cast<SidebarPanel>(sidebar_panel_)->ShowProjects();
-    }
     active_action_ += group_errors;
     return true;
+}
+
+void TextltApp::OpenProjectManagementModal() {
+    CloseDropdown();
+    project_management_modal_.Open();
+    SetActiveLayer(UiLayer::ProjectManagement);
+    project_management_modal_.TakeFocus();
+    screen_.PostEvent(ftxui::Event::Custom);
+}
+
+void TextltApp::CloseProjectManagementModal() {
+    project_management_modal_.Close();
+    if (ActiveLayer() == UiLayer::ProjectManagement) {
+        SetActiveLayer(UiLayer::Main);
+        FocusEditor();
+    }
+    screen_.PostEvent(ftxui::Event::Custom);
+}
+
+void TextltApp::HandleProjectManagementAction(
+    ProjectManagementAction action, const std::string& project_id) {
+    CloseProjectManagementModal();
+    switch (action) {
+        case ProjectManagementAction::AddProject:
+            OpenFilesModal(FilesModalMode::SelectDirectory);
+            return;
+        case ProjectManagementAction::AddCurrentFolder:
+            AddCurrentFolderAsProject();
+            return;
+        case ProjectManagementAction::Activate:
+            ActivateProject(project_id);
+            return;
+        case ProjectManagementAction::Rename:
+            OpenRenameProject(project_id);
+            return;
+        case ProjectManagementAction::Remove:
+            RequestRemoveProject(project_id);
+            return;
+        case ProjectManagementAction::SetConnection:
+            AssignProjectConnection(project_id);
+            return;
+        case ProjectManagementAction::OpenRemoteFiles:
+            OpenProjectRemote(project_id);
+            return;
+        case ProjectManagementAction::EditConnection:
+            EditProjectConnection(project_id);
+            return;
+        case ProjectManagementAction::UnlinkConnection:
+            UnlinkProjectConnection(project_id);
+            return;
+    }
 }
 
 bool TextltApp::ActivateProject(const std::string& id) {
@@ -277,7 +325,6 @@ void TextltApp::RemoveProject(const std::string& id) {
         workspace_project_id_.clear();
         sidebar->Refresh();
     }
-    sidebar->ShowProjects();
     SyncNotesProjectContext();
     SyncActionsProjectContext();
     active_action_ = "Removed project registration: " + name;

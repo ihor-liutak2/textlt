@@ -483,11 +483,8 @@ void TestHierarchicalActionsSidebar() {
             selected_page = page;
         },
         [&](SidebarPanel::ActionCommand command) { context_command = command; },
-        [] { return std::vector<SidebarPanel::ProjectEntry>{}; },
-        [](const std::string&) {}, [](const std::filesystem::path&) {},
-        [](const std::string&) {}, [](const std::string&) {},
-        [](const std::string&) {}, [](const std::string&) {},
-        [](const std::string&) {}, [](const std::string&) {});
+        [](SidebarPanel::ContextCommand, const std::filesystem::path&,
+            const std::string&) {});
     std::vector<SidebarPanel::ActionGroupEntry> groups = {
         {"g-textlt", "textlt", {{"p1", "Page1"}, {"pi", "install"}}},
         {"g-ihor", "ihorlt", {{"pa", "PageA"}, {"pb", "PageB"}}},

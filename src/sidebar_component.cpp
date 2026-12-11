@@ -139,15 +139,6 @@ SidebarPanel::SidebarPanel(
     ShortcutLabelProvider shortcut_label_provider,
     ActionNavigationCallback on_action_navigation,
     ActionCommandCallback on_action_command,
-    ProjectsProvider projects_provider,
-    ProjectIdCallback on_project_select,
-    AddProjectCallback on_project_add,
-    ProjectIdCallback on_project_rename,
-    ProjectIdCallback on_project_remove,
-    ProjectIdCallback on_project_remote,
-    ProjectIdCallback on_project_assign_remote,
-    ProjectIdCallback on_project_edit_remote,
-    ProjectIdCallback on_project_unlink_remote,
     ContextCommandCallback on_context_command)
     : on_file_open_(std::move(on_file_open)),
       theme_(theme),
@@ -160,15 +151,6 @@ SidebarPanel::SidebarPanel(
       shortcut_label_provider_(std::move(shortcut_label_provider)),
       on_action_navigation_(std::move(on_action_navigation)),
       on_action_command_(std::move(on_action_command)),
-      projects_provider_(std::move(projects_provider)),
-      on_project_select_(std::move(on_project_select)),
-      on_project_add_(std::move(on_project_add)),
-      on_project_rename_(std::move(on_project_rename)),
-      on_project_remove_(std::move(on_project_remove)),
-      on_project_remote_(std::move(on_project_remote)),
-      on_project_assign_remote_(std::move(on_project_assign_remote)),
-      on_project_edit_remote_(std::move(on_project_edit_remote)),
-      on_project_unlink_remote_(std::move(on_project_unlink_remote)),
       on_context_command_(std::move(on_context_command)),
       project_root_(std::filesystem::current_path()),
       current_path_(project_root_) {
@@ -190,7 +172,6 @@ ftxui::Element SidebarPanel::OnRender() {
             : hbox({
                   RenderModeButton("Folder", SidebarMode::Folder, project_tab_box_),
                   RenderModeButton("Favs", SidebarMode::Favorites, favorites_tab_box_),
-                  RenderModeButton("Proj", SidebarMode::Projects, projects_tab_box_),
               }),
         mode_ == SidebarMode::Actions ? emptyElement() : text(""),
         RenderActionRow(),
@@ -255,14 +236,12 @@ void SidebarPanel::ClearHitboxes() {
     scrollbar_box_ = empty;
     scrollbar_drag_.reset();
     project_tab_box_ = empty;
-    projects_tab_box_ = empty;
     favorites_tab_box_ = empty;
     action_primary_box_ = empty;
     action_secondary_box_ = empty;
     action_tertiary_box_ = empty;
     action_quaternary_box_ = empty;
     action_quinary_box_ = empty;
-    project_rename_box_ = empty;
     action_context_box_ = empty;
     action_context_item_boxes_.fill(empty);
     action_context_open_ = false;
@@ -294,8 +273,6 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
         event.mouse().motion == ftxui::Mouse::Pressed &&
         mode_ != SidebarMode::Actions) {
         const int entry = EntryIndexAtMouse(event.mouse());
-        const bool project_entry = entry >= 0 && mode_ == SidebarMode::Projects &&
-            entry_kinds_[entry] == EntryKind::Project;
         const bool file_entry = entry >= 0 &&
             (mode_ == SidebarMode::Folder || mode_ == SidebarMode::Favorites) &&
             (entry_kinds_[entry] == EntryKind::Directory ||
@@ -303,7 +280,7 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
              entry_kinds_[entry] == EntryKind::FavoriteFile) &&
             !(mode_ == SidebarMode::Folder &&
               entry_paths_[entry] == current_path_.parent_path());
-        if (project_entry || file_entry) {
+        if (file_entry) {
             OpenItemContextMenu(entry, event.mouse().x, event.mouse().y);
             return true;
         }
@@ -383,10 +360,6 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
         const auto& mouse = event.mouse();
         if (project_tab_box_.Contain(mouse.x, mouse.y)) {
             SetMode(SidebarMode::Folder);
-            return true;
-        }
-        if (projects_tab_box_.Contain(mouse.x, mouse.y)) {
-            SetMode(SidebarMode::Projects);
             return true;
         }
         if (favorites_tab_box_.Contain(mouse.x, mouse.y)) {
@@ -473,10 +446,6 @@ void SidebarPanel::ShowProject() {
     SetMode(SidebarMode::Folder);
 }
 
-void SidebarPanel::ShowProjects() {
-    SetMode(SidebarMode::Projects);
-}
-
 void SidebarPanel::ShowFavorites() {
     SetMode(SidebarMode::Favorites);
 }
@@ -515,10 +484,7 @@ void SidebarPanel::OpenItemContextMenu(int entry_index, int mouse_x, int mouse_y
     item_context_anchor_x_ = mouse_x;
     item_context_anchor_y_ = mouse_y;
     item_context_commands_.clear();
-    if (mode_ == SidebarMode::Projects) {
-        item_context_commands_ = {
-            ContextCommand::RenameProject, ContextCommand::RemoveProject};
-    } else if (mode_ == SidebarMode::Favorites) {
+    if (mode_ == SidebarMode::Favorites) {
         item_context_commands_ = {
             ContextCommand::MoveFavoriteUp, ContextCommand::MoveFavoriteDown,
             ContextCommand::RemoveFavorite, ContextCommand::Rename,
@@ -549,11 +515,9 @@ void SidebarPanel::DrawItemContextMenu(
             case ContextCommand::Copy: return "Copy";
             case ContextCommand::Cut: return "Cut";
             case ContextCommand::Paste: return "Paste";
-            case ContextCommand::Rename:
-            case ContextCommand::RenameProject: return "Rename";
+            case ContextCommand::Rename: return "Rename";
             case ContextCommand::CopyPath: return "Copy Path";
             case ContextCommand::Delete: return "Delete";
-            case ContextCommand::RemoveProject:
             case ContextCommand::RemoveFavorite: return "Remove";
             case ContextCommand::MoveFavoriteUp: return "Move Up";
             case ContextCommand::MoveFavoriteDown: return "Move Down";
@@ -671,15 +635,6 @@ void SidebarPanel::OpenSelectedEntry() {
         return;
     }
     std::error_code error;
-    if (selected_kind == EntryKind::Project) {
-        last_clicked_entry_ = -1;
-        last_click_time_ = {};
-        if (on_project_select_ && selected_entry_ < static_cast<int>(entry_ids_.size())) {
-            on_project_select_(entry_ids_[selected_entry_]);
-        }
-        return;
-    }
-
     if (selected_kind == EntryKind::FavoriteFile) {
         if (std::filesystem::is_regular_file(selected_path, error) && on_file_open_) {
             on_file_open_(selected_path);
@@ -986,9 +941,6 @@ std::string SidebarPanel::ShortcutLabelForMode(SidebarMode mode) const {
             command_id = "sidebar.show_project";
             fallback = "P";
             break;
-        case SidebarMode::Projects:
-            fallback = "";
-            break;
         case SidebarMode::Favorites:
             command_id = "sidebar.show_favorites";
             fallback = "F";
@@ -1034,48 +986,6 @@ ftxui::Element SidebarPanel::RenderActionRow() {
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     const Color label_color = FileListTextColor(theme);
 
-    project_rename_box_ = {1, 0, 1, 0};
-
-    if (mode_ == SidebarMode::Projects) {
-        const bool selected = selected_entry_ >= 0 &&
-            selected_entry_ < static_cast<int>(project_entries_.size());
-        const bool has_remote = selected && project_entries_[selected_entry_].has_remote;
-        const bool missing_remote = selected && project_entries_[selected_entry_].remote_missing;
-        Element remote_actions = has_remote && !missing_remote
-            ? hbox({
-                  RenderFlatActionButton("Files", ButtonRole::Primary, action_primary_box_),
-                  text(" "),
-                  RenderFlatActionButton("Edit", ButtonRole::Primary, action_quaternary_box_),
-                  text(" "),
-                  RenderFlatActionButton("Unlink", ButtonRole::Warning, action_quinary_box_),
-              })
-            : hbox({
-                  RenderFlatActionButton(
-                      "Set",
-                      ButtonRole::Primary,
-                      action_primary_box_),
-                  has_remote
-                      ? hbox({
-                            text(" "),
-                            RenderFlatActionButton("Unlink", ButtonRole::Warning, action_quinary_box_),
-                        })
-                      : emptyElement(),
-              });
-        return vbox({
-            text(" Projects:") | bold | color(label_color),
-            hbox({
-                RenderFlatActionButton("Add", ButtonRole::Primary, action_secondary_box_),
-                text(" "),
-                selected ? RenderFlatActionButton("Rename", ButtonRole::Utility, project_rename_box_)
-                         : emptyElement(),
-                selected ? text(" ") : emptyElement(),
-                RenderFlatActionButton("Remove", ButtonRole::Danger, action_tertiary_box_),
-            }),
-            text(" Connection:") | bold | color(label_color),
-            remote_actions,
-        });
-    }
-
     if (mode_ == SidebarMode::Favorites) {
         return hbox({
             RenderFlatActionButton("Remove", ButtonRole::Danger, action_primary_box_),
@@ -1104,18 +1014,6 @@ bool SidebarPanel::HandleActionButtonMouse(const ftxui::Mouse& mouse) {
             case SidebarMode::Folder:
                 OpenFilesModal();
                 return true;
-            case SidebarMode::Projects:
-                if (selected_entry_ < static_cast<int>(entry_ids_.size())) {
-                    const bool has_valid_remote = selected_entry_ < static_cast<int>(project_entries_.size()) &&
-                        project_entries_[selected_entry_].has_remote &&
-                        !project_entries_[selected_entry_].remote_missing;
-                    if (has_valid_remote && on_project_remote_) {
-                        on_project_remote_(entry_ids_[selected_entry_]);
-                    } else if (on_project_assign_remote_) {
-                        on_project_assign_remote_(entry_ids_[selected_entry_]);
-                    }
-                }
-                return true;
         }
     }
 
@@ -1127,42 +1025,7 @@ bool SidebarPanel::HandleActionButtonMouse(const ftxui::Mouse& mouse) {
             case SidebarMode::Folder:
                 CopySelectedProjectPath();
                 return true;
-            case SidebarMode::Projects:
-                if (on_project_add_) {
-                    on_project_add_(current_path_);
-                }
-                return true;
         }
-    }
-
-    if (mode_ == SidebarMode::Projects && project_rename_box_.Contain(mouse.x, mouse.y)) {
-        if (on_project_rename_ && selected_entry_ >= 0 &&
-            selected_entry_ < static_cast<int>(entry_ids_.size())) {
-            on_project_rename_(entry_ids_[selected_entry_]);
-        }
-        return true;
-    }
-
-    if (action_tertiary_box_.Contain(mouse.x, mouse.y) && mode_ == SidebarMode::Projects) {
-        if (on_project_remove_ && selected_entry_ >= 0 &&
-            selected_entry_ < static_cast<int>(entry_ids_.size())) {
-            on_project_remove_(entry_ids_[selected_entry_]);
-        }
-        return true;
-    }
-
-    if (action_quaternary_box_.Contain(mouse.x, mouse.y) && mode_ == SidebarMode::Projects) {
-        if (on_project_edit_remote_ && selected_entry_ < static_cast<int>(entry_ids_.size())) {
-            on_project_edit_remote_(entry_ids_[selected_entry_]);
-        }
-        return true;
-    }
-
-    if (action_quinary_box_.Contain(mouse.x, mouse.y) && mode_ == SidebarMode::Projects) {
-        if (on_project_unlink_remote_ && selected_entry_ < static_cast<int>(entry_ids_.size())) {
-            on_project_unlink_remote_(entry_ids_[selected_entry_]);
-        }
-        return true;
     }
 
     return false;
@@ -1268,15 +1131,11 @@ void SidebarPanel::RebuildEntries() {
     entry_kinds_.clear();
     entry_ids_.clear();
     entry_parent_ids_.clear();
-    project_entries_.clear();
     widest_label_ = 0;
 
     switch (mode_) {
         case SidebarMode::Folder:
             RebuildProjectEntries();
-            break;
-        case SidebarMode::Projects:
-            RebuildProjectsEntries();
             break;
         case SidebarMode::Favorites:
             RebuildFavoriteEntries();
@@ -1289,7 +1148,6 @@ void SidebarPanel::RebuildEntries() {
     if (entry_labels_.empty()) {
         const std::string placeholder =
             mode_ == SidebarMode::Favorites ? " No favorites" :
-            mode_ == SidebarMode::Projects ? " No projects" :
             mode_ == SidebarMode::Actions ? " No action groups" :
             " <empty>";
         AddEntry({}, placeholder, EntryKind::Placeholder);
@@ -1380,26 +1238,6 @@ void SidebarPanel::RebuildFavoriteEntries() {
     }
 }
 
-void SidebarPanel::RebuildProjectsEntries() {
-    if (!projects_provider_) {
-        return;
-    }
-    project_entries_ = projects_provider_();
-    for (const ProjectEntry& project : project_entries_) {
-        std::string label = project.active ? "> " : "  ";
-        label += project.name.empty() ? DisplayName(project.root) : project.name;
-        if (project.missing) {
-            label += " [missing]";
-        } else if (project.remote_missing) {
-            label += " [remote missing]";
-        } else if (project.has_remote) {
-            label += " [remote]";
-        }
-        AddEntry(project.root, std::move(label), EntryKind::Project);
-        entry_ids_.back() = project.id;
-    }
-}
-
 void SidebarPanel::AddEntry(std::filesystem::path path, std::string label, EntryKind kind) {
     std::replace_if(label.begin(), label.end(), [](char ch) {
         return ch == '\n' || ch == '\r' || ch == '\t';
@@ -1422,11 +1260,9 @@ void SidebarPanel::SetProjectRoot(const std::filesystem::path& root) {
         project_root_ = root.lexically_normal();
     }
     current_path_ = project_root_;
-    if (mode_ != SidebarMode::Projects) {
-        selected_entry_ = 0;
-        list_scroll_offset_ = 0;
-        label_scroll_offset_ = 0;
-    }
+    selected_entry_ = 0;
+    list_scroll_offset_ = 0;
+    label_scroll_offset_ = 0;
     RebuildEntries();
 }
 
