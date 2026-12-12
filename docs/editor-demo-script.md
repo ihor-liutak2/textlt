@@ -1,18 +1,28 @@
-# TextLT homepage editor demo script
+# TextLT 1.2.0 homepage demo script
 
-The [70-second recording](media/videos/editor-demo-70s.mp4) follows this shot list.
+The [TextLT 1.2.0 homepage recording](media/videos/textlt-1.2.0-demo.mp4) follows this shot list. The [v1.1.2 demo](history.html#archived-editor-demo) is archived on the History page.
 
-The meetup moves to Friday. The organizer updates the announcement, cleans up the copy, checks the schedule, and marks the task complete. The whole job happens in one terminal with familiar file tabs, menus, and mouse controls.
+The meetup moves to Friday. The organizer updates the announcement, checks the schedule, and marks the task complete. Then a new ticket order comes in. The organizer updates the Excel workbook in TextLT and summarizes ticket revenue by session.
 
-**Format** — 70 seconds, silent, with English captions. Start each action as its caption appears. Trim typing and file browsing where the viewer can already see the result. Hold on the theme change, the active file tab, and the final two-column view.
+**Format** — 2 minutes at 1470 × 740, silent, with English captions. Allow 70 seconds for the editor and 50 seconds for Excel. Start each action as its caption appears. Trim typing and file browsing where the viewer can already see the result. Hold on the theme change, the two-column editor view, and the pivot totals.
 
 ## Setup
 
 - Open `announcement.md` in the `Meetup` project with the `Blueprint` theme. Use the heading `Community meetup` and three lines that mention `Thursday`. Add visible extra spaces before the day in each line. The Markdown extension makes the `Markdown` tab available in Quick Text Formatting.
 - Prepare `schedule.txt` with the Friday schedule. Show `7 PM` beside `Workshop` so the organizer can verify the time in the announcement.
 - Prepare `checklist.md` with `- [ ] Update the announcement date`. Keep the line short enough to read in the final right-hand pane.
+- Save `meetup-tickets.xlsx` in the same project with a worksheet named `Orders`. Use the values below in `A1:C5`, with `C2` empty. Each ticket costs $5. Set workbook calculation to automatic.
+- Before recording the Excel sequence, return to `Single` layout in `Options → View Layout...`. Start the new shot with `announcement.md` active, `Pantone Emerald Mint` still applied, and `meetup-tickets.xlsx` visible in the file manager.
 
-## Shot list
+| Row | A | B | C |
+| --- | --- | --- | --- |
+| 1 | Session | Tickets | Revenue |
+| 2 | Workshop | 12 | |
+| 3 | Talks | 7 | 35 |
+| 4 | Workshop | 8 | 40 |
+| 5 | Talks | 13 | 65 |
+
+## Editor shot list · 00:00–01:10
 
 | Time | On screen | Caption |
 | --- | --- | --- |
@@ -27,6 +37,18 @@ The meetup moves to Friday. The organizer updates the announcement, cleans up th
 | 00:49–00:55 | Click the `schedule.txt` tab to verify the workshop starts at 7 PM. Click `announcement.md` and show the matching time. Keep both the tabs and the document visible as the active tab changes. | Switch files with a click |
 | 00:55–01:04 | Open `Options → View Layout…` and show the list of open files. Choose `Two columns`, set `announcement.md` to pane 1 and `checklist.md` to pane 2. Choose `Equal widths` and close the dialog to show the full editor. | Choose what goes in each pane |
 | 01:04–01:07 | Change `[ ]` to `[x]` beside `Update the announcement date` and save the checklist. Keep `Friday` visible in the left pane. | Friday confirmed. Checklist done. |
-| 01:07–01:10 | Hold on both files and show the closing caption. The homepage's `Install TextLT` button carries the call to action. | Try TextLT in your terminal |
+| 01:07–01:10 | Hold on the Friday announcement and the completed checklist. Cut to the single-column layout for the Excel sequence. | The announcement is ready. Now check ticket sales. |
 
-References for the original demo are the [homepage description](index.html#editor-demo-description), its [opening frame](media/videos/editor-demo-poster.webp), and the [original recording](media/videos/editor-demo.mp4).
+## Excel shot list · 01:10–02:00
+
+| Time | On screen | Caption |
+| --- | --- | --- |
+| 01:10–01:17 | Open `Options → Theme...`, highlight `GitHub Light`, and hold on the live preview. Confirm with `Select` and use this theme for the rest of the demo. | Switch to GitHub Light |
+| 01:17–01:22 | Open `meetup-tickets.xlsx` from the file manager. Show the filename in the file tab strip and the `Orders` worksheet tab below the grid. | Open Excel workbooks in TextLT 1.2.0 |
+| 01:22–01:29 | Click `C2`, type `=B2*5`, and press `Enter`. Show the formula before confirming it and hold on the result `60`. | Calculate revenue at $5 per ticket |
+| 01:29–01:35 | Click `B2`, replace `12` with `14`, and press `Enter`. Hold on `14` in `B2` and the updated revenue `70` in `C2`. | Two more tickets. Revenue updates as you edit. |
+| 01:35–01:47 | Click `A1` and open `Sheet → Pivot Table...`. Show `A1:C5` as the source. Set `Rows` to `Session`, `Values` to `Revenue`, and `Summarize` to `Sum`. Keep `New sheet` as the destination and click `Apply`. Widen columns A and B so the report labels fit. | Summarize ticket revenue by session |
+| 01:47–01:57 | Hold on the `Pivot` tab and the totals for `Workshop` (110), `Talks` (100), and both sessions (210). Click `Orders` and then `Pivot` to show both worksheets in the same workbook. Press `Ctrl+S` and let the save finish. | Save both worksheets in one Excel workbook |
+| 01:57–02:00 | Hold on the saved workbook and pivot totals. The homepage's `Install TextLT` button carries the call to action. | Try TextLT in your terminal |
+
+The [first editor recording](media/videos/editor-demo.mp4) and its [opening frame](media/videos/editor-demo-poster.webp) remain available.
