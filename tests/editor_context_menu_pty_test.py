@@ -33,6 +33,8 @@ def mouse(button, point, suffix="M"):
 class Terminal:
     def __init__(self, binary, root, path, environment, *, trace=False):
         self.rows = []
+        self.pending_output = b""
+        self.frame_number = 0
         self.trace = trace
         self.started = time.monotonic()
         paths = path if isinstance(path, (list, tuple)) else [path]
@@ -84,17 +86,22 @@ class Terminal:
             chunks.append(chunk)
         if chunks:
             output = b"".join(chunks)
-            plain = ANSI.sub(b"", output).decode("utf-8").replace("\x00", "")
-            rows = [row for row in re.split(r"[\r\n]+", plain) if row]
-            if len(rows) >= HEIGHT:
+            # FTXUI ends each terminal flush with NUL. A PTY read can contain
+            # several flushes or stop in the middle of a frame or UTF-8 glyph.
+            *flushes, self.pending_output = (self.pending_output + output).split(b"\x00")
+            self.log(f"read {len(output)} bytes in {len(chunks)} chunks, "
+                     f"{len(flushes)} complete flushes, {len(self.pending_output)} bytes pending")
+            for flush in flushes:
+                plain = ANSI.sub(b"", flush).decode("utf-8")
+                rows = [row for row in re.split(r"[\r\n]+", plain) if row]
+                if len(rows) < HEIGHT:
+                    self.log(f"flush had {len(rows)} rows; screen unchanged")
+                    continue
                 self.rows = rows[-HEIGHT:]
-            if self.trace:
-                updated = len(rows) >= HEIGHT
-                screen = self.rows if updated else rows
-                numbered = "\n".join(f"{y:2d} {row.rstrip()}" for y, row in enumerate(screen, 1))
-                self.log(f"read {len(output)} bytes in {len(chunks)} chunks, "
-                         f"{len(rows)} rows, cached screen {'updated' if updated else 'unchanged'}"
-                         f"\n{numbered}")
+                self.frame_number += 1
+                if self.trace:
+                    numbered = "\n".join(f"{y:2d} {row.rstrip()}" for y, row in enumerate(self.rows, 1))
+                    self.log(f"frame {self.frame_number} ({len(rows)} rows)\n{numbered}")
             return output
         if self.trace:
             self.log(f"read returned no output (process status={self.process.poll()})")
@@ -119,14 +126,22 @@ class Terminal:
         return self.click_at(self.position(text))
 
     def wait_for(self, text, timeout=5):
-        self.log(f"wait up to {timeout}s for {text!r}")
-        deadline = time.monotonic() + timeout
-        while not any(text in row for row in self.rows):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            self.read(timeout=remaining)
+        self.wait_for_screen(repr(text), lambda rows: any(text in row for row in rows), timeout)
         return self.position(text)
+
+    def wait_for_screen(self, description, matches, timeout=5):
+        self.log(f"wait up to {timeout}s for {description}")
+        deadline = time.monotonic() + timeout
+        output = bytearray()
+        while not matches(self.rows):
+            remaining = deadline - time.monotonic()
+            status = self.process.poll()
+            if remaining <= 0 or status is not None:
+                raise AssertionError(f"Waiting for {description} (frame {self.frame_number}, "
+                                     f"{len(self.pending_output)} bytes pending, process status={status}):\n"
+                                     + "\n".join(self.rows))
+            output.extend(self.read(timeout=remaining))
+        return bytes(output)
 
     def click_at(self, point, button=0):
         return self.send(mouse(button, point) + mouse(button, point, "m"))
