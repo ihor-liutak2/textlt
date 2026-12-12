@@ -815,7 +815,7 @@ def run_find_and_rename(binary):
             term.wait_for("0.125")
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
-            term.click("Show formulas in cells")
+            term.click_at(term.wait_for("Show formulas in cells"))
             term.click("Apply")
             term.send("\x06")
             term.send("\x01")
@@ -824,7 +824,7 @@ def run_find_and_rename(binary):
             term.send(ESC)
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
-            term.click("Reset")
+            term.click_at(term.wait_for("Reset"))
             term.click("Apply")
 
             ex, header_y = term.position(" E ")
