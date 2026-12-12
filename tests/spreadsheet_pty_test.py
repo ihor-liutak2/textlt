@@ -1012,6 +1012,12 @@ def run_range_clipboard(binary):
             with path.open(encoding="utf-8", newline="") as stream:
                 return list(csv.reader(stream))
 
+        def save_changes(term):
+            term.wait_for("clipboard.csv * | CSV")
+            term.send("\x13")
+            term.wait_for("clipboard.csv | CSV")
+            return saved_rows()
+
         with Terminal(binary, root, path, env) as term:
             choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", path.name)
             term.wait_for("clipboard.csv | CSV")
@@ -1025,9 +1031,8 @@ def run_range_clipboard(binary):
 
             assert b"52;c;?" in choose_cell_action(term, destination, "Paste")
             terminal_clipboard_reply(term, tsv)
-            term.wait_for("clipboard.csv * | CSV")
-            term.send("\x13")
-            assert saved_rows() == [*original[:2], *pasted]
+            rows = save_changes(term)
+            assert rows == [*original[:2], *pasted]
             term.send("\x1a")
             term.position("target")
             term.position("clipboard.csv * | CSV")
@@ -1037,9 +1042,8 @@ def run_range_clipboard(binary):
             term.click_at(a1)
             term.send(shift_right * 2 + shift_down)
             assert base64.b64encode(tsv.encode()) in term.send("\x18")
-            term.wait_for("clipboard.csv * | CSV")
-            term.send("\x13")
-            assert saved_rows() == after_cut
+            rows = save_changes(term)
+            assert rows == after_cut
 
             term.click_at(a1)
             term.send(f"{ESC}[200~partial\t=1+{ESC}[201~")
@@ -1050,17 +1054,15 @@ def run_range_clipboard(binary):
 
             external = 'new\t"tab\tagain"\t\r\n"line\r\nbreak"\t"say ""yes"""\t'
             term.send(f"{ESC}[200~{external}{ESC}[201~")
-            term.wait_for("clipboard.csv * | CSV")
-            term.send("\x13")
-            assert saved_rows() == [
+            rows = save_changes(term)
+            assert rows == [
                 ["new", "tab\tagain", "", "keep 1"],
                 ["line\r\nbreak", 'say "yes"', "", "keep 2"],
                 *pasted,
             ]
             term.send("\x1a")
-            term.wait_for("clipboard.csv * | CSV")
-            term.send("\x13")
-            assert saved_rows() == after_cut
+            rows = save_changes(term)
+            assert rows == after_cut, (after_cut, rows)
 
             term.click_at(a1)
             assert b"52;c;?" in term.send("\x16")
@@ -1071,8 +1073,8 @@ def run_range_clipboard(binary):
 
             term.click_at(a1)
             term.send(f"{ESC}[200~2\t3\t=SUM(A1:B1)\t'keep 1{ESC}[201~")
-            term.send("\x13")
-            assert saved_rows()[0] == ["2", "3", "5", "'keep 1"]
+            rows = save_changes(term)
+            assert rows[0] == ["2", "3", "5", "'keep 1"]
 
 
 def run_range_clipboard_dates(binary):
