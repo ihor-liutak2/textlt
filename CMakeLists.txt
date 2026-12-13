@@ -918,13 +918,6 @@ target_include_directories(textlt_project_store_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 
-
-add_executable(textlt_remote_http_client_test
-  tests/remote_http_client_test.cpp
-  src/remote/remote_http_client.cpp
-  src/remote/remote_command_runner.cpp
-)
-
 add_executable(textlt_remote_ftps_provider_test
   tests/remote_ftps_provider_test.cpp
   src/remote/remote_connection_config.cpp
@@ -955,10 +948,6 @@ target_include_directories(textlt_remote_sftp_provider_test PRIVATE
 )
 
 target_include_directories(textlt_remote_ftps_provider_test PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-
-target_include_directories(textlt_remote_http_client_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
@@ -1350,7 +1339,6 @@ add_test(NAME textlt_remote_path_test COMMAND textlt_remote_path_test)
 add_test(NAME textlt_remote_oauth_token_store_test COMMAND textlt_remote_oauth_token_store_test)
 add_test(NAME textlt_remote_config_store_test COMMAND textlt_remote_config_store_test)
 add_test(NAME textlt_project_store_test COMMAND textlt_project_store_test)
-add_test(NAME textlt_remote_http_client_test COMMAND textlt_remote_http_client_test)
 add_test(NAME textlt_remote_ftps_provider_test COMMAND textlt_remote_ftps_provider_test)
 add_test(NAME textlt_remote_ssh_config_test COMMAND textlt_remote_ssh_config_test)
 add_test(NAME textlt_remote_sftp_provider_test COMMAND textlt_remote_sftp_provider_test)

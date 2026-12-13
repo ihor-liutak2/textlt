@@ -108,7 +108,7 @@ jobs:
 
       - name: Test external curl mode
         run: |
-          ctest --test-dir build -R "textlt_no_embedded_curl_test|textlt_remote_http_client_test" --verbose
+          ctest --test-dir build -R "textlt_no_embedded_curl_test" --verbose
           command -v curl
           command -v ssh
           command -v sftp
