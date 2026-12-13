@@ -1494,37 +1494,46 @@ def run_sort_regressions(binary):
             choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
             term.click_at(term.wait_for(" 20 "))
             term.click(" Sheet ")
-            term.click("Sort Ascending")
+            term.click_at(term.wait_for("Sort Ascending"))
             term.wait_for("Select the full range of cells you want to sort.")
             bob, alice = term.position("Bob"), term.position("Alice")
             upper, lower = bob[1] - 1, alice[1] - 1
-            assert " 20 " in term.rows[upper], term.rows
-            assert " 10 " in term.rows[lower], term.rows
 
+            def wait_for_scores(first, second, *, inserted=False):
+                # The earlier lock warning can remain visible through successful undos.
+                offset = lower - upper if inserted else 0
+                scores = {"Bob": " 20 ", "Alice": " 10 "}
+                term.wait_for_screen(
+                    f"{first} followed by {second} starting at row {3 if inserted else 2}",
+                    lambda rows: all(name in rows[index + offset] and scores[name] in rows[index + offset]
+                                     for index, name in ((upper, first), (lower, second))),
+                )
+
+            wait_for_scores("Bob", "Alice")
             term.drag(term.position(" 10 "), bob)
             term.click(" Sheet ")
-            term.click("Sort Ascending")
-            assert "Alice" in term.rows[upper] and " 10 " in term.rows[upper], term.rows
-            assert "Bob" in term.rows[lower] and " 20 " in term.rows[lower], term.rows
+            term.click_at(term.wait_for("Sort Ascending"))
+            wait_for_scores("Alice", "Bob")
 
             term.click_at(bob)
             choose_cell_action(term, bob, "Lock Cell")
             term.send("\x1a")
             term.wait_for("The sort cannot be replayed")
-            assert "Alice" in term.rows[upper], term.rows
+            wait_for_scores("Alice", "Bob")
             choose_cell_action(term, bob, "Unlock Cell")
             term.send("\x1a")
-            assert "Bob" in term.rows[upper] and "Alice" in term.rows[lower], term.rows
+            wait_for_scores("Bob", "Alice")
 
             term.send("\x19")
+            wait_for_scores("Alice", "Bob")
             ax, _ = term.position(" A ")
             term.click_at((ax - 3, bob[1]), button=2)
             term.click_at(term.wait_for("Insert Row Above"))
-            assert "Alice" in term.rows[lower], term.rows
+            wait_for_scores("Alice", "Bob", inserted=True)
             term.send("\x1a")
-            assert "Alice" in term.rows[upper], term.rows
+            wait_for_scores("Alice", "Bob")
             term.send("\x1a")
-            assert "Bob" in term.rows[upper] and "Alice" in term.rows[lower], term.rows
+            wait_for_scores("Bob", "Alice")
 
         fixture, dates = root / "fixture.xlsx", root / "dates.xlsx"
         write_excel_style_fixture(fixture)
@@ -1548,13 +1557,19 @@ def run_sort_regressions(binary):
         with Terminal(binary, root, dates, env) as term:
             ax, _ = term.wait_for(" A ")
             _, first_row = term.wait_for(" last ")
+            labels = (" last ", "before-last", "after-first", "first-utc")
+            row_indices = [term.wait_for(label)[1] - 1 for label in labels]
+            assert row_indices == sorted(set(row_indices)), term.rows
             term.drag(term.position("first-utc"), (ax, first_row))
-            term.position("A1:B4")
+            term.wait_for("A1:B4")
             term.click(" Sheet ")
-            term.click("Sort Ascending")
+            term.click_at(term.wait_for("Sort Ascending"))
             # Formulon imports Excel date cells as wall-clock serials.
-            ordered = [term.position(label)[1] for label in ("after-first", "first-utc", " last ", "before-last")]
-            assert ordered == sorted(set(ordered)), term.rows
+            expected = ("after-first", "first-utc", " last ", "before-last")
+            term.wait_for_screen(
+                "dates sorted by wall-clock time",
+                lambda rows: all(label in rows[index] for index, label in zip(row_indices, expected)),
+            )
 
 
 if __name__ == "__main__":
