@@ -1,6 +1,7 @@
 #include "modals/modal_action_variables.hpp"
 
 #include <algorithm>
+#include <chrono>
 
 #include "actions/action_variable_resolver.hpp"
 #include "editor/clipboard_controller.hpp"
@@ -35,7 +36,19 @@ public:
     }
 
     void End() { submit_ = {}; }
-    void SetAvailableWidth(int columns) { available_width_ = columns; }
+    void SetMaximized(bool maximized) { maximized_ = maximized; }
+
+    void BeginEvent(ftxui::Event& event) {
+        if (event.is_mouse()) {
+            if (event.mouse().motion == ftxui::Mouse::Pressed) selected_input_ = nullptr;
+        } else if (event != ftxui::Event::Custom) {
+            last_click_input_ = nullptr;
+            if (!event.is_character() && event != ftxui::Event::Backspace &&
+                event != ftxui::Event::Delete && !ClipboardController::IsPasteEvent(event)) {
+                selected_input_ = nullptr;
+            }
+        }
+    }
 
     bool Submit() {
         status_.clear();
@@ -67,12 +80,15 @@ public:
     std::string GetTitle() override { return "Page variables"; }
     ModalSizePreference GetModalSizePreference() const override {
         const auto terminal = ftxui::Terminal::Size();
-        return {std::clamp(std::min(available_width_, terminal.dimx) - 2, 20, 94),
-            std::clamp(terminal.dimy - 2, 10, 24)};
+        if (maximized_) return {terminal.dimx, terminal.dimy};
+        return {std::clamp(terminal.dimx - 4, 20, 128),
+            std::clamp(terminal.dimy - 4, 10, 32)};
     }
     ModalFrameStyle GetModalFrameStyle() const override { return ModalFrameStyle::TitleInBorder; }
     ftxui::Component GetMainComponent() override { return controls_; }
-    std::string GetFooterText() const override { return status_; }
+    std::string GetFooterText() const override {
+        return status_.empty() ? "Use = for formulas and ' for literal text." : status_;
+    }
     bool FooterTextAboveButtons() const override { return true; }
 
     ftxui::Element Render() override {
@@ -83,7 +99,7 @@ public:
         if (EditingFormula()) {
             const auto size = GetModalSizePreference();
             functions_->SetSize(size.width, size.height);
-            return vbox({std::move(tabs), text(""), functions_->Render()}) | color(theme.modal_text_color);
+            return vbox({std::move(tabs), text(""), functions_->Render() | yflex}) | color(theme.modal_text_color);
         }
         if (!results_) {
             auto preview = draft_;
@@ -92,14 +108,18 @@ public:
         }
         auto render_buttons = [](const auto& buttons) {
             Elements elements;
-            for (const auto& button : buttons) elements.push_back(button->Render());
+            for (const auto& button : buttons) {
+                elements.push_back(hbox({button->Render(), text("  ")}));
+            }
             return hflow(std::move(elements));
         };
-        Elements body = {std::move(tabs), text(""), render_buttons(option_buttons_)};
+        Elements options = {render_buttons(option_buttons_) | xflex};
+        if (option_name_) options.push_back(remove_option_->Render());
+        Elements body = {std::move(tabs), text(""), hbox(std::move(options)), text("")};
         Elements option_header;
         if (option_name_) {
             option_header = {text("Option name "), option_name_->Render() | size(WIDTH, EQUAL, 16),
-                filler(), remove_option_->Render()};
+                filler()};
         } else {
             option_header = {text("Default") | bold, filler()};
         }
@@ -108,7 +128,7 @@ public:
         const int text_width = std::max(9, GetModalSizePreference().width - 21);
         auto columns = [text_width](Element function, Element name, Element input, Element result, Element control) {
             const int name_width = text_width >= 32 ? std::max(12, text_width / 4) : text_width / 4;
-            const int input_width = text_width * 2 / 5;
+            const int input_width = text_width / 2;
             return hbox({std::move(function) | size(WIDTH, EQUAL, 7),
                 std::move(name) | size(WIDTH, EQUAL, name_width), separator(),
                 std::move(input) | size(WIDTH, EQUAL, input_width), separator(),
@@ -131,7 +151,6 @@ public:
                 std::move(output), row.action->Render()));
         }
         if (rows_.empty()) body.push_back(text("Add a variable to use @name@ in an Action.") | dim);
-        body.push_back(text("Use = for formulas and ' for literal text.") | dim);
         return vbox(std::move(body)) | color(theme.modal_text_color);
     }
 
@@ -223,7 +242,7 @@ private:
         auto option = ftxui::ButtonOption::Simple();
         option.transform = [this](const ftxui::EntryState& state) {
             auto spec = ButtonSpecFromLabel(state.label, ButtonRole::Utility,
-                ButtonVariant::Bracket, ButtonSize::Compact);
+                ButtonVariant::Minimal, ButtonSize::Compact);
             return RenderButton(GetTheme(), spec, state.focused);
         };
         return ftxui::Button(std::move(label), std::move(callback), std::move(option));
@@ -233,10 +252,37 @@ private:
         ftxui::InputOption option;
         option.multiline = false;
         option.on_change = [this] { results_.reset(); status_.clear(); };
-        option.transform = [this](ftxui::InputState state) {
+        option.transform = [this, &input](ftxui::InputState state) {
+            if (selected_input_ == &input && !input.empty()) {
+                state.element |= ftxui::inverted;
+            }
             return GetTheme().InputTransform(std::move(state));
         };
-        return ClipboardController::MakeInput(&input, placeholder, std::move(option));
+        auto field = ftxui::Input(&input, placeholder, std::move(option));
+        auto selectable = ftxui::CatchEvent(field, [this, field, &input](ftxui::Event event) {
+            using namespace ftxui;
+            if (event.is_mouse() && event.mouse().button == Mouse::Left &&
+                event.mouse().motion == Mouse::Pressed) {
+                if (!field->OnEvent(event)) return false;
+                const auto now = std::chrono::steady_clock::now();
+                const bool twice = last_click_input_ == &input &&
+                    now - last_click_ <= std::chrono::milliseconds(500);
+                last_click_ = now;
+                last_click_input_ = twice ? nullptr : &input;
+                if (twice) selected_input_ = &input;
+                return true;
+            }
+            if (selected_input_ != &input) return false;
+            const bool erase = event == Event::Backspace || event == Event::Delete;
+            if (!erase && !event.is_character()) return false;
+            selected_input_ = nullptr;
+            input.clear();
+            results_.reset();
+            status_.clear();
+            return erase;
+        });
+        // Normalize paste into a character event before replacing the selection.
+        return ClipboardController::WithPaste(std::move(selectable), false);
     }
 
     actions::ActionVariableOption* SelectedOption() {
@@ -263,6 +309,8 @@ private:
     }
 
     void Rebuild() {
+        selected_input_ = nullptr;
+        last_click_input_ = nullptr;
         using namespace ftxui;
         rebuild_ = false;
         results_.reset();
@@ -274,7 +322,7 @@ private:
 
         auto tab = [this](std::string label, bool selected, std::function<void()> show) {
             auto spec = ButtonSpecFromLabel(std::move(label), ButtonRole::Tab,
-                ButtonVariant::Bracket, ButtonSize::Compact);
+                ButtonVariant::Minimal, ButtonSize::Compact);
             spec.selected = selected;
             return textlt::MakeButton(theme_, std::move(spec), std::move(show));
         };
@@ -301,7 +349,7 @@ private:
             style.transform = [this, id, name](const ftxui::EntryState& state) {
                 const std::string label = !name ? "Default" : name->empty() ? "Unnamed option" : *name;
                 auto spec = ButtonSpecFromLabel(label, ButtonRole::Tab,
-                    ButtonVariant::Bracket, ButtonSize::Compact);
+                    ButtonVariant::Minimal, ButtonSize::Compact);
                 spec.selected = id == selected_;
                 return RenderButton(GetTheme(), spec, state.focused);
             };
@@ -326,8 +374,8 @@ private:
                 selected_ = actions::kDefaultActionOption;
                 rebuild_ = true;
             });
-            controls_->Add(option_name_);
             controls_->Add(remove_option_);
+            controls_->Add(option_name_);
         }
         add_variable_ = MakeButton("+ Variable", [this] {
             draft_.definitions.push_back({actions::GenerateActionId(), {}, {}});
@@ -371,7 +419,10 @@ private:
     }
 
     const Theme* theme_;
-    int available_width_ = 94;
+    const std::string* selected_input_ = nullptr;
+    const std::string* last_click_input_ = nullptr;
+    std::chrono::steady_clock::time_point last_click_;
+    bool maximized_ = false;
     actions::ActionVariables original_;
     actions::ActionVariables draft_;
     ActionVariablesModal::Submit submit_;
@@ -397,7 +448,13 @@ private:
 ActionVariablesModal::ActionVariablesModal(const Theme* theme) {
     content_ = std::make_shared<ActionVariablesModalContent>(theme);
     modal_ = std::make_shared<ModalWindow>(content_, theme, [this] { Close(); });
-    view_ = ftxui::Renderer(modal_, [this] { SyncFooter(); return modal_->Render(); });
+    modal_->SetMaximizeEnabled(true);
+    modal_->SetFooterSeparatorVisible(false);
+    view_ = ftxui::Renderer(modal_, [this] {
+        content_->SetMaximized(modal_->IsMaximized());
+        SyncFooter();
+        return modal_->Render();
+    });
     SyncFooter();
 }
 
@@ -409,13 +466,13 @@ void ActionVariablesModal::SyncFooter() {
         modal_->SetFooterButtons({
             {"Back", [this] { content_->BackToVariables(); }, ButtonRole::Cancel},
             {"Apply Formula", [this] { content_->ApplyFormula(); }, ButtonRole::Primary},
-        });
+        }, 0, true);
         return;
     }
     modal_->SetFooterButtons({
         {"Cancel", [this] { Close(); }, ButtonRole::Cancel},
         {"Save (Ctrl+S)", [this] { if (content_->Submit()) Close(); }, ButtonRole::Primary},
-    });
+    }, 0, true);
 }
 
 void ActionVariablesModal::Open(const actions::ActionVariables& variables, Submit submit) {
@@ -430,13 +487,10 @@ void ActionVariablesModal::Close() {
     content_->End();
 }
 
-void ActionVariablesModal::SetAvailableWidth(int columns) {
-    content_->SetAvailableWidth(columns);
-}
-
 bool ActionVariablesModal::OnEvent(ftxui::Event event) {
     if (!open_) return false;
     content_->EnsureControls();
+    content_->BeginEvent(event);
     SyncFooter();
     if (event == ftxui::Event::Escape && content_->EditingFormula()) {
         if (!content_->DismissFormulaDropdown()) content_->BackToVariables();

@@ -11,6 +11,7 @@
 #include "ftxui/component/component_options.hpp"
 #include "ftxui/component/event.hpp"
 #include "ftxui/component/mouse.hpp"
+#include "ftxui/screen/string.hpp"
 #include "sheet/function_descriptions.hpp"
 #include "ui_button.hpp"
 
@@ -183,6 +184,7 @@ struct ActionFunctionBuilder::State {
     bool category_open = false, format_open = false, variable_open = false;
     bool dirty = true;
     std::optional<std::string> formula;
+    std::string result;
     std::string feedback;
     bool error = false;
     Preview preview;
@@ -397,6 +399,7 @@ struct ActionFunctionBuilder::State {
         if (!dirty) return;
         dirty = false;
         formula.reset();
+        result.clear();
         feedback.clear();
         error = false;
         if (!selected) return;
@@ -429,13 +432,48 @@ struct ActionFunctionBuilder::State {
         if (!call || call->arguments.size() != count) { fail("Enter one expression per argument."); return; }
         if (selected->DateResult() && format > 0)
             expression = "TEXT(" + expression + "," + Quote(kFormats[format]) + ")";
-        auto result = "=" + expression;
-        if (!ValidExpression(result)) { fail("Check the formula syntax."); return; }
-        formula = std::move(result);
+        auto candidate = "=" + expression;
+        if (!ValidExpression(candidate)) { fail("Check the formula syntax."); return; }
+        formula = std::move(candidate);
         if (!preview) return;
         const auto output = preview(*formula);
         if (!output.error.empty()) fail(output.error);
-        else feedback = "Result  " + (output.text.empty() ? std::string("(empty)") : output.text);
+        else result = output.text.empty() ? "(empty)" : output.text;
+    }
+
+    Element RenderPreview(int columns) const {
+        // Formulas can be a single token wider than the preview column.
+        auto wrapped = [columns](const std::string& value) {
+            Elements lines;
+            std::string line;
+            int used = 0;
+            for (const auto& glyph : Utf8ToGlyphs(value)) {
+                const int cells = string_width(glyph);
+                if (glyph == "\n" || used + cells > columns) {
+                    lines.push_back(text(line));
+                    line.clear();
+                    used = 0;
+                    if (glyph == "\n") continue;
+                }
+                line += glyph;
+                used += cells;
+            }
+            lines.push_back(text(line));
+            return vbox(std::move(lines));
+        };
+        if (!formula) return text("Formula preview") | dim;
+        const std::string label = "   Result   ";
+        if (!result.empty() && formula->find_first_of("\r\n") == std::string::npos &&
+            result.find_first_of("\r\n") == std::string::npos &&
+            string_width(*formula) + string_width(label) + string_width(result) <= columns) {
+            return hbox({text(*formula), text(label) | dim, text(result) | bold | color(theme.modal_accent)});
+        }
+        Elements lines = {wrapped(*formula)};
+        if (!result.empty()) {
+            lines.push_back(text("Result") | dim);
+            lines.push_back(wrapped(result) | bold | color(theme.modal_accent));
+        }
+        return vbox(std::move(lines));
     }
 
     Element RenderEdit() const {
@@ -444,7 +482,12 @@ struct ActionFunctionBuilder::State {
         if (Compact()) rows.push_back(change->Render());
         auto title = text(std::string(selected->name)) | bold;
         rows.push_back(title);
-        if (selected->description) rows.push_back(paragraph(std::string(selected->description->description)) | dim);
+        if (selected->description) {
+            rows.push_back(paragraph(std::string(selected->description->description)) | dim);
+            rows.push_back(text(""));
+            rows.push_back(text(""));
+        }
+        Elements editor;
         Elements arguments_rows;
         for (size_t i = 0; i < arguments.size(); ++i) {
             const auto& argument = *arguments[i];
@@ -454,17 +497,26 @@ struct ActionFunctionBuilder::State {
                 argument.text ? text(" Text") | dim : text("")}));
         }
         if (!arguments_rows.empty()) {
-            rows.push_back(vbox(std::move(arguments_rows)) | vscroll_indicator | yframe |
-                size(HEIGHT, LESS_THAN, std::max(3, height - 13)));
+            editor.push_back(vbox(std::move(arguments_rows)) | vscroll_indicator | yframe |
+                size(HEIGHT, LESS_THAN, std::max(3, height - 15)));
         }
-        if (selected->DateResult()) rows.push_back(hbox({text("Format  "), formats->Render()}));
+        if (selected->DateResult()) editor.push_back(hbox({text("Format  "), formats->Render()}));
         Elements tools;
         if (CanAdd()) tools.push_back(add->Render());
         if (!arguments.empty()) {
             if (names.size() > 1) tools.push_back(variable->Render());
             tools.push_back(mode->Render());
         }
-        if (!tools.empty()) rows.push_back(hflow(std::move(tools)));
+        if (!tools.empty()) editor.push_back(hflow(std::move(tools)));
+        const int available = width - 3 - (Compact() ? 0 : 25);
+        if (available >= 70) {
+            const int preview_width = (available - 3) / 2;
+            rows.push_back(hbox({vbox(std::move(editor)) | xflex, text(" "), separator(), text(" "),
+                RenderPreview(preview_width) | size(WIDTH, EQUAL, preview_width)}));
+        } else {
+            rows.push_back(vbox(std::move(editor)));
+            if (formula) rows.push_back(RenderPreview(available));
+        }
         return vbox(std::move(rows));
     }
 };
@@ -520,9 +572,11 @@ ftxui::Element ActionFunctionBuilder::OnRender() {
     } else {
         rows.push_back(state.RenderEdit());
     }
-    if (state.formula) rows.push_back(paragraph(*state.formula) | dim);
-    if (!state.feedback.empty()) rows.push_back(paragraph(state.feedback) |
-        color(state.error ? state.theme.button_warning : state.theme.modal_text_color));
+    if (!state.feedback.empty()) {
+        if (!state.formula && !state.error) rows.push_back(filler());
+        rows.push_back(paragraph(state.feedback) |
+            color(state.error ? state.theme.button_warning : state.theme.modal_text_color));
+    }
     return vbox(std::move(rows));
 }
 

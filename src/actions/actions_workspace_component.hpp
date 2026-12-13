@@ -44,6 +44,7 @@ public:
         notify_operation_ = std::move(notify);
     }
     bool HasOpenContextMenu() const { return context_menu_.IsOpen(); }
+    ftxui::Component VariablesView() const;
     bool HasOpenVariablesDialog() const;
     bool HandleContextMenuEvent(ftxui::Event event);
     bool Focusable() const override { return true; }

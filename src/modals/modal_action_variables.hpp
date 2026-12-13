@@ -16,7 +16,6 @@ public:
     using Submit = std::function<bool(const actions::ActionVariables&, std::string&)>;
     explicit ActionVariablesModal(const Theme* theme);
     void Open(const actions::ActionVariables& variables, Submit submit);
-    void SetAvailableWidth(int columns);
     void Close();
     bool IsOpen() const { return open_; }
     ftxui::Component View() const { return view_; }

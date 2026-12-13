@@ -1118,20 +1118,20 @@ ftxui::Element ActionsWorkspaceComponent::RenderItems() {
             visible_rows, total_items, visible_items, item_scroll_, max_scroll,
             theme, header_rows), header_rows, theme.modal_selected_item_bg),
     }) | yflex | reflect(items_view_box_);
-    return vbox({title_row, page ? RenderVariableToolbar(*page, theme) : text(""), list}) |
-        reflect(items_box_) | xflex;
+    auto toolbar = page ? vbox({text(""), RenderVariableToolbar(*page, theme), text("")}) : text("");
+    return vbox({title_row, std::move(toolbar), list}) | reflect(items_box_) | xflex;
 }
 
 ftxui::Element ActionsWorkspaceComponent::RenderVariableToolbar(const ActionPage& page, const Theme& theme) {
     using namespace ftxui;
     auto button = [](std::string label, bool selected = false) {
         auto spec = ButtonSpecFromLabel(std::move(label), ButtonRole::Utility,
-            ButtonVariant::Bracket, ButtonSize::Compact);
+            ButtonVariant::Minimal, ButtonSize::Compact);
         spec.selected = selected;
         return spec;
     };
     auto width = [](const ButtonSpec& spec) {
-        return string_width(PadButtonCaption(ButtonCaptionText(spec), spec.size)) + 2;
+        return string_width(ButtonCaptionText(spec));
     };
     const auto variables = button("Variables");
     const auto more = button("More");
@@ -1146,15 +1146,16 @@ ftxui::Element ActionsWorkspaceComponent::RenderVariableToolbar(const ActionPage
         for (const auto& option : settings.options) add(option.id, option.name);
     }
 
+    constexpr int gap = 3;
     int available = items_box_.x_max > items_box_.x_min
         ? items_box_.x_max - items_box_.x_min + 1 : Terminal::Size().dimx;
-    available -= width(variables) + 1;
+    available -= width(variables);
     int required = 0;
-    for (const auto& option : options) required += width(option.second) + 1;
+    for (const auto& option : options) required += width(option.second) + gap;
     const bool overflow = required > available && options.size() > 1;
-    if (overflow) available -= width(more) + 1;
+    if (overflow) available -= width(more) + gap;
     for (const auto& option : options) {
-        if (option.second.selected) available -= width(option.second) + 1;
+        if (option.second.selected) available -= width(option.second) + gap;
     }
 
     variables_box_ = {1, 0, 1, 0};
@@ -1163,15 +1164,15 @@ ftxui::Element ActionsWorkspaceComponent::RenderVariableToolbar(const ActionPage
     option_boxes_.reserve(options.size());
     Elements toolbar = {RenderButton(theme, variables) | reflect(variables_box_)};
     for (auto& option : options) {
-        const int columns = width(option.second) + 1;
+        const int columns = width(option.second) + gap;
         if (!option.second.selected && columns > available) continue;
         if (!option.second.selected) available -= columns;
         option_boxes_.emplace_back(std::move(option.first), Box{});
-        toolbar.push_back(text(" "));
+        toolbar.push_back(text(std::string(gap, ' ')));
         toolbar.push_back(RenderButton(theme, option.second) | reflect(option_boxes_.back().second));
     }
     if (overflow) {
-        toolbar.push_back(text(" "));
+        toolbar.push_back(text(std::string(gap, ' ')));
         toolbar.push_back(RenderButton(theme, more) | reflect(more_options_box_));
     }
     toolbar.push_back(filler());
@@ -1351,14 +1352,12 @@ ftxui::Element ActionsWorkspaceComponent::RenderDialog() {
     return body | size(WIDTH, GREATER_THAN, 48) | borderStyled(ftxui::LIGHT, BorderColor(theme)) | bgcolor(theme.menu_background) | clear_under | center;
 }
 
+ftxui::Component ActionsWorkspaceComponent::VariablesView() const {
+    return variables_modal_->IsOpen() ? variables_modal_->View() : nullptr;
+}
+
 ftxui::Element ActionsWorkspaceComponent::OnRender() {
     using namespace ftxui; Element base = RenderItems() | flex;
-    if (variables_modal_->IsOpen()) {
-        if (items_box_.x_max > items_box_.x_min) {
-            variables_modal_->SetAvailableWidth(items_box_.x_max - items_box_.x_min + 1);
-        }
-        return dbox({base, variables_modal_->View()->Render() | clear_under | center});
-    }
     if (action_editor_modal_ && action_editor_modal_->IsOpen())
         return dbox({base, action_editor_modal_->View()->Render() | clear_under | center});
     if (dialog_ != Dialog::None) return dbox({base, RenderDialog()});

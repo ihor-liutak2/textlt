@@ -44,6 +44,7 @@ public:
     void SetFooterVisible(bool visible);
     void SetFooterSeparatorVisible(bool visible) { show_footer_separator_ = visible; }
     void SetHeaderCloseVisible(bool visible);
+    bool IsMaximized() const { return maximized_; }
     void SetMaximizeEnabled(bool enabled);
     void SetFooterText(std::string text);
     void SetFooterButtons(std::vector<FooterButton> buttons, size_t left_aligned_count = 0,

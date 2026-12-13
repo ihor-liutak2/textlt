@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ def run(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-action-variables-") as folder:
         root = Path(folder)
         storage, env = prepare_actions_storage(root)
+        env["TEXTLT_TERMINAL_CLIPBOARD"] = "1"
         page = {"id": "page", "name": "Release", "items": [
             {"id": "item", "title": "Report", "tabs": [
                 {"caption": "Copy Result", "content": "result=@total@"}
@@ -50,9 +52,17 @@ def run(binary):
         with Terminal(binary, root, [], env) as term:
             open_page(term)
             term.click("Variables")
-            term.wait_for("+ Variable")
+            _, add_row = term.wait_for("+ Variable")
+            assert add_row == term.position("+ Option")[1] + 2, term.rows
+            _, hint_row = term.wait_for("Use = for formulas")
+            assert "──" in term.rows[hint_row], term.rows
+            assert term.position("Save")[1] == hint_row + 2, term.rows
+            term.click("Maximize")
+            assert term.wait_for("Restore")[1] == 1, term.rows
+            term.click("Restore")
+            assert term.wait_for("Maximize")[1] > 1, term.rows
             term.click("+ Variable")
-            term.send("quantity")
+            term.send("\x1b[200~quantity\x1b[201~")
             edit_input(term, "quantity", "Value or formula", "", "12")
             term.click("+ Variable")
             term.send("total")
@@ -60,13 +70,25 @@ def run(binary):
             term.wait_for("150")
             term.click("+ Option")
             term.wait_for("Option name")
+            remove_x, remove_y = term.position("Remove option")
+            add_x, add_y = term.position("+ Option")
+            assert remove_y == add_y and remove_x > add_x, term.rows
             term.send("\x1b[F" + "\x7f" * len("Option 1") + "Staging")
             term.wait_for("Staging")
             term.click("Override")
-            edit_input(term, "quantity", "Value or formula", "12", "4")
+            x, _ = term.position("Value or formula")
+            _, y = term.position("quantity")
+            point = (x + 1, y)
+            click = terminal_driver.mouse(0, point) + terminal_driver.mouse(0, point, "m")
+            term.send(click * 2)
+            output = term.send("\x16")
+            assert b"\x1b]52;c;?\x1b\\" in output, "Ctrl+V did not request clipboard text"
+            encoded = base64.b64encode(b"4").decode("ascii")
+            term.send(f"\x1b]52;c;{encoded}\x1b\\")
             term.wait_for("50")
             term.click("Save")
-            term.wait_for("✓ Default")
+            _, toolbar_y = term.wait_for("✓ Default")
+            assert "Variables   ✓ Default   Staging" in term.rows[toolbar_y - 1], term.rows
             term.click("Staging")
             term.wait_for("✓ Staging")
             settings = saved_page()["variables"]
@@ -143,9 +165,17 @@ def run_functions(binary, compact=False):
             term.click("@ Variable")
             term.click("@quantity@")
             term.send(">3")
-            term.click("bulk")
+            input_x, _ = term.position("@quantity@>3")
+            _, true_y = term.position("If true")
+            term.click_at((input_x, true_y))
             term.send("\x1b[F\x7f\x7f\x7f\x7fready")
-            term.wait_for('=IF(@quantity@>3,"ready","standard")')
+            formula = '=IF(@quantity@>3,"ready","standard")'
+            if compact:
+                term.wait_for(formula + "   Result   ready")
+            else:
+                preview_x, preview_y = term.wait_for(formula)
+                assert preview_x > input_x and preview_y == term.position("Condition")[1], term.rows
+                assert term.position("Result")[0] == preview_x, term.rows
             term.click("Apply Formula")
             term.wait_for("Value or formula")
 
@@ -155,7 +185,8 @@ def run_functions(binary, compact=False):
                 term.click("Change function")
             term.click("Search functions")
             term.send("ROUND\r")
-            term.wait_for("Enter Number.")
+            _, prompt_y = term.wait_for("Enter Number.")
+            assert prompt_y + 1 == term.position("Use = for formulas")[1], term.rows
             term.click("Apply Formula")
             term.wait_for("Enter Number.")
             term.send("\x1b")
@@ -177,5 +208,5 @@ if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
     run(binary)
     run_functions(binary)
-    terminal_driver.WIDTH = 104
+    terminal_driver.WIDTH = 68
     run_functions(binary, compact=True)

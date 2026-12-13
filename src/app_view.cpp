@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include "actions/actions_workspace_component.hpp"
 #include "connect_workspace.hpp"
 #include "modals/delete_confirmation_popup.hpp"
 #include "modals/editor_popup.hpp"
@@ -192,6 +193,12 @@ ftxui::Element TextltApp::Render() {
         bgcolor(current_theme_.background);
 
     Elements layers = {base_layout};
+    if (workspace_mode_ == WorkspaceMode::Actions && actions_workspace_component_) {
+        auto workspace = std::static_pointer_cast<actions::ActionsWorkspaceComponent>(actions_workspace_component_);
+        if (auto variables = workspace->VariablesView()) {
+            layers.push_back(variables->Render() | clear_under | center);
+        }
+    }
     if (show_goto_line_bar_) {
         layers.push_back(RenderGoToLinePanel() | clear_under | center);
     }
