@@ -107,7 +107,8 @@ def run(binary):
 
             term.send("\x1a")
             term.click(" Sheet ")
-            term.click("Recalculate Workbook")
+            term.click_at(term.wait_for("Recalculate Workbook"))
+            wait_for_dialog_close(term, "Recalculate Workbook")
             select_cell(term, "A")
             term.position("Manual")
             assert all("Stale result" not in row for row in term.rows), term.rows

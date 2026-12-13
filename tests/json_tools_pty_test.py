@@ -27,7 +27,10 @@ def assert_run_button(terminal, command):
     x, y = run_position(terminal)
     assert "─────────" in terminal.rows[y - 2], terminal.rows
     assert "─────────" in terminal.rows[y], terminal.rows
-    assert command in terminal.rows[y - 2][x + 4:], terminal.rows
+    terminal.wait_for_screen(
+        f"{command!r} beside the Run button",
+        lambda rows: len(rows) >= y and command in rows[y - 2][x + 4:],
+    )
     assert not terminal.rows[y + 1][1:-1].strip(), terminal.rows
     return x, y
 
