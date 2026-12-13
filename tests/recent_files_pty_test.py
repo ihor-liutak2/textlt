@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from editor_context_menu_pty_test import ESC, Terminal, mouse
+from editor_context_menu_pty_test import ESC, Terminal, mouse, wait_for_dialog_close
 
 
 def run(binary):
@@ -45,6 +45,7 @@ def run(binary):
             term.click_at((x + 25, y))
             term.wait_for("› recent-23.txt")
             term.click(" Open ")
+            wait_for_dialog_close(term, "› recent-23.txt")
             term.wait_for("Document body 23")
             assert not any("Recent Files" in row for row in term.rows), term.rows
 

@@ -30,6 +30,18 @@ def mouse(button, point, suffix="M"):
     return f"{ESC}[<{button};{x};{y}{suffix}"
 
 
+def wait_for_dialog_close(term, marker):
+    return term.wait_for_screen(
+        f"dialog containing {marker!r} to close",
+        lambda rows: all(marker not in row for row in rows),
+    )
+
+
+def click_and_close(term, button, marker):
+    output = term.click(button)
+    return output + wait_for_dialog_close(term, marker)
+
+
 class Terminal:
     def __init__(self, binary, root, path, environment, *, trace=False):
         self.rows = []

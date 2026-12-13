@@ -6,7 +6,7 @@ import tempfile
 from unittest.mock import patch
 
 import editor_context_menu_pty_test as terminal_fixture
-from editor_context_menu_pty_test import ESC, Terminal
+from editor_context_menu_pty_test import ESC, Terminal, wait_for_dialog_close
 
 
 SECRET = "not-a-real-dropbox-secret"
@@ -92,9 +92,11 @@ def run(binary):
             term.click("Include secrets")
             term.wait_for("[X] Include secrets")
             term.send(ESC)
+            wait_for_dialog_close(term, "Include secrets")
             more(term, "Copy Profile")
             term.wait_for("[ ] Include secrets")
             term.click(" Copy JSON ")
+            wait_for_dialog_close(term, "Include secrets")
             term.wait_for("Copied profile without credentials.")
             shared = clipboard.read_text()
             assert "Sandbox Dropbox" in shared and SECRET not in shared, shared
@@ -107,6 +109,7 @@ def run(binary):
             assert "Sandbox Dropbox: connection test failed." in clipboard.read_text()
             assert SECRET not in clipboard.read_text()
             term.send(ESC)
+            wait_for_dialog_close(term, "Copy Diagnostics")
 
             term.click(" Edit ")
             term.wait_for("Edit Dropbox profile")
@@ -114,7 +117,9 @@ def run(binary):
             term.click(" Help ")
             term.wait_for("Dropbox Help")
             term.send(ESC)
+            wait_for_dialog_close(term, "Dropbox Help")
             term.send(ESC)  # Clean editor returns to saved profiles without a prompt.
+            wait_for_dialog_close(term, "Edit Dropbox profile")
             term.wait_for("Saved profiles")
             term.click(" Edit ")
             term.wait_for("Edit Dropbox profile")
@@ -122,10 +127,12 @@ def run(binary):
             term.click(" Back ")
             term.wait_for("Unsaved Profile Changes")
             term.send(ESC)
+            wait_for_dialog_close(term, "Unsaved Profile Changes")
             term.wait_for("Sandbox Dropbox draft")
             term.click(" Back ")
             term.wait_for("Unsaved Profile Changes")
             popup_action(term, " Discard ")
+            wait_for_dialog_close(term, "Unsaved Profile Changes")
             term.wait_for("Saved profiles")
             assert "draft" not in profiles.read_text()
 
@@ -139,9 +146,11 @@ def run(binary):
             term.click_at(closes[0])
             term.position("Delete Sandbox Dropbox?")
             term.click_at(closes[1])
+            wait_for_dialog_close(term, "Delete Sandbox Dropbox?")
             assert "scratch" in profiles.read_text()
             more(term, "Delete Profile")
             popup_action(term, " Delete Profile ")
+            wait_for_dialog_close(term, "Delete Sandbox Dropbox?")
             term.wait_for("Deleted profile: Sandbox Dropbox")
             saved = json.loads(profiles.read_text())
             assert saved["active_connection_id"] == "linked"
@@ -166,12 +175,14 @@ def run(binary):
 
                 term.send(ESC)
                 term.send(ESC)
+                wait_for_dialog_close(term, "╭Remote Connections")
                 open_from_project_menu(term, "Set/Change Connection...")
                 term.wait_for("Assign a profile to Example Project")
                 term.position("Currently linked: Project Profile")
                 assert not any("Set Default" in row or " More " in row for row in term.rows)
                 term.click("New FTPS")
                 term.click("Assign to Project")
+                wait_for_dialog_close(term, "╭Remote Connections")
                 term.wait_for("Assigned New FTPS to Example Project.")
                 assert json.loads(projects.read_text())["projects"][0]["remote_connection_id"] == created["id"]
 

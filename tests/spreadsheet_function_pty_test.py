@@ -4,7 +4,9 @@ from pathlib import Path
 import sys
 import tempfile
 
-from spreadsheet_pty_test import ESC, Terminal, read_xlsx, write_excel_style_fixture
+from spreadsheet_pty_test import (
+    ESC, Terminal, click_and_close, read_xlsx, wait_for_dialog_close, write_excel_style_fixture,
+)
 
 
 def open_function(term):
@@ -35,6 +37,7 @@ def run(binary):
             term.click("Date & Time")
             term.position(" DATE ")
             term.send(ESC)
+            wait_for_dialog_close(term, "Insert Function")
 
             term.send("text=")
             assert all("f(x)" not in row for row in term.rows), term.rows
@@ -53,6 +56,7 @@ def run(binary):
             term.click(" Pick cells ")
             term.position("Enter to use")
             term.send(ESC)
+            wait_for_dialog_close(term, "Enter to use")
             term.position("Number or range")
 
             # Tab moves from the argument field to its range picker.
@@ -61,8 +65,9 @@ def run(binary):
             term.drag((column, first_row), (column, first_row + 2))
             term.position("A1:A2")
             term.send("\r")
+            wait_for_dialog_close(term, "Enter to use")
             term.position("A1:A2")
-            term.click(" Insert ")
+            click_and_close(term, " Insert ", "Insert Function")
             term.position("=SUM(A1:A2)")
             term.send("\r")
             assert all("f(x)" not in row for row in term.rows), term.rows
@@ -72,7 +77,7 @@ def run(binary):
             term.send("round\r")
             term.position("Digits")
             term.send("1.25\t\t1")
-            term.click(" Cancel ")
+            click_and_close(term, " Cancel ", "Insert Function")
             term.position("=2*()")
 
             term.click("f(x)")
@@ -80,6 +85,7 @@ def run(binary):
             term.click(" Insert ")
             term.position("Enter one expression for Number.")
             term.send(ESC)
+            wait_for_dialog_close(term, "Insert Function")
             term.position("=2*()")
 
             term.click("f(x)")
@@ -87,12 +93,13 @@ def run(binary):
             term.click(" Insert ")
             term.position("Check the number of arguments in the formula.")
             term.send(ESC)
+            wait_for_dialog_close(term, "Insert Function")
             term.position("=2*()")
 
             term.click("f(x)")
             term.send("abs\r")
             term.send("-5")
-            term.click(" Insert ")
+            click_and_close(term, " Insert ", "Insert Function")
             term.position("=2*(ABS(-5))")
             term.send("\r")
             term.send("\x13")
@@ -112,13 +119,14 @@ def run(binary):
             open_function(term)
             assert term.position(" ABS ")[1] < term.position(" SUM ")[1], term.rows
             term.send(ESC)
+            wait_for_dialog_close(term, "Insert Function")
             term.click_at((column, first_row + 4))
             term.position("=SUM(A1:A2)")
             term.send((ESC + "[B") * 2)
             open_function(term)
             term.send("max\r9")
             term.position("Returns the largest number.")
-            term.click(" Insert ")
+            click_and_close(term, " Insert ", "Insert Function")
             term.send("\r")
 
         assert json.loads(config.read_text())["recent_sheet_functions"] == ["MAX", *recent[:-1]]

@@ -4,7 +4,10 @@ from pathlib import Path
 import sys
 import tempfile
 
-from spreadsheet_pty_test import ESC, Terminal, choose_cell_action, choose_file, terminal_clipboard_reply, write_excel_style_fixture
+from spreadsheet_pty_test import (
+    ESC, Terminal, choose_cell_action, choose_file, click_and_close, terminal_clipboard_reply,
+    wait_for_dialog_close, write_excel_style_fixture,
+)
 from spreadsheet_recalculation_pty_test import F9, select_cell, select_sheet, write_manual_workbook
 
 
@@ -157,9 +160,11 @@ def run(binary):
             ]
             for contents, diagnostic in cases:
                 invalid.write_bytes(contents)
-                choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", invalid.name)
+                choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", invalid.name,
+                            expect_close=False)
                 term.wait_for(f"Invalid CSV at {diagnostic}")
                 term.send(ESC)
+                wait_for_dialog_close(term, "Import CSV as Sheet")
 
         workbook = root / "manual.xlsx"
         write_manual_workbook(workbook)
@@ -174,12 +179,13 @@ def run(binary):
             open_export(term)
             term.position("Some formulas have stale or missing results.")
             term.send(ESC)
+            wait_for_dialog_close(term, "Export Sheet as CSV")
             assert not results.exists()
 
             open_export(term)
-            term.click("Continue")
+            click_and_close(term, "Continue", "Some formulas have stale or missing results.")
             term.wait_for("ResultsSheet.csv")
-            term.click(" Export CSV ")
+            click_and_close(term, " Export CSV ", "Export Sheet as CSV")
             term.wait_for("Exported ResultsSheet.csv")
             assert read_csv(results) == [["6", "7", "", "11"]]
             term.position("manual.xlsx * | XLSX")
@@ -189,7 +195,7 @@ def run(binary):
             select_sheet(term, "InputsSheet")
             open_export(term)
             term.wait_for("InputsSheet.csv")
-            term.click(" Export CSV ")
+            click_and_close(term, " Export CSV ", "Export Sheet as CSV")
             term.wait_for("Exported InputsSheet.csv")
             assert read_csv(inputs) == [["4"]]
             term.send(ESC)
@@ -201,10 +207,12 @@ def run(binary):
             term.click(" Export CSV ")
             term.wait_for("Replace ResultsSheet.csv?")
             term.send(ESC)
+            wait_for_dialog_close(term, "Replace ResultsSheet.csv?")
             assert read_csv(results) == [["6", "7", "", "11"]]
             term.click(" Export CSV ")
             term.wait_for("Replace ResultsSheet.csv?")
             term.send("\r")
+            wait_for_dialog_close(term, "Export Sheet as CSV")
             assert read_csv(results) == [["12", "13", "17", "11"]]
             assert workbook.read_bytes() == original
 
@@ -215,7 +223,7 @@ def run(binary):
             term.click("Sheet 4┊")
             open_export(term)
             term.wait_for("Sheet 4.csv")
-            term.click(" Export CSV ")
+            click_and_close(term, " Export CSV ", "Export Sheet as CSV")
             term.wait_for("Exported Sheet 4.csv")
         exported = (root / "Sheet 4.csv").read_bytes()
         rows = exported.splitlines()

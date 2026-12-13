@@ -8,7 +8,9 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from spreadsheet_pivot_pty_test import read_sheet, tag
-from spreadsheet_pty_test import ESC, LONG_SHEET_NAME, SHEET_NS, Terminal, write_excel_style_fixture
+from spreadsheet_pty_test import (
+    ESC, LONG_SHEET_NAME, SHEET_NS, Terminal, wait_for_dialog_close, write_excel_style_fixture,
+)
 
 
 F9 = ESC + "[20~"
@@ -72,6 +74,7 @@ def assert_shortcut_visible(term):
     term.send(F9)
     term.position("Captured F9")
     term.send(ESC)
+    wait_for_dialog_close(term, "Keyboard Shortcuts")
 
 
 def run(binary):

@@ -5,7 +5,7 @@ import tempfile
 from unittest.mock import patch
 
 import editor_context_menu_pty_test as terminal_fixture
-from editor_context_menu_pty_test import ESC, Terminal
+from editor_context_menu_pty_test import ESC, Terminal, wait_for_dialog_close
 
 
 F6 = ESC + "[17~"
@@ -58,7 +58,7 @@ def run(binary):
             term.send(F6)
             term.position("Confirm Delete")
             term.click_at(close_buttons[1])
-            assert all("Confirm Delete" not in row for row in term.rows), term.rows
+            wait_for_dialog_close(term, "Confirm Delete")
             assert item.exists()
 
             # Focus returns to the original pane and selection after cancellation.
@@ -67,17 +67,19 @@ def run(binary):
             term.wait_for(item.name)
             assert item.exists()
             term.send(ESC)
-            assert all("Confirm Delete" not in row for row in term.rows), term.rows
+            wait_for_dialog_close(term, "Confirm Delete")
             term.send(F8)
             term.wait_for("Confirm Delete")
             button_row = next(row for row in term.rows if "Delete" in row and "Cancel" in row)
             term.click_at((button_row.index("Delete") + 1, term.rows.index(button_row) + 1))
+            wait_for_dialog_close(term, "Confirm Delete")
             term.wait_for("Deleted item.")
             assert not item.exists()
 
             term.send(F7)
             term.wait_for("Directory name")
             term.send("\r")
+            wait_for_dialog_close(term, "Directory name")
             term.wait_for("Created directory.")
             assert (work / "New Folder").is_dir()
 
@@ -86,13 +88,16 @@ def run(binary):
             term.click("Last Error")
             term.wait_for("Copy Error")
             term.send(ESC)
+            wait_for_dialog_close(term, "Copy Error")
             term.position(" More ")
             term.send(ESC)
+            wait_for_dialog_close(term, "╭Remote Files")
             assert all(" More " not in row for row in term.rows), term.rows
 
             open_remote_files(term)
             term.click(document.name)
             term.click(" Open ")
+            wait_for_dialog_close(term, "╭Remote Files")
             term.wait_for("Remote Files test document")
             assert all("╭Remote Files" not in row for row in term.rows), term.rows
 

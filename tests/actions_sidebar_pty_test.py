@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from editor_context_menu_pty_test import Terminal
+from editor_context_menu_pty_test import Terminal, wait_for_dialog_close
 
 
 def run(binary):
@@ -31,11 +31,13 @@ def run(binary):
             term.position("Set Connection")
             term.position("Remote Files")
             term.click("Add Current")
+            wait_for_dialog_close(term, "Add Project")
             term.wait_for("Project:")
 
             term.click("Project:")
             term.wait_for("Add Project")
             term.send("\x1b")
+            wait_for_dialog_close(term, "Add Project")
 
             term.click("Actions")
             term.wait_for("Groups / Pages")

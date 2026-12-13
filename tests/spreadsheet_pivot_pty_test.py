@@ -8,7 +8,9 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from editor_context_menu_pty_test import ESC, Terminal
-from spreadsheet_pty_test import OFFICE_RELS, PACKAGE_RELS, SHEET_NS, read_xlsx, write_excel_style_fixture
+from spreadsheet_pty_test import (
+    OFFICE_RELS, PACKAGE_RELS, SHEET_NS, click_and_close, read_xlsx, write_excel_style_fixture,
+)
 
 
 def tag(name):
@@ -170,7 +172,7 @@ def main(binary):
             term.click("Add value")
             term.wait_for("Average of Sales")
             assert_footer(term, "The preview shows the first value.")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Pivot*┊")
             term.send("\x13")
             term.wait_for("Pivot┊")
@@ -207,7 +209,7 @@ def main(binary):
             assert_footer(term, "Choose a summary for the selected value")
             choose(term, "Value field", "Average of Sales")
             choose(term, "Summarize", "Max")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for(" 48 ")
             term.send("\x13")
             term.wait_for("Pivot┊")
@@ -239,20 +241,20 @@ def main(binary):
             term.click("Move down")
             term.click("Move up")
             term.click("Move down")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Pivot*┊")
             term.send("\x13")
             assert data_fields() == [("Average of Sales", "max"), ("Sum of Sales", "sum")]
 
             open_editor()
             term.click("Remove value")
-            term.click("Cancel")
+            click_and_close(term, "Cancel", "Pivot Table")
             term.send("\x13")
             assert data_fields() == [("Average of Sales", "max"), ("Sum of Sales", "sum")]
 
             open_editor()
             term.click("Remove value")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Pivot*┊")
             term.send("\x13")
             assert data_fields() == [("Sum of Sales", "sum")]
@@ -269,7 +271,7 @@ def main(binary):
             assert all("Move up" not in row and "Move down" not in row for row in term.rows)
             term.click("Remove value")
             assert all("Summarize" not in row for row in term.rows)
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Pivot*┊")
             term.send("\x13")
             assert data_fields() == []
@@ -279,7 +281,7 @@ def main(binary):
             term.wait_for("Edit Pivot Table")
             choose(term, "Source field", "Sales")
             term.click("Add value")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Pivot*┊")
             term.send("\x13")
             assert data_fields() == [("Sum of Sales", "sum")]
@@ -303,7 +305,7 @@ def run_conditions(binary):
             choose(term, "Edit        ", section)
 
         def apply_and_save(term):
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Pivot*┊")
             term.send("\x13")
             term.wait_for("Pivot┊")
@@ -369,7 +371,7 @@ def run_conditions(binary):
             edit_pivot(term, "Fields and filters")
             term.position("Sum of Sales")
             term.position("Descending")
-            term.click("Cancel")
+            click_and_close(term, "Cancel", "Pivot Table")
 
             edit_pivot(term, "Conditions")
             choose(term, "Filter rule", "Greater than")
@@ -448,7 +450,7 @@ def run_migration_and_protection(binary):
             x, y = term.wait_for("Cell")
             term.click_at((x + 13, y))
             term.send(ESC + "[F" + "\x7f\x7fA14")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Pivot Table")
             term.wait_for("Data*┊")
             term.send("\x13")
             term.wait_for("Data┊")

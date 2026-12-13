@@ -8,7 +8,7 @@ import tempfile
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from editor_context_menu_pty_test import ANSI, ESC, Terminal, mouse
+from editor_context_menu_pty_test import ANSI, ESC, Terminal, click_and_close, mouse, wait_for_dialog_close
 
 
 SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -225,7 +225,7 @@ def check_sheet_formats(path):
             assert border.find(tag(side)).find(tag("color")).get("indexed") == "65"
 
 
-def choose_file(term, action, dialog_title, filename):
+def choose_file(term, action, dialog_title, filename, *, expect_close=True):
     term.click("File")
     term.click_at(term.wait_for(action))
     term.wait_for(dialog_title)
@@ -233,6 +233,8 @@ def choose_file(term, action, dialog_title, filename):
         if "FILE" in row.split() and filename in row:
             term.click_at((row.index(filename) + 1, row_number))
             term.send("\r")
+            if expect_close:
+                wait_for_dialog_close(term, dialog_title)
             return
     raise AssertionError(f"Missing file in picker: {filename}\n" + "\n".join(term.rows))
 
@@ -244,6 +246,7 @@ def save_csv_as_xlsx(term, filename):
     xlsx_name = Path(filename).with_suffix(".xlsx").name
     term.send(ESC + "[F" + "\x7f" * len(filename) + xlsx_name)
     term.send("\r")
+    wait_for_dialog_close(term, "Save As")
     term.wait_for(f"{xlsx_name} | XLSX")
 
 
@@ -328,13 +331,13 @@ def run(binary):
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Use dotted gridlines"))
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             _, row = term.position("Bob, Jr.")
             assert "┊" in term.rows[row - 1] and "┄" in term.rows[row]
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Show vertical gridlines"))
-            output = term.click("Apply")
+            output = click_and_close(term, "Apply", "Spreadsheet View Settings")
             _, row = term.position("Bob, Jr.")
             assert row == bob_row and term.position(" B ")[0] == column_b
             glyph, fg, bg = grid_pixel(output, b"Bob, Jr.", 0, column_b - 1)
@@ -345,7 +348,7 @@ def run(binary):
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Show vertical gridlines"))
             term.click_at(term.wait_for("Show horizontal gridlines"))
-            output = term.click("Apply")
+            output = click_and_close(term, "Apply", "Spreadsheet View Settings")
             _, row = term.position("Bob, Jr.")
             assert row == bob_row and term.position("Alice")[1] == row + 2
             glyph, fg, bg = grid_pixel(output, b"Bob, Jr.", 0, column_b - 1)
@@ -355,7 +358,7 @@ def run(binary):
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Use dotted gridlines"))
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             _, row = term.position("Bob, Jr.")
             assert "│" in term.rows[row - 1][:-1] and "┊" not in term.rows[row - 1], term.rows
             assert "┼" not in term.rows[row], term.rows
@@ -373,15 +376,16 @@ def run(binary):
 
             term.click("Alice")
             term.send("draft")
-            choose_file(term, " Open... ", "Open File", table.name)
+            choose_file(term, " Open... ", "Open File", table.name, expect_close=False)
             term.wait_for("Save or close the open document")
             term.send(ESC)
+            wait_for_dialog_close(term, "Open File")
             term.wait_for("data.CSV * | CSV")
             x, y = term.position("data.CSV")
             close_x = term.rows[y - 1].index("┊×", x - 1) + 2
             term.click_at((close_x, y))
             term.wait_for("Save changes to data.CSV before closing?")
-            term.click("Don't Save")
+            click_and_close(term, "Don't Save", "Save changes to data.CSV")
             term.click("notes.txt")
             term.wait_for("xplain document")
             assert table.read_bytes() == source
@@ -529,7 +533,7 @@ def run(binary):
                           "Percentage", "Fraction", "Scientific", "Text", "Custom"):
                 term.position(" " + label)
             term.click(" Currency")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Format Cell")
             assert b"52;c;?" in choose_cell_action(term, cell_b, "Paste")
             terminal_clipboard_reply(term, "1234.50")
             term.wait_for("$1,234.50")
@@ -540,7 +544,7 @@ def run(binary):
             term.click(" Custom")
             term.click("Excel format code")
             term.send('"X"000')
-            term.click("Apply")
+            click_and_close(term, "Apply", "Format Cell")
             assert b"52;c;?" in choose_cell_action(term, cell_c, "Paste")
             terminal_clipboard_reply(term, "7")
             term.wait_for("X007")
@@ -624,10 +628,12 @@ def run_tabs(binary):
             choose_tab_action("É  ┊", "Delete Sheet...")
             term.wait_for('Delete "É" and all its cells?')
             term.send(ESC)
+            wait_for_dialog_close(term, "and all its cells?")
             term.position("É  ┊")
             choose_tab_action("É  ┊", "Delete Sheet...")
             term.wait_for('Delete "É" and all its cells?')
             term.send(f"{ESC}[C\r")
+            wait_for_dialog_close(term, "and all its cells?")
             assert all("É  ┊" not in row for row in term.rows), term.rows
             term.send("\x13")
             saved = read_xlsx(source)
@@ -674,6 +680,7 @@ def run_edit_conflict(binary):
             term.click_at(term.wait_for("View Layout..."))
             term.click_at(term.wait_for("Two columns"))
             term.send(ESC)
+            wait_for_dialog_close(term, "Two columns")
             term.send(f"{ESC}[1;3C")
             term.click("conflict.xlsx")
             term.wait_for("● 2: conflict.xlsx")
@@ -759,7 +766,7 @@ def run_view_settings(binary):
             term.click_at((width_x + 23, width_y))
             term.send("\x7f19")
             term.click("Show formulas in cells")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             assert term.position(" B ")[0] - term.position(" A ")[0] == 19, term.rows
             assert term.position("=21*2")[1] == result_row, term.rows
 
@@ -774,29 +781,30 @@ def run_view_settings(binary):
 
             open_settings()
             term.click("Show row headers")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             assert term.position(" A ")[0] == ax - 6, term.rows
             open_settings()
             term.click("Show column headers")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             assert all(" A " not in row for row in term.rows), term.rows
             formula = term.position("=21*2")
             assert formula[1] == result_row - 1, term.rows
             choose_cell_action(term, formula, "Format Cell...")
             term.wait_for("Format Cell")
             term.send(ESC)
+            wait_for_dialog_close(term, "Format Cell")
             term.position("D2 │")
 
             open_settings()
             term.click("Reset")
-            term.click("Cancel")
+            click_and_close(term, "Cancel", "Spreadsheet View Settings")
             term.position("=21*2")
             assert all(" A " not in row for row in term.rows), term.rows
 
             open_settings()
             term.click("Reset")
             term.position("From sheet")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             assert term.position(" A ")[0] == ax, term.rows
             assert term.position(" B ")[0] - ax == original_width, term.rows
             assert term.position(" 42 ")[1] == result_row, term.rows
@@ -834,6 +842,7 @@ def run_find_and_rename(binary):
             term.click("Next")
             term.wait_for("XFD500 │")
             term.send(ESC)
+            wait_for_dialog_close(term, "Current sheet")
 
             term.click("Input┊")
             ax, header_y = term.position(" A ")
@@ -843,16 +852,17 @@ def run_find_and_rename(binary):
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Show formulas in cells"))
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
             term.send("\x06")
             term.send("\x01")
             term.send("Q!A1")
             term.wait_for("1 match")
             term.send(ESC)
+            wait_for_dialog_close(term, "Current sheet")
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Reset"))
-            term.click("Apply")
+            click_and_close(term, "Apply", "Spreadsheet View Settings")
 
             ex, header_y = term.position(" E ")
             term.click_at((ex + 1, header_y + 2))
@@ -876,6 +886,7 @@ def run_find_and_rename(binary):
             term.send(f"{ESC}[F" + "\x7f" * len("Input") + "Bad/Name\r")
             term.wait_for("This name is reserved or contains")
             term.send(f"{ESC}[F" + "\x7f" * len("Bad/Name") + "Résumé 2026\r")
+            wait_for_dialog_close(term, "Rename Sheet")
             term.wait_for("Résumé 2026*")
             term.position("0.125")
             saved = save_and_read(term, source)
@@ -909,11 +920,13 @@ def run_find_and_rename(binary):
             term.click_at(term.wait_for("Sheet 1┊"), button=2)
             term.click_at(term.wait_for(" Rename Sheet... "))
             term.send(f"{ESC}[F" + "\x7f" * len("Sheet 1") + "Table data\r")
+            wait_for_dialog_close(term, "Rename Sheet")
             term.wait_for("Table data*")
             term.send("\x13")
             term.wait_for("Save As")
             term.click_at(term.wait_for("table.xlsx"))
             term.send("\r")
+            wait_for_dialog_close(term, "Save As")
             term.wait_for("table.xlsx | XLSX")
             assert "Table data" in read_xlsx(root / "table.xlsx")
             assert csv_source.read_text(encoding="utf-8") == "Label,Amount\nSample,42\n"
@@ -980,7 +993,7 @@ def run_ranges(binary):
             choose_cell_action(term, a1, "Format Cell...")
             term.wait_for("Range A1:B2")
             term.click(" Currency")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Format Cell")
             choose_cell_action(term, a1, "Lock Range")
             term.position("A1:B2 [Locked]")
             term.click_at(a1)
@@ -1175,7 +1188,8 @@ def run_formula_copy(binary):
 
             def axis_action(point, label):
                 term.click_at(point, button=2)
-                return term.click_at(term.wait_for(f" {label} "))
+                output = term.click_at(term.wait_for(f" {label} "))
+                return output + wait_for_dialog_close(term, label)
 
             term.wait_for("copy.xlsx | XLSX")
             write("B", 1, "=A1+1")
@@ -1273,11 +1287,13 @@ def run_merge(binary):
             choose_cell_action(term, b2, "Merge Cells")
             term.wait_for("Merging keeps the upper-left")
             term.send("\r")
+            wait_for_dialog_close(term, "Merging keeps the upper-left")
             term.position("covered")
             term.position("A1:B2")
             choose_cell_action(term, a1, "Merge Cells")
             term.wait_for("Merging keeps the upper-left")
             term.send("\t\r")
+            wait_for_dialog_close(term, "Merging keeps the upper-left")
             assert "Wide value spans columns" in term.rows[a1[1] - 1]
             assert all("covered" not in row for row in term.rows)
             term.click_at((b2[0], a1[1] + 1))
@@ -1368,10 +1384,12 @@ def run_fill(binary):
             term.drag(term.position("▪"), point("D", 5))
             term.wait_for("Replace 1 existing cell value?")
             term.send("\r")
+            wait_for_dialog_close(term, "Replace 1 existing cell value?")
             term.position(" old ")
             term.drag(term.position("▪"), point("D", 5))
             term.wait_for("Replace 1 existing cell value?")
             term.send("\t\r")
+            wait_for_dialog_close(term, "Replace 1 existing cell value?")
             term.position(" 20 ")
             term.drag(point("A", 6), point("B", 6))
             term.drag(term.position("▪"), point("D", 6))
@@ -1431,7 +1449,7 @@ def run_sort(binary):
             choose_cell_action(term, b2, "Format Cell...")
             term.wait_for("Range B2:B5")
             term.click(" Number")
-            term.click("Apply")
+            click_and_close(term, "Apply", "Format Cell")
 
             term.drag(c5, a2)
             term.position("A2:C5")
@@ -1458,7 +1476,7 @@ def run_sort(binary):
             term.click("Keep first row or column as headers")
             term.click("Add Level")
             term.send("B")
-            term.click("  Sort  ")
+            click_and_close(term, "  Sort  ", "Custom Sort")
             assert [label for _, label in records()] == ["Three", "Ten", "Two", "Blank"], term.rows
 
             command("Custom Sort...")
@@ -1469,10 +1487,13 @@ def run_sort(binary):
             term.click_at((x + 12, y))
             term.send(f"{ESC}[F\x7f2")
             term.click("Descending")
-            term.click("  Sort  ")
+            click_and_close(term, "  Sort  ", "Custom Sort")
             assert term.position("Record")[0] < term.position("Amount")[0], term.rows
             term.send("\x1a")
-            assert term.position("Amount")[0] < term.position("Record")[0], term.rows
+            term.wait_for_screen(
+                "original column order after undo",
+                lambda rows: any(0 <= row.find("Amount") < row.find("Record") for row in rows),
+            )
             save_csv_as_xlsx(term, "sort.csv")
 
         cells = read_xlsx(xlsx_path)["Sheet 1"]

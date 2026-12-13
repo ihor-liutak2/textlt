@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 import editor_context_menu_pty_test as terminal_driver
-from editor_context_menu_pty_test import Terminal
+from editor_context_menu_pty_test import Terminal, wait_for_dialog_close
 
 
 def prepare_actions_storage(root):
@@ -87,6 +87,7 @@ def run(binary):
             term.send(f"\x1b]52;c;{encoded}\x1b\\")
             term.wait_for("50")
             term.click("Save")
+            wait_for_dialog_close(term, "+ Variable")
             _, toolbar_y = term.wait_for("✓ Default")
             assert "Variables   ✓ Default   Staging" in term.rows[toolbar_y - 1], term.rows
             term.click("Staging")
@@ -99,9 +100,11 @@ def run(binary):
             term.click("Preview")
             term.wait_for("result=50")
             term.click("Back")
+            wait_for_dialog_close(term, "result=50")
             term.click("Insert Variable")
             term.click("@quantity@")
             term.send("\x13")
+            wait_for_dialog_close(term, "Insert Variable")
             term.wait_for("✓ Staging")
             assert saved_page()["items"][0]["tabs"][0]["content"] == "result=@total@@quantity@"
 
@@ -113,6 +116,7 @@ def run(binary):
             term.click("Inherit")
             term.wait_for("150")
             term.click("Cancel")
+            wait_for_dialog_close(term, "+ Variable")
             assert saved_page()["variables"] == settings
 
 
@@ -156,6 +160,7 @@ def run_functions(binary, compact=False):
             term.click("dd.mm.yyyy")
             term.wait_for('=TEXT(TODAY(),"dd.mm.yyyy")')
             term.click("Apply Formula")
+            wait_for_dialog_close(term, "Apply Formula")
             term.wait_for("Value or formula")
 
             open_function(term, "label")
@@ -177,6 +182,7 @@ def run_functions(binary, compact=False):
                 assert preview_x > input_x and preview_y == term.position("Condition")[1], term.rows
                 assert term.position("Result")[0] == preview_x, term.rows
             term.click("Apply Formula")
+            wait_for_dialog_close(term, "Apply Formula")
             term.wait_for("Value or formula")
 
             open_function(term, "report_date")
@@ -190,8 +196,10 @@ def run_functions(binary, compact=False):
             term.click("Apply Formula")
             term.wait_for("Enter Number.")
             term.send("\x1b")
+            wait_for_dialog_close(term, "Apply Formula")
             term.wait_for("Value or formula")
             term.send("\x13")
+            wait_for_dialog_close(term, "+ Variable")
             term.wait_for("✓ Staging")
 
         doc = json.loads(storage.read_text())
