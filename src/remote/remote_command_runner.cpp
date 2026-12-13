@@ -29,6 +29,7 @@
 namespace textlt {
 namespace {
 
+#ifndef _WIN32
 std::string JoinShellCommand(const std::vector<std::string>& args) {
     std::string command;
     for (const std::string& arg : args) {
@@ -44,9 +45,6 @@ int DecodeSystemExitCode(int result) {
     if (result == -1) {
         return -1;
     }
-#ifdef _WIN32
-    return result;
-#else
     if (WIFEXITED(result)) {
         return WEXITSTATUS(result);
     }
@@ -54,10 +52,56 @@ int DecodeSystemExitCode(int result) {
         return 128 + WTERMSIG(result);
     }
     return result;
-#endif
 }
+#endif
 
 #ifdef _WIN32
+std::wstring WindowsWide(const std::string& value) {
+    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(), -1, nullptr, 0);
+    if (!length) return {};
+    std::wstring wide(length, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(), -1, wide.data(), length);
+    wide.pop_back();
+    return wide;
+}
+
+std::string WindowsFailure(const std::string& operation, DWORD code) {
+    return operation + " (Windows error " + std::to_string(code) + "): " +
+        std::system_category().message(static_cast<int>(code));
+}
+
+// Search the process PATH and the system directory without implicitly
+// searching the current document directory for a bare executable name.
+std::wstring ResolveExecutable(const std::wstring& name, DWORD& error) {
+    std::wstring directories;
+    if (name.find_first_of(L"\\/:") == std::wstring::npos) {
+        directories.resize(GetEnvironmentVariableW(L"PATH", nullptr, 0));
+        DWORD count = GetEnvironmentVariableW(L"PATH", directories.data(),
+                                               static_cast<DWORD>(directories.size()));
+        directories.resize(count < directories.size() ? count : 0);
+        wchar_t system[MAX_PATH];
+        count = GetSystemDirectoryW(system, MAX_PATH);
+        if (count && count < MAX_PATH) {
+            if (!directories.empty()) directories += L';';
+            directories.append(system, count);
+        }
+        if (directories.empty()) {
+            error = ERROR_FILE_NOT_FOUND;
+            return {};
+        }
+    }
+    std::wstring path(32768, L'\0');
+    const DWORD length = SearchPathW(directories.empty() ? nullptr : directories.c_str(),
+                                     name.c_str(), L".exe", static_cast<DWORD>(path.size()),
+                                     path.data(), nullptr);
+    if (!length || length >= path.size()) {
+        error = length ? ERROR_FILENAME_EXCED_RANGE : GetLastError();
+        return {};
+    }
+    path.resize(length);
+    return path;
+}
+
 std::string WindowsQuoteArgument(const std::string& value) {
     if (value.empty()) {
         return "\"\"";
@@ -183,6 +227,9 @@ bool DrainPosixFd(
 RemoteCommandResult RemoteCommandRunner::Run(
     const std::vector<std::string>& args,
     const std::string& stdin_text) const {
+#ifdef _WIN32
+    return RunStreaming(args, stdin_text, nullptr, {});
+#else
     RemoteCommandResult result;
     if (args.empty()) {
         result.error = "No command specified.";
@@ -214,6 +261,7 @@ RemoteCommandResult RemoteCommandRunner::Run(
     std::filesystem::remove(stderr_path, remove_error);
     std::filesystem::remove(stdin_path, remove_error);
     return result;
+#endif
 }
 
 void RemoteCommandControl::Reset() {
@@ -309,6 +357,26 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
     bool timed_out_for_inactivity = false;
 
 #ifdef _WIN32
+    if (args.front().empty() || std::any_of(args.begin(), args.end(), [](const auto& arg) {
+            return arg.find('\0') != std::string::npos;
+        })) {
+        result.error = "Invalid command or argument.";
+        return result;
+    }
+    const auto name = WindowsWide(args.front());
+    auto command_line = WindowsWide(WindowsCommandLine(args));
+    if (name.empty() || command_line.empty()) {
+        result.error = "Cannot convert command arguments from UTF-8.";
+        return result;
+    }
+    DWORD code = ERROR_SUCCESS;
+    const auto executable = ResolveExecutable(name, code);
+    if (executable.empty()) {
+        result.executable_missing = code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND;
+        result.error = WindowsFailure("Cannot locate executable " + args.front(), code);
+        return result;
+    }
+
     SECURITY_ATTRIBUTES security{};
     security.nLength = sizeof(security);
     security.bInheritHandle = TRUE;
@@ -321,46 +389,47 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
     HANDLE stdin_write = nullptr;
     if (!CreatePipe(&stdout_read, &stdout_write, &security, 0) ||
         !CreatePipe(&stderr_read, &stderr_write, &security, 0) ||
-        !CreatePipe(&stdin_read, &stdin_write, &security, 0)) {
+        !CreatePipe(&stdin_read, &stdin_write, &security, 0) ||
+        !SetHandleInformation(stdout_read, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(stderr_read, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(stdin_write, HANDLE_FLAG_INHERIT, 0)) {
+        result.error = WindowsFailure("Cannot set up process pipes", GetLastError());
         CloseWindowsHandle(stdout_read);
         CloseWindowsHandle(stdout_write);
         CloseWindowsHandle(stderr_read);
         CloseWindowsHandle(stderr_write);
         CloseWindowsHandle(stdin_read);
         CloseWindowsHandle(stdin_write);
-        result.error = "Cannot create process pipes.";
         return result;
     }
-    SetHandleInformation(stdout_read, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(stderr_read, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(stdin_write, HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOA startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = stdin_read;
-    startup.hStdOutput = stdout_write;
-    startup.hStdError = stderr_write;
+    // Concurrent children must never inherit another request's pipes.
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = stdin_read;
+    startup.StartupInfo.hStdOutput = stdout_write;
+    startup.StartupInfo.hStdError = stderr_write;
+    HANDLE handles[] = {stdin_read, stdout_write, stderr_write};
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    std::vector<unsigned char> attributes(bytes);
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+    const bool initialized = bytes &&
+        InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &bytes);
     PROCESS_INFORMATION process{};
-    std::string command_line = WindowsCommandLine(args);
-    std::vector<char> mutable_command(command_line.begin(), command_line.end());
-    mutable_command.push_back('\0');
-
-    DWORD creation_flags = CREATE_NO_WINDOW;
+    DWORD creation_flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
     if (options.create_process_group) {
         creation_flags |= CREATE_NEW_PROCESS_GROUP;
     }
-    const BOOL created = CreateProcessA(
-        nullptr,
-        mutable_command.data(),
-        nullptr,
-        nullptr,
-        TRUE,
-        creation_flags,
-        nullptr,
-        nullptr,
-        &startup,
-        &process);
+    const bool configured = initialized && UpdateProcThreadAttribute(
+        startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        handles, sizeof(handles), nullptr, nullptr);
+    const bool created = configured && CreateProcessW(
+        executable.c_str(), command_line.data(), nullptr, nullptr, TRUE,
+        creation_flags, nullptr, nullptr, &startup.StartupInfo, &process);
+    const DWORD creation_error = GetLastError();
+    if (initialized) DeleteProcThreadAttributeList(startup.lpAttributeList);
     CloseHandle(stdin_read);
     CloseHandle(stdout_write);
     CloseHandle(stderr_write);
@@ -368,8 +437,8 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
         CloseHandle(stdin_write);
         CloseHandle(stdout_read);
         CloseHandle(stderr_read);
-        result.error = "Cannot start command. Windows error " +
-            std::to_string(GetLastError()) + ".";
+        result.error = WindowsFailure(configured ? "Cannot start " + args.front()
+                                                 : "Cannot configure process handles", creation_error);
         return result;
     }
 
@@ -417,15 +486,21 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
             offset += written;
         }
     };
-    if (!stdin_text.empty()) {
-        write_input(stdin_text);
-    }
+    // Drain both output pipes while the child consumes large input.
+    std::thread writer;
     if (exchange) {
+        if (!stdin_text.empty()) write_input(stdin_text);
         on_stdout = [&](const std::string& chunk) { exchange(chunk, write_input); };
+    } else if (!stdin_text.empty()) {
+        writer = std::thread([&] {
+            write_input(stdin_text);
+            write_input({});
+        });
     } else {
         write_input({});
     }
 
+    DWORD wait_error = ERROR_SUCCESS;
     bool stop_started = false;
     auto stop_sent_at = std::chrono::steady_clock::time_point{};
     while (true) {
@@ -466,15 +541,24 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
             }
         }
         const DWORD wait = WaitForSingleObject(process.hProcess, 40);
-        if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED) {
+        if (wait == WAIT_OBJECT_0) break;
+        if (wait == WAIT_FAILED) {
+            wait_error = GetLastError();
+            TerminateProcess(process.hProcess, 1);
             break;
         }
     }
     DrainWindowsPipe(stdout_read, result.output, on_stdout);
     DrainWindowsPipe(stderr_read, result.error, {});
+    if (writer.joinable()) writer.join();
     write_input({});
     DWORD exit_code = static_cast<DWORD>(-1);
-    GetExitCodeProcess(process.hProcess, &exit_code);
+    if (wait_error) {
+        result.error = WindowsFailure("Cannot wait for process", wait_error);
+    } else if (!GetExitCodeProcess(process.hProcess, &exit_code)) {
+        result.error = WindowsFailure("Cannot read process exit code", GetLastError());
+        exit_code = static_cast<DWORD>(-1);
+    }
     if (control) {
         if (control->StopRequested() && !result.timed_out) {
             result.cancelled = true;
@@ -547,6 +631,7 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
         }
         argv.push_back(nullptr);
         execvp(argv[0], argv.data());
+        const int failure = errno == ENOENT || errno == ENOTDIR ? 127 : 126;
         constexpr char message[] = "Cannot execute command.\n";
         size_t offset = 0;
         while (offset < sizeof(message) - 1) {
@@ -563,7 +648,7 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
             }
             break;
         }
-        _exit(127);
+        _exit(failure);
     }
 
     if (options.create_process_group) {
@@ -704,6 +789,7 @@ RemoteCommandResult RemoteCommandRunner::RunStreaming(
     }
     result.exit_code = result.timed_out ? 124 :
         (result.cancelled ? 130 : DecodeSystemExitCode(wait_status));
+    result.executable_missing = result.exit_code == 127 && result.error == "Cannot execute command.\n";
     if (result.timed_out) {
         const int seconds = timed_out_for_inactivity
             ? options.idle_timeout_seconds

@@ -151,13 +151,13 @@ std::string BuildCurlConfig(
     }
 
     if (body_file_path) {
-        config << "data-binary = " << CurlConfigQuote("@" + body_file_path->string()) << "\n";
+        config << "data-binary = " << CurlConfigQuote("@" + body_file_path->u8string()) << "\n";
     } else if (upload_file_path) {
-        config << "data-binary = " << CurlConfigQuote("@" + upload_file_path->string()) << "\n";
+        config << "data-binary = " << CurlConfigQuote("@" + upload_file_path->u8string()) << "\n";
     }
 
     if (output_path) {
-        config << "output = " << CurlConfigQuote(output_path->string()) << "\n";
+        config << "output = " << CurlConfigQuote(output_path->u8string()) << "\n";
     }
 
     config << "write-out = " << CurlConfigQuote(std::string("\\n") + kHttpStatusMarker + "%{http_code}\\n") << "\n";
@@ -190,6 +190,8 @@ long ExtractHttpStatus(std::string& output) {
     }
     std::size_t remove_end = status_end;
     if (remove_end < output.size() && output[remove_end] == '\r') {
+        // A text-mode Windows stdout translates both trailer newlines to CRLF.
+        if (remove_start > 0 && output[remove_start - 1] == '\r') --remove_start;
         ++remove_end;
     }
     if (remove_end < output.size() && output[remove_end] == '\n') {
@@ -197,20 +199,6 @@ long ExtractHttpStatus(std::string& output) {
     }
     output.erase(remove_start, remove_end - remove_start);
     return status;
-}
-
-std::string JoinError(const RemoteCommandResult& command_result) {
-    std::string error;
-    if (!command_result.error.empty()) {
-        error += command_result.error;
-    }
-    if (!command_result.output.empty()) {
-        if (!error.empty()) {
-            error += "\n";
-        }
-        error += command_result.output;
-    }
-    return error;
 }
 
 } // namespace
@@ -289,12 +277,6 @@ RemoteHttpResponse RemoteHttpClient::RunCurl(
     RemoteCommandControl* command_control,
     bool follow_redirects) const {
     RemoteHttpResponse response;
-    std::string executable_error;
-    if (!CheckCurlExecutable(executable_error)) {
-        response.error = executable_error;
-        return response;
-    }
-
     std::error_code fs_error;
     if (output_path) {
         const std::filesystem::path parent = output_path->parent_path();
@@ -307,7 +289,7 @@ RemoteHttpResponse RemoteHttpClient::RunCurl(
         }
     }
     if (upload_file_path && !std::filesystem::exists(*upload_file_path, fs_error)) {
-        response.error = "Cannot read upload file: " + upload_file_path->string();
+        response.error = "Cannot read upload file: " + upload_file_path->u8string();
         return response;
     }
 
@@ -360,14 +342,11 @@ RemoteHttpResponse RemoteHttpClient::RunCurl(
 
     const bool streaming = static_cast<bool>(on_body_chunk);
     RemoteCommandRunner runner;
-    RemoteCommandResult command_result = cancel_requested || streaming || !follow_redirects
-        ? runner.RunStreaming(
-              {"curl", "--disable", "--config", "-"}, config, cancel_requested, std::move(on_body_chunk),
-              streaming
-                  ? RemoteCommandOptions{0, 300, true, timeout_seconds}
+    RemoteCommandResult command_result = runner.RunStreaming(
+        {"curl", "--disable", "--config", "-"}, config, cancel_requested, std::move(on_body_chunk),
+        streaming ? RemoteCommandOptions{0, 300, true, timeout_seconds}
                   : RemoteCommandOptions{timeout_seconds, 300, true, 0},
-              command_control)
-        : runner.Run({"curl", "--config", "-"}, config);
+        command_control);
     response.body = command_result.output;
     response.status_code = ExtractHttpStatus(response.body);
 
@@ -378,15 +357,17 @@ RemoteHttpResponse RemoteHttpClient::RunCurl(
 
     response.ok = command_result.exit_code == 0 && response.status_code >= 200 && response.status_code < 300;
     if (!response.ok) {
-        response.error = StripCurlProgressBars(command_result.error);
-        if (response.error.empty() && command_result.exit_code != 0) {
-            response.error = "curl exited with code " + std::to_string(command_result.exit_code) + ".";
+        if (command_result.exit_code != 0) {
+            response.error = CurlError(command_result);
+        } else if (response.status_code == 0) {
+            response.error = "curl returned no HTTP status.";
+        } else {
+            response.http_error = true;
+            response.error = "HTTP " + std::to_string(response.status_code);
         }
-        if (output_path) {
+        if (output_path && command_result.exit_code >= 0 && !command_result.executable_missing &&
+            command_result.exit_code != 126) {
             std::filesystem::remove(*output_path, fs_error);
-        }
-        if (response.error.empty() && response.status_code == 0) {
-            response.error = JoinError(command_result);
         }
     }
 
@@ -409,22 +390,37 @@ std::string RemoteHttpClient::UrlEncode(const std::string& value) {
     return encoded.str();
 }
 
+std::string RemoteHttpClient::CurlError(const RemoteCommandResult& result) {
+    if (result.exit_code == 0) return {};
+    const std::string detail = StripCurlProgressBars(result.error);
+    if (result.executable_missing) {
+#ifdef _WIN32
+        return detail + "\nAdd curl.exe to PATH or run textlt-install-runtime-deps.ps1 in PowerShell.";
+#elif defined(__APPLE__)
+        return "Cannot find curl. Check /usr/bin/curl or install curl with Homebrew (brew install curl).";
+#elif defined(__linux__)
+        return "Cannot find curl. Run textlt-install-runtime-deps.sh or, on Debian/Ubuntu, sudo apt install curl.";
+#else
+        return "Cannot find curl. Install curl and add it to PATH.";
+#endif
+    }
+    if (result.cancelled || result.timed_out || result.exit_code == -1) return detail;
+    std::string category = "curl failed";
+    switch (result.exit_code) {
+        case 5: case 6: case 7: case 18: case 28: case 35: case 52:
+        case 55: case 56: case 60: case 92:
+            category = "Network or TLS error";
+            break;
+    }
+    return category + " (curl exit " + std::to_string(result.exit_code) + ")" +
+        (detail.empty() ? "." : ": " + detail);
+}
+
 bool RemoteHttpClient::CheckCurlExecutable(std::string& error) {
-    RemoteCommandRunner runner;
-    const RemoteCommandResult result = runner.Run({"curl", "--version"});
-    if (result.exit_code == 0) {
-        error.clear();
-        return true;
-    }
-    error = "The external curl executable was not found or cannot be started.\n"
-            "Install it with the packaged helper:\n"
-            "  textlt-install-runtime-deps.sh\n"
-            "or on Debian/Ubuntu/MX Linux with:\n"
-            "  sudo apt install curl";
-    if (!result.error.empty()) {
-        error += "\n" + result.error;
-    }
-    return false;
+    const auto result = RemoteCommandRunner{}.RunStreaming(
+        {"curl", "--disable", "--version"}, {}, nullptr, {}, {5});
+    error = CurlError(result);
+    return result.exit_code == 0;
 }
 
 } // namespace textlt

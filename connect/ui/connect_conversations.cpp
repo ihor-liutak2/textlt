@@ -327,10 +327,20 @@ Element ConnectWorkspace::RenderInbox(int width) {
         };
         return order(left.key) > order(right.key);
     });
+    // Keep the highest-priority conversation's provider first in each remaining group.
+    for (auto first = inbox_rows_.begin(); first != inbox_rows_.end();) {
+        first = std::stable_partition(first + 1, inbox_rows_.end(), [&](const PeerRow& row) {
+            return row.key.first == first->key.first;
+        });
+    }
     inbox_index_ = std::clamp(inbox_index_, 0, std::max(0, static_cast<int>(inbox_rows_.size()) - 1));
     Elements rows;
     for (std::size_t index = 0; index < inbox_rows_.size(); ++index) {
         auto& row = inbox_rows_[index];
+        if (index > 0 && row.key.first != inbox_rows_[index - 1].key.first) {
+            rows.push_back(text(""));
+        }
+        row.content_row = static_cast<int>(rows.size());
         const auto& chat = conversations_.at(row.key);
         auto attention = ConversationAttention(chat);
         const int title_width = std::max(1, width - string_width(attention) - 3);
@@ -346,11 +356,12 @@ Element ConnectWorkspace::RenderInbox(int width) {
         }
         rows.push_back(entry | reflect(row.box));
     }
+    const int focus_row = inbox_rows_.empty() ? 0 : inbox_rows_[inbox_index_].content_row;
     if (rows.empty() && selected_) rows.push_back(text(" No recent conversations") | dim);
     return vbox({
         text(" Conversations") | bold | color(theme_.header),
         text(""),
-        vbox(std::move(rows)) | focusPosition(0, inbox_index_) | yframe | flex,
+        vbox(std::move(rows)) | focusPosition(0, focus_row) | yframe | flex,
         manage_button_->Render(),
     }) | size(WIDTH, EQUAL, width) | reflect(inbox_box_);
 }

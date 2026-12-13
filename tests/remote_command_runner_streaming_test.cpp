@@ -51,8 +51,13 @@ int main(int argc, char** argv) {
         {},
         nullptr,
         {});
+#ifdef _WIN32
+    if (!missing_command_result.executable_missing || missing_command_result.exit_code != -1 ||
+        missing_command_result.error.find("Windows error") == std::string::npos) return 1;
+#else
     assert(missing_command_result.exit_code == 127);
     assert(missing_command_result.error == "Cannot execute command.\n");
+#endif
 
     std::cerr << "Cancellation during output\n";
     std::atomic<bool> cancel_requested{false};

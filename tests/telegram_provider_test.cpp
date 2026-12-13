@@ -441,6 +441,13 @@ bool TestProvider(const std::filesystem::path& root) {
                test.bot.username == "fixture_bot",
                "getMe test connection")) return false;
     if (!Check(api->SentTexts().empty(), "getMe must not send messages")) return false;
+    api->QueueGetMeResponse({401, R"({"ok":false,"error_code":401,"description":"Unauthorized"})", {}});
+    const auto unauthorized_test = provider.TestConnection(token);
+    if (!Check(!unauthorized_test.success &&
+               unauthorized_test.error.find("API error 401") != std::string::npos &&
+               unauthorized_test.error.find("HTTP 401") != std::string::npos &&
+               unauthorized_test.error.find("Unauthorized") != std::string::npos,
+               "preserve HTTP status and API diagnostics")) return false;
     api->QueueGetMeResponse({0, {}, std::string("request failed for ") + token});
     const auto rejected_test = provider.TestConnection(token);
     if (!Check(!rejected_test.success &&

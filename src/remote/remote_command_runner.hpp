@@ -16,6 +16,7 @@ struct RemoteCommandResult {
     std::string error;
     bool cancelled = false;
     bool timed_out = false;
+    bool executable_missing = false;
 };
 
 struct RemoteCommandOptions {

@@ -9,12 +9,15 @@
 namespace textlt {
 
 class RemoteCommandControl;
+struct RemoteCommandResult;
 
 struct RemoteHttpResponse {
     bool ok = false;
     long status_code = 0;
     std::string body;
     std::string error;
+    // A completed non-2xx response can still contain a structured API error.
+    bool http_error = false;
 };
 
 class RemoteHttpClient {
@@ -65,6 +68,7 @@ public:
         int timeout_seconds = 0) const;
 
     static std::string UrlEncode(const std::string& value);
+    static std::string CurlError(const RemoteCommandResult& result);
     static bool CheckCurlExecutable(std::string& error);
 
 private:

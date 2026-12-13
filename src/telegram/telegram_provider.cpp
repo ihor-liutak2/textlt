@@ -38,7 +38,9 @@ ApiResult ParseResponse(const TelegramApiResponse& response) {
     const Json root = Json::parse(response.body, nullptr, false);
     if (!root.is_object()) {
         parsed.error = response.http_status == 0
-            ? "No response from Telegram." : "Telegram returned an invalid response.";
+            ? "No response from Telegram."
+            : "Telegram returned an invalid response (HTTP " +
+                std::to_string(response.http_status) + ").";
         return parsed;
     }
 
@@ -59,10 +61,10 @@ ApiResult ParseResponse(const TelegramApiResponse& response) {
         }
     }
     const auto description = root.find("description");
+    parsed.error = "Telegram API error " + std::to_string(parsed.error_code) +
+        " (HTTP " + std::to_string(response.http_status) + ")";
     if (description != root.end() && description->is_string()) {
-        parsed.error = description->get<std::string>();
-    } else {
-        parsed.error = "Telegram API request failed.";
+        parsed.error += " " + description->get<std::string>();
     }
     const auto parameters = root.find("parameters");
     if (parameters != root.end() && parameters->is_object()) {

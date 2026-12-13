@@ -1978,8 +1978,10 @@ Element ConnectWorkspace::RenderChat(int width) {
     if (chat->waiting_for_pin) {
         body.push_back(hbox({text("LocalSend PIN "), pin_input_->Render() | flex, retry_pin_->Render()}));
     }
-    if (CanSendFile() || chat->active_transfer) {
-        body.push_back(hbox({CanSendFile() ? send_file_->Render() : emptyElement(),
+    const bool can_send_file = CanSendFile();
+    if (can_send_file || chat->active_transfer) {
+        if (can_send_file) body.push_back(text(""));
+        body.push_back(hbox({can_send_file ? send_file_->Render() : emptyElement(),
             OffersTextFile() ? draft_file_->Render() : emptyElement(), filler(),
             chat->active_transfer ? cancel_transfer_->Render() : emptyElement()}));
     }

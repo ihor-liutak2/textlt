@@ -929,6 +929,7 @@ add_executable(textlt_remote_ftps_provider_test
   tests/remote_ftps_provider_test.cpp
   src/remote/remote_connection_config.cpp
   src/remote/remote_ftps_provider.cpp
+  src/remote/remote_http_client.cpp
   src/remote/remote_command_runner.cpp
 )
 

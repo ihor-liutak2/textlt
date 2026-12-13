@@ -65,7 +65,7 @@ public:
             "POST", "https://api.telegram.org/bot" + token + "/sendDocument",
             {"Accept: application/json", "Content-Type: multipart/form-data; boundary=" + boundary},
             body, 300, cancel_requested, {}, nullptr, false);
-        return {response.status_code, response.body, response.error};
+        return {response.status_code, response.body, response.http_error ? std::string{} : response.error};
     }
 
     TelegramApiResponse GetFile(
@@ -133,7 +133,7 @@ private:
         if (method == "POST") headers.push_back("Content-Type: application/json");
         const auto response = client_.RequestStreaming(
             method, url, headers, body, timeout_seconds, cancel_requested, {}, nullptr, false);
-        return {response.status_code, response.body, response.error};
+        return {response.status_code, response.body, response.http_error ? std::string{} : response.error};
     }
 
     textlt::RemoteHttpClient client_;

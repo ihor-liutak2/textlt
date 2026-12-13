@@ -1,4 +1,5 @@
 #include "remote/remote_ftps_provider.hpp"
+#include "remote/remote_http_client.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -101,14 +102,6 @@ bool WritePrivateFile(const std::filesystem::path& path, const std::string& text
 #endif
 }
 
-bool CommandAvailable(const std::string& executable) {
-#ifdef _WIN32
-    return std::system(("where " + executable + " > NUL 2> NUL").c_str()) == 0;
-#else
-    return std::system(("command -v " + executable + " >/dev/null 2>/dev/null").c_str()) == 0;
-#endif
-}
-
 bool ParseUnixListLine(const std::string& line, RemoteEntry& entry) {
     if (line.size() < 10 || (line[0] != 'd' && line[0] != '-' && line[0] != 'l')) {
         return false;
@@ -194,12 +187,7 @@ bool RemoteFtpsProvider::Connect(const RemoteConnectionConfig& config, std::stri
         error = "FTPS TLS mode must be explicit or implicit.";
         return false;
     }
-    if (!CommandAvailable("curl")) {
-        error = "Cannot find external curl executable. Install curl or add it to PATH.";
-        return false;
-    }
-    error.clear();
-    return true;
+    return RemoteHttpClient::CheckCurlExecutable(error);
 }
 
 bool RemoteFtpsProvider::TestConnection(std::string& output, std::string& error) {
@@ -349,12 +337,13 @@ bool RemoteFtpsProvider::RunCurl(
         error = "Cannot create protected temporary FTPS configuration.";
         return false;
     }
-    const RemoteCommandResult result = runner_.Run({"curl", "--config", config_path.string()});
+    const RemoteCommandResult result = runner_.RunStreaming(
+        {"curl", "--disable", "--config", config_path.u8string()}, {}, nullptr, {});
     std::error_code remove_error;
     std::filesystem::remove(config_path, remove_error);
     output = result.output;
     if (result.exit_code != 0) {
-        error = result.error.empty() ? "FTPS curl command failed." : Trim(result.error);
+        error = RemoteHttpClient::CurlError(result);
         return false;
     }
     error.clear();
