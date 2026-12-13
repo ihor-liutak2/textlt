@@ -34,6 +34,56 @@ bool IsLoopback(const std::string& address) {
 
 } // namespace
 
+std::vector<std::string> ConnectWorkspace::ListenAddresses() const {
+    return connect::NativeAddresses(connect::ActiveNetworkAddresses(), local_ipv4_, settings_.listen_ip);
+}
+
+void ConnectWorkspace::NetworkMessage(std::string line) {
+    {
+        std::lock_guard lock(diagnostics_mutex_);
+        if (!network_log_.empty() && network_log_.back() == line) return;
+        if (network_log_.size() >= 24) network_log_.pop_front();
+        network_log_.push_back(std::move(line));
+    }
+    redraw_();
+}
+
+std::vector<std::string> ConnectWorkspace::NativeDiagnostics() const {
+    std::vector<std::string> lines;
+    if (network_monitor_ && !native_running_) lines.push_back("Reconnecting…");
+    for (const auto& [key, chat] : conversations_) {
+        if (key.first != connect::kTextLTProviderId || !chat.configured) continue;
+        lines.push_back(chat.name + (!chat.online ? " · unavailable" :
+            chat.authenticated_capabilities.empty() ? " · discovered" : " · verified by TLS"));
+    }
+    std::lock_guard lock(diagnostics_mutex_);
+    if (!network_log_.empty()) lines.push_back(network_log_.back());
+    for (const auto& a : connect::ActiveNetworkAddresses()) {
+        lines.push_back(a.name + " #" + std::to_string(a.index) + " " + a.ip +
+                        (a.multicast ? " · multicast" : " · TCP only"));
+    }
+    if (!network_log_.empty()) lines.insert(lines.end(), network_log_.rbegin() + 1, network_log_.rend());
+    return lines;
+}
+
+std::unique_ptr<TextLTCheck> ConnectWorkspace::CheckTextLT() const {
+    const auto& config = native_running_ ? active_settings_ : settings_;
+    const auto addresses = ListenAddresses();
+    TextLTCheckInput input;
+    input.address = native_running_ ? ActiveNativeListenAddress() :
+        addresses.empty() ? std::string{} : addresses.front();
+    input.port = settings_.listen_port.empty() ? kDefaultNativePort : settings_.listen_port;
+    input.active_port = ActiveNativeListenPort();
+    input.paired = !config.peer_fingerprint.empty();
+    input.discovery = native_running_ && config.discovery;
+    input.reconnecting = native_requested_ && !native_running_;
+    const auto peer = conversations_.find({connect::kTextLTProviderId, config.peer_id});
+    input.verified = native_running_ && peer != conversations_.end() && peer->second.online &&
+                     !peer->second.authenticated_capabilities.empty();
+    input.details = NativeDiagnostics();
+    return std::make_unique<TextLTCheck>(std::move(input), redraw_);
+}
+
 void ConnectWorkspace::RefreshLocalIPv4() {
     local_ipv4_ = SelectLanIPv4(InspectLocalNetwork().local);
 }
@@ -97,7 +147,8 @@ bool ConnectWorkspace::UseLocalSendAddress(const std::string& address) {
 
 void ConnectWorkspace::LoadSettings() {
     RefreshLocalIPv4();
-    settings_.listen_ip = local_ipv4_;
+    // Empty means automatic. Persist only an explicitly selected interface.
+    settings_.listen_ip.clear();
     const auto path = localsend_identity_.parent_path() / "connect-settings.json";
     const auto stored = LoadJsonObject(path);
     for (const auto& [key, field] : kTextSettings) {
@@ -138,6 +189,11 @@ void ConnectWorkspace::LoadSettings() {
 bool ConnectWorkspace::SaveSettings() {
     auto stored = Json::object();
     for (const auto& [key, field] : kTextSettings) stored[key] = settings_.*field;
+    for (const auto* key : {"listen_ip", "discovery_ip", "peer_ip"}) {
+        const auto value = stored[key].get<std::string>();
+        if (value.find('%') != std::string::npos)
+            stored[key] = connect::PersistentAddress(value, connect::ActiveNetworkAddresses());
+    }
     stored["discovery"] = settings_.discovery;
     stored["auto_accept_peers"] = Json::array();
     for (const auto& peer : auto_accept_peers_) {

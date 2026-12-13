@@ -214,6 +214,7 @@ add_executable(textlt
   connect/ui/connect_settings.cpp
   connect/ui/connect_profiles.cpp
   connect/ui/network_diagnostics.cpp
+  connect/ui/textlt_diagnostics.cpp
   connect/ui/connect_structured.cpp
   connect/ui/download_destination.cpp
   src/app_connect.cpp
@@ -1302,6 +1303,10 @@ if(UNIX)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/connect_workspace_pty_test.py
         $<TARGET_FILE:textlt>)
     set_tests_properties(textlt_connect_workspace_pty_test PROPERTIES TIMEOUT 60)
+    add_test(NAME textlt_connect_clear_history_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/connect_clear_history_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_connect_clear_history_pty_test PROPERTIES TIMEOUT 60)
     add_test(NAME textlt_irc_settings_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/irc_settings_pty_test.py $<TARGET_FILE:textlt>)

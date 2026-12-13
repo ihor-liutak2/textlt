@@ -1,5 +1,7 @@
 # TextLT Connect Architecture
 
+See the [dual-stack implementation plan](connect-dual-stack-plan.md) (Ukrainian) for the implementation stages and release checks.
+
 The standalone library includes the TextLT, LocalSend and IRC providers.
 Telegram is an application-level adapter using the same provider contract.
 Baseline: TextLT `main` at
@@ -65,8 +67,8 @@ it when there is room again.
 Each provider keeps its own controls and settings. The native TextLT
 listener defaults to TCP `53327`; LocalSend defaults to TCP and UDP `53317`.
 TextLT generates a local identity on first use unless one is configured.
-Pairing saves the peer ID and certificate fingerprint exchanged in the
-pairing code. Notes and Actions use the same connection for snapshots. Workers
+Pairing saves the peer ID and certificate fingerprint after comparison on both
+devices or manual identity import. Notes and Actions use the same connection for snapshots. Workers
 enqueue provider events and request an FTXUI wake-up. The editor drains the
 queue on the UI thread, including while a different workspace is selected.
 The Connect workspace sends selected outcomes to the editor's notification
@@ -75,8 +77,8 @@ about notifications; discovery, progress, and routine chat receipts remain
 local to Connect.
 Stop joins the provider workers, and the editor also stops networking on exit.
 Connect Settings persists edits separately from session-only UI state. The
-editor detects and displays an active non-loopback IPv4 address for its
-initial listener setting.
+editor selects active IPv4 and IPv6 addresses on the preferred adapter
+when the listen address is blank.
 
 ### Telegram Bot API
 
@@ -238,8 +240,8 @@ result to decline an offer with an unknown type or unsupported version.
 
 Plain TCP is available for the existing development demo on `127.0.0.1`.
 A non-loopback listener or destination requires TLS credentials and a
-configured peer fingerprint. The provider binds to a specific numeric IPv4
-address. The shared peer API uses the opaque ID `manual-peer` for the configured
+configured peer fingerprint. The provider binds separate sockets to specific IPv4 and IPv6
+addresses. IPv6 listeners use v6_only. The shared peer API uses the opaque ID `manual-peer` for the configured
 manual destination. Authenticated incoming offers use the configured trusted
 discovery ID when available, and otherwise use `manual-peer`. Plain loopback offers
 carry ephemeral provider-scoped peer IDs. The provider advertises unversioned `connect.text` and, when TLS is configured, `connect.file`.
@@ -363,12 +365,59 @@ Transfer history and the import marker are scoped to the current editor
 session. Source workspace IDs, local paths, timestamps, and provenance
 are outside the wire schemas.
 
+### Nearby pairing
+
+The editor creates a short-lived `PairingSession` only while the user is in
+**Pair nearby**. It reuses discovery framing with magic `TLTP` and a temporary
+TCP listener. Ordinary discovery ignores these packets. The two peers exchange
+a bounded `TLTP1` hello containing ID, name, transfer port and public certificate
+fingerprint. These are untrusted candidates. The pairing socket uses mutual
+TLS 1.3 with temporary pins and never processes transfers.
+
+Each endpoint commits to a fresh 32-byte nonce with SHA-256 before revealing
+it. Commitments include the role, a TLS exporter and the ordered client and
+server hellos. Both peers derive six decimal digits from SHA-256 of the same
+binding and ordered nonces. Users compare the displays independently. Only
+local confirmation plus a remote confirmation over that TLS channel permits
+saving the profile. Each side writes its own profile independently. If the
+connection fails during confirmation, check the saved list on both sides.
+
+The local profile flag `nearby` selects discovery by trusted ID on activation.
+Imported JSON continues to select the manual address. Changing a saved
+certificate clears remembered auto-accept permission for that ID.
+
+### Address selection and recovery
+
+The standalone library exposes address enumeration and normalization in
+`textlt/connect/network.hpp`. POSIX uses getifaddrs and if_nametoindex.
+Windows uses GetAdaptersAddresses with the index for each address family.
+The editor uses its existing IPv4 route preference to choose an adapter,
+then includes the active addresses on that adapter. Explicit listener
+addresses stay pinned. WSL sees its guest interfaces. Host routing and
+multicast availability depend on the WSL configuration.
+
+Boost.Asio creates the TCP acceptors and UDP sockets. The existing
+nonblocking socket wrapper handles readiness, deadlines and OpenSSL BIO
+operations. Pairing, capability probes and outgoing transfers share
+`ConnectFirst`. It prefers the last TLS-verified address while available,
+then IPv6. It starts another TCP attempt after 250 ms or immediately on
+failure and closes the other sockets before authentication. A failed
+certificate check ends the attempt. A transfer is never replayed.
+
+The editor runs a `NetworkMonitor` with a two-second Asio timer while
+native networking is enabled. Changed snapshots and wall-clock gaps over
+six seconds trigger a refresh on the UI thread. The editor defers refresh
+during transfers and pending offers, joins the old workers and drains their
+events before binding new sockets. Retries back off to 30 seconds. Drafts
+and conversations remain in the workspace. Standalone hosts can subscribe
+to this monitor and restart their providers on their own owner thread.
+
 ### TextLT LAN discovery
 
-Discovery uses the existing platform sockets and adds no dependency. It joins
-IPv4 multicast group `239.255.76.84` on UDP port `47653` through one
-user-selected interface. Announcements use TTL 1. A browser can listen
-without TLS credentials. A provider advertises once per second only when
+Discovery uses IPv4 group `239.255.76.84` and transient IPv6 link-local
+group `ff12::544c:5401` on UDP port `47653`. TTL and hop limit are one.
+The receiving adapter supplies the zone for link-local sources.
+A discovery-only client can listen without TLS credentials. A provider advertises once per second only when
 discovery is enabled and its TLS listener is bound to the same interface.
 Stopping the provider closes the UDP socket and drops group membership.
 
@@ -384,9 +433,9 @@ the same unique peer ID across restarts.
 The provider ignores announcements carrying its own ID and malformed or
 unsupported discovery datagrams. It tracks up to 128 peer IDs. Identical
 announcements refresh presence without emitting another event. A change
-in endpoint, name, or text protocol version emits a peer update. Five
-seconds after the last announcement, the entry expires and emits an offline
-`Peer` event. Addresses and ports stay inside the provider.
+in an existing endpoint, name or text protocol version emits a peer update.
+Each ID can hold eight candidate addresses, each with a five-second lifetime.
+Only expiry of the last candidate emits an offline `Peer` event.
 
 Announcements are unauthenticated endpoint hints. They do not carry
 fingerprints or change trust settings. To send by a discovered peer ID,

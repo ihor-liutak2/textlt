@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "ftxui/component/component.hpp"
 
@@ -14,10 +15,12 @@ struct Theme;
 
 class TextLTConfigModal {
 public:
+    using ReadClipboard = std::function<void(std::function<void(std::optional<std::string>)>)>;
     void Configure(const Theme& theme, connect_ui::ConnectWorkspace& workspace,
-                   std::function<bool(const std::string&)> copy, std::function<void()> close);
+                   std::function<bool(const std::string&)> copy, ReadClipboard read, std::function<void()> close);
     void Open();
-    void Close() { open_ = false; }
+    void Close();
+    void Tick();
     bool IsOpen() const { return open_; }
     ftxui::Component View() const;
 

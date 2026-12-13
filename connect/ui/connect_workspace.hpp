@@ -14,9 +14,12 @@
 #include "ftxui/component/component_base.hpp"
 #include "ftxui/dom/elements.hpp"
 #include "network_diagnostics.hpp"
+#include "textlt_diagnostics.hpp"
 #include "notification_manager.hpp"
 #include "textlt/connect/localsend_provider.hpp"
 #include "textlt/connect/service.hpp"
+#include "textlt/connect/pairing.hpp"
+#include "textlt/connect/network.hpp"
 
 namespace textlt {
 
@@ -59,6 +62,7 @@ struct NativeConnectionProfile {
     std::string address;
     std::uint16_t port = 0;
     std::string fingerprint;
+    bool nearby = false;
 };
 
 class ConnectWorkspace : public ftxui::ComponentBase {
@@ -81,6 +85,8 @@ public:
 
     Settings& Configuration() { return settings_; }
     bool SaveSettings();
+    std::unique_ptr<connect::PairingSession> StartPairing();
+    connect::ProviderResult FinishPairing(const connect::PairingSession& session);
     NativeConnectionProfile NativeIdentity() const;
     connect::ProviderResult SaveNativeDeviceName(std::string_view name);
     connect::ProviderResult SaveNativePeerId(std::string_view peer_id);
@@ -89,9 +95,13 @@ public:
     connect::ProviderResult ExportNativeIdentity(std::string_view address, std::string_view port,
                                                   std::string& json) const;
     const std::vector<NativeConnectionProfile>& NativeConnections() const { return native_connections_; }
+    connect::ProviderResult PreviewNativeConnection(std::string_view json, NativeConnectionProfile& profile) const;
     connect::ProviderResult ImportNativeConnection(std::string_view json, std::size_t& index);
     connect::ProviderResult ActivateNativeConnection(std::size_t index);
     void RefreshLocalIPv4();
+    std::vector<std::string> NativeDiagnostics() const;
+    std::unique_ptr<TextLTCheck> CheckTextLT() const;
+    std::vector<std::string> ListenAddresses() const;
     void RefreshDiagnostics(bool test_localsend_ports = false);
     connect::ProviderResult TestLocalSendDiscovery();
     NetworkDiagnostics Diagnostics() const;
@@ -181,7 +191,7 @@ private:
     ftxui::Components WorkspaceControls() const;
     void ToggleSplit();
     void OpenTabMenu(const PeerKey& key, int x, int y);
-    void ExecuteTabCommand(const std::string& command);
+    void ConfirmClearHistory(const PeerKey& key, int x, int y);
     std::size_t AttentionCount() const;
     bool InboxOnly() const;
     bool NeedsConnectionAction();
@@ -191,6 +201,7 @@ private:
     connect::BrowserTheme BrowserTheme() const;
     void LoadSettings();
     void LoadNativeConnections();
+    connect::ProviderResult SaveProfile(NativeConnectionProfile profile, std::size_t& index);
     ftxui::Component FlatAction(std::string label, ButtonRole role, std::function<void()> action,
                                 std::function<bool()> enabled = {}) const;
     void StartNative();
@@ -241,7 +252,7 @@ private:
     void Handle(const connect::TransferEvent& transfer);
     void Handle(const connect::IncomingConnectionFailure& failure);
     void Handle(const connect::LocalSendConnectResult& result);
-    void ExecuteMessageCommand(const std::string& command);
+    void ExecuteMessageCommand(const std::string& command, std::size_t index);
     bool NavigatorEvent(ftxui::Event event);
     bool MessengerNavigatorEvent(ftxui::Event event);
     bool SetupPeerEvent(ftxui::Event event, const std::vector<PeerRow>& rows,
@@ -266,11 +277,13 @@ private:
     NotificationCallback notify_;
     std::function<void()> open_telegram_settings_;
     ContextMenuComponent message_menu_;
-    ContextMenuComponent tab_menu_;
-    std::optional<std::size_t> message_menu_index_;
-    std::optional<PeerKey> tab_menu_peer_;
     const std::filesystem::path localsend_identity_;
     std::string local_ipv4_;
+    std::unique_ptr<connect::NetworkMonitor> network_monitor_;
+    std::atomic<bool> network_changed_{false};
+    std::deque<std::string> network_log_;
+    void RefreshNativeNetwork();
+    void NetworkMessage(std::string line);
     Settings settings_;
     Settings active_settings_;
     std::vector<NativeConnectionProfile> native_connections_;
@@ -287,6 +300,7 @@ private:
     connect::IrcProvider* irc_provider_ = nullptr;
     std::vector<std::string> providers_;
     bool native_running_ = false;
+    bool native_requested_ = false;
     std::string native_browser_ip_;
     std::uint16_t native_browser_port_ = 0;
     mutable std::mutex browser_theme_mutex_;

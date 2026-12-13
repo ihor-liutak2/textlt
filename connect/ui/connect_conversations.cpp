@@ -126,29 +126,48 @@ void ConnectWorkspace::ToggleSplit() {
 
 void ConnectWorkspace::OpenTabMenu(const PeerKey& key, int x, int y) {
     CloseMessageMenu();
-    tab_menu_peer_ = key;
     const bool open = std::find(open_conversations_.begin(), open_conversations_.end(), key) !=
         open_conversations_.end();
-    tab_menu_.Open(x, y, {
+    message_menu_.Open(x, y, {
         {"open", "Open conversation"},
         {"split", "Open in Split", selected_ && selected_ != key && !IsServer(key) && !IsIrcServerSelected() &&
             Terminal::Size().dimx >= kConnectSplitMinWidth},
         {"close", "Close tab", open},
+        {"clear", "Clear all", !IsServer(key) && !conversations_.at(key).messages.empty()},
+    }, [this, key, x, y](const std::string& command) {
+        if (command == "close") {
+            CloseConversation(key);
+        } else if (command == "split" && selected_ && selected_ != key) {
+            split_peer_ = selected_;
+            active_on_right_ = true;
+            OpenConversation(key);
+        } else if (command == "open") {
+            OpenConversation(key);
+        } else if (command == "clear") {
+            ConfirmClearHistory(key, x, y);
+        }
     });
 }
 
-void ConnectWorkspace::ExecuteTabCommand(const std::string& command) {
-    const auto key = std::exchange(tab_menu_peer_, std::nullopt);
-    if (!key) return;
-    if (command == "close") {
-        CloseConversation(*key);
-    } else if (command == "split" && selected_ && selected_ != *key) {
-        split_peer_ = selected_;
-        active_on_right_ = true;
-        OpenConversation(*key);
-    } else if (command == "open") {
-        OpenConversation(*key);
-    }
+void ConnectWorkspace::ConfirmClearHistory(const PeerKey& key, int x, int y) {
+    const auto found = conversations_.find(key);
+    if (found == conversations_.end() || found->second.messages.empty() || preview_ || pending_share_) return;
+    const auto count = found->second.messages.size();
+    message_menu_.Open(x, y, {
+        {"title", "Clear local history for " + ConversationLabel(key, 30) + "?", false},
+        {"cancel", "Cancel"},
+        {"confirm", "Clear all messages"},
+    }, [this, key, count](const std::string& command) {
+        if (command != "confirm" || preview_ || pending_share_) return;
+        const auto current = conversations_.find(key);
+        if (current == conversations_.end()) return;
+        auto& chat = current->second;
+        // Keep messages received while the confirmation was open.
+        chat.messages.erase(chat.messages.begin(), chat.messages.begin() + std::min(count, chat.messages.size()));
+        chat.scroll = 0;
+        if (chat.messages.empty()) chat.unread = false;
+        Report(NotificationType::Success, "Local chat history cleared");
+    });
 }
 
 std::string ConnectWorkspace::ConversationLabel(const PeerKey& key, int width) const {

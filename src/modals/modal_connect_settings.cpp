@@ -703,7 +703,14 @@ private:
         }
         if (!notice_.empty()) body.push_back(paragraph(notice_));
         body.push_back(separator() | color(theme_.modal_border));
-        body.push_back(text("IPv4 addresses") | bold | color(theme_.modal_accent));
+        const auto native = workspace_.NativeDiagnostics();
+        if (!native.empty()) {
+            body.push_back(text("TextLT · IPv4 / IPv6") | bold | color(theme_.modal_accent));
+            for (std::size_t i = 0; i < std::min<std::size_t>(native.size(), 4); ++i)
+                body.push_back(text(native[i]) | xframe);
+            if (native.size() > 4) body.push_back(text("Copy diagnostics for the full report") | dim);
+        }
+        body.push_back(text("LocalSend IPv4 addresses") | bold | color(theme_.modal_accent));
         body.push_back(row ? diagnostic_menu_->Render() | vscroll_indicator | yframe | size(HEIGHT, LESS_THAN, 7)
                            : text("No usable IPv4 addresses found") | dim);
         if (row) body.push_back(paragraph(ExplainAddress(*row, network)));
@@ -772,6 +779,8 @@ private:
                        network.localsend_port_findings.end());
         if (!state.error.empty()) summary.push_back("LocalSend could not start. " + state.error);
         summary.push_back("");
+        const auto native = workspace_.NativeDiagnostics();
+        summary.insert(summary.end(), native.begin(), native.end());
         const auto native_port = workspace_.ActiveNativeListenPort();
         const auto configured_native = config.listen_port.empty() ? connect_ui::kDefaultNativePort : config.listen_port;
         summary.push_back("TextLT direct connections. Configured TCP port " + configured_native +

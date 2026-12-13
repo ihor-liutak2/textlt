@@ -14,10 +14,10 @@ provider capabilities, and implementation sequence.
 | `include/textlt/connect/service.hpp` | `ConnectService` registration and lookup for providers and structured handlers. |
 | `include/textlt/connect/provider.hpp` | `IConnectProvider` operations and the event callback contract. |
 | `include/textlt/connect/content_handler.hpp` | `ContentHandler` validation, preview, and import contract. |
-| `include/textlt/connect/textlt_provider.hpp` | TextLT provider factory, IPv4 endpoints, pinned TLS, and discovery options. |
+| `include/textlt/connect/textlt_provider.hpp` | TextLT provider factory, IPv4 and IPv6 endpoints, pinned TLS, and discovery options. |
 | `src/service.cpp` | Provider and structured handler registry implementation. |
 | `src/providers/localsend/` | LocalSend v2.2 multicast discovery and HTTPS transfers through Boost.Beast. |
-| `src/providers/textlt/` | TextLT provider, TCP sockets, mutual TLS, IPv4 multicast discovery, and the versioned text protocol. |
+| `src/providers/textlt/` | TextLT provider, TCP sockets, mutual TLS, dual-stack multicast discovery, and the versioned text protocol. |
 | `ui/` | Editor-only FTXUI workspace, conversations, draft state, and provider event delivery. |
 | `examples/textlt_loopback.cpp` | Standalone discovery, sender, and receiver demonstration. |
 
@@ -50,6 +50,12 @@ when you switch. Use **Open in Split** to see two threads and click a pane or
 tab to choose a recipient. With keyboard focus on the tab strip, use the
 Left and Right arrow keys to switch conversations.
 
+Right-click a message, chat tab or conversation in the list and choose
+**Clear all**. Check the conversation name, then choose **Clear all messages**
+to clear its local history. Drafts, downloaded files, other conversations
+and messages received during confirmation stay available. This action does
+not delete messages on other devices or servers.
+
 Use **Send** or Enter in the composer. **Accept** and **Decline** apply to
 the selected conversation's offer. **Manage connections** opens provider
 controls and diagnostics. **Refresh peers** sends a LocalSend discovery
@@ -60,41 +66,96 @@ TextLT configuration, LocalSend settings, or diagnostics.
 
 | Menu path | Settings |
 | --- | --- |
-| **Connect → TextLT Config…** | Copy this device's identity JSON, save JSON from other TextLT devices, and switch between saved connections. |
+| **Connect → TextLT Config…** | Name your device, pair nearby, exchange details or switch saved devices. |
+| **TextLT Config → Diagnostics** | Check TextLT receiving, nearby search and firewall rules on this computer. |
 | **Connect → LocalSend…** | Configure LocalSend discovery, peer address, alias, and interface. |
 | **TextLT Config → Network** | Configure the TextLT listener address and port and optionally enable LAN discovery. Set the listener port to `0` for sender-only or discovery-only use. Restart TextLT after changing these settings. |
 | **Connect → Diagnostics…** | Inspect assigned IPv4 and IPv6 addresses, default gateways, and LocalSend listener state. Select an address to copy it or configure LocalSend. |
 
-Open **New… → Pair a TextLT device** to see discovered TextLT apps under
-**Online apps**. Selecting one opens its conversation.
+### Pair two TextLT apps
+
+In **TextLT Config → Devices**, enter a recognizable **Device name** and
+choose **Save name**. Pairing or copying your details also saves an edited name.
+Renaming keeps your certificate and device ID. Nearby pairing requires no clipboard exchange.
+
+1. On both devices, open **New… → Pair a TextLT device → Pair nearby**.
+   Both must be on the same IPv4 or IPv6 LAN with multicast available. The search
+   lasts up to two minutes.
+2. On one device, choose the other device and press **Connect**.
+3. Compare all six digits on both screens. If they differ or you did not
+   expect the request, choose **Cancel**. If they match, choose **Codes match**
+   on both screens within 90 seconds.
+4. TextLT saves the peer, enables LAN discovery and opens the conversation.
+   To reconnect later, select the saved connection and press **Connect**.
+   Both apps must have TextLT running with the corresponding peer selected.
+
+Nearby profiles locate peers by ID and check the saved certificate on every
+transfer. A changed certificate requires pairing again. The active TextLT
+listener needs a nonzero TCP port. Pairing uses a temporary TCP port.
+For networks that block discovery or for older clients, use manual setup below.
+
+### Manual setup
 
 The native provider uses one configured peer fingerprint at a time. TextLT
 creates a persistent local identity on first use with a combined certificate
 and private key PEM. Existing manually configured identities are used as saved.
 
-To use the saved list, open **TextLT Config → Identity** on both devices and
-choose **Copy identity**. Each object includes version `1`, `name`, `peer_id`,
-`address`, `port`, `fingerprint`, and a matching `pairing_code`. The address and port fields can share
-a forwarded endpoint when the other device needs to reach a different address.
-Exchange the JSON directly and paste the other device's object into
-**TextLT Config → Connections**. Choose **Save connection**, select it in the
-left column and choose **Connect**. Switching restarts only the native TextLT
-provider. Saved connections are stored in `textlt-connections.json`.
-The **Identity** tab lets you save a new device name. TextLT keeps its certificate
-and peer ID across restarts. **Regenerate identity** creates a fresh certificate,
-fingerprint, and peer ID after confirmation. Copy the new JSON for your peers
-before reconnecting.
-The **Files** tab lets you edit the certificate and private-key PEM paths.
+On each device, open **TextLT Config → Devices** and choose **Copy my details**.
+Send the copied text privately to the other person. On the receiving device,
+copy the message and choose **Paste device details**. Verify the name and
+fingerprint with the sender before choosing **Save device**. Repeat in the
+other direction, then select the saved device and choose **Connect** on both
+screens. Switching restarts only the native TextLT provider. Saved connections
+are stored in `textlt-connections.json`.
+
+The copied text uses the existing version 1 identity JSON with `name`, `peer_id`,
+`address`, `port`, `fingerprint` and `pairing_code`. It excludes the private key.
+Use **Advanced** to share a forwarded address and port. **Regenerate identity**
+creates a fresh certificate, fingerprint and peer ID after confirmation. Pair
+again or exchange updated details afterward.
+Open **Advanced → Certificate files** to edit the certificate and private-key paths.
 **Save paths** checks that the files match. A running listener uses the saved
 paths the next time it starts.
 
-Choose **Start** under **New… → Pair a TextLT device** to look for nearby apps. To connect, first
-save the other app's identity JSON under **TextLT Config → Connections**, then
-choose **Connect** for that saved app.
+### Check a TextLT connection
+
+Open **TextLT Config → Diagnostics** on each device. Start with the suggested
+action, then choose **Check again**. **Copy report** includes network addresses,
+interface names, device names and recent TextLT events. Review it before sharing.
+
+The automatic checks are read-only. VM and WSL detection is best effort.
+A matching firewall rule may apply only to particular traffic. Missing permissions,
+other filters and the remote network can prevent a conclusive result.
+**Commands** offers checks and, where supported, optional setup and undo commands.
+Review each command before running it in the indicated terminal. TextLT only
+copies it. Only allow access on trusted networks. The fixed transfer and
+discovery ports do not cover the temporary pairing port.
+
+See [Ubuntu UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/),
+[Windows firewall rules](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule),
+[WSL networking](https://learn.microsoft.com/en-us/windows/wsl/networking)
+and [macOS firewall](https://support.apple.com/guide/security/firewall-security-in-macos-seca0e83763f/1/web/1).
+
+### Network settings
 
 TextLT network settings save in `connect-settings.json` beside the editor
-configuration. The Network tab shows the detected non-loopback IPv4 address
-and uses it as the initial listen address. Native Connect uses TCP port
+configuration. In **TextLT Config → Network**, leave the listen address
+blank for IPv4 and IPv6 on the preferred adapter. Enter a specific local
+address to limit listening to that address. For IPv6 link-local addresses,
+use the local interface name or index, for example `fe80::1234%7`. The
+number identifies an interface on this computer and can differ on the
+other device. The manual JSON address also accepts `[fe80::1234%7]:53327`.
+
+While TextLT runs, the editor checks for network changes and wake-up gaps.
+After a change, it refreshes the listeners and discovery when there are no
+pending offers or transfers. Keep the conversation open. If delivery was
+not confirmed, check with the recipient before sending again. The editor
+does not automatically resend content.
+
+**Connect → Diagnostics** shows local addresses and recent connection
+events. Use **Copy diagnostics** for more detail. Review addresses and
+device names before sharing the report. The browser receiver and LocalSend
+continue to use IPv4. Native Connect uses TCP port
 `53327` by default. Set the listen port to `0` to disable the native listener.
 LocalSend settings are under **Connect → LocalSend…**. Conversations and drafts
 stay in the current editor session.
@@ -331,13 +392,20 @@ out-of-band process before updating the configured pin. The `send-tls` and
 `receive-tls` commands also work on `127.0.0.1` with two separately generated
 certificates.
 
+## Test native networking
+
+From the editor build, run `ctest --test-dir build -R textlt_connect_ --output-on-failure`.
+The network tests require local sockets, IPv6 loopback and IPv4 multicast
+loopback. The address test also checks discovery expiry and simulated
+address changes without requiring a second computer.
+
 ## Discover and message a trusted LAN peer
 
 Use the certificate setup and out-of-band fingerprint verification above.
 Choose unique, persistent peer IDs for the devices. The commands below use
 `device-a` and `device-b`, with example LAN addresses `192.168.1.41` and
 `192.168.1.42`. Substitute each device's actual local interface address.
-Both devices must be on a link that carries IPv4 multicast. Where required,
+This example uses IPv4 multicast. For IPv6 use scoped local addresses on a link that carries IPv6 multicast. Where required,
 allow discovery traffic to UDP port `47653` and TCP traffic to Device B's
 listen port `47651`.
 

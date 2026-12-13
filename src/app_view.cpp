@@ -96,6 +96,7 @@ ftxui::Element TextltApp::Render() {
 
 
     connect_workspace_->DrainEvents();
+    if (textlt_config_modal_.IsOpen()) textlt_config_modal_.Tick();
     const bool connect_selected = workspace_mode_ == WorkspaceMode::Connect;
     const bool distraction_mode = layout_controller_.IsDistractionModeActive();
     if (!connect_selected) SyncFindPanelTarget();

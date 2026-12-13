@@ -25,10 +25,19 @@ bool ValidDeviceName(std::string_view name) {
     return name.find_first_not_of(' ') != std::string_view::npos && connect::IsValidTextLTDeviceName(name);
 }
 
-connect::ProviderResult ValidateProfile(NativeConnectionProfile& profile) {
+connect::ProviderResult ValidateProfile(NativeConnectionProfile& profile, bool saved = false) {
     if (!ValidDeviceName(profile.name)) return {false, "Enter a device name up to 96 bytes."};
-    if (!connect::IsValidTextLTAddress(profile.address) || !profile.port) {
-        return {false, "Enter a network IPv4 address and a TCP port between 1 and 65535."};
+    // A saved adapter name may be temporarily absent. Resolve it again on activation.
+    if (!saved || profile.address.find('%') == std::string::npos) {
+        auto endpoint = connect::ParseNetworkEndpoint(profile.address, profile.port);
+        if (!endpoint || !connect::IsValidTextLTAddress(endpoint->ip))
+            return {false, "Enter a LAN address and TCP port. Use %interface for link-local IPv6."};
+        profile.address = endpoint->ip;
+        if (profile.address.find('%') != std::string::npos)
+            profile.address = connect::PersistentAddress(endpoint->ip, connect::ActiveNetworkAddresses());
+        profile.port = endpoint->port;
+    } else if (!connect::IsValidTextLTAddress(profile.address.substr(0, profile.address.find('%')) + "%1")) {
+        return {false, "Invalid saved link-local address."};
     }
     const auto code = connect::MakeTextLTPairingCode(profile.peer_id, profile.fingerprint);
     const auto identity = code ? connect::ParseTextLTPairingCode(*code) : std::nullopt;
@@ -44,7 +53,7 @@ Json EncodeProfile(const NativeConnectionProfile& profile) {
             {"pairing_code", pairing_code.value_or("")}};
 }
 
-connect::ProviderResult DecodeProfile(const Json& json, NativeConnectionProfile& profile) {
+connect::ProviderResult DecodeProfile(const Json& json, NativeConnectionProfile& profile, bool saved = false) {
     if (!json.is_object()) return {false, "Paste a TextLT identity JSON object."};
     const auto version = json.find("version");
     if (version == json.end() || !version->is_number_integer() || *version != kConnectionVersion) {
@@ -60,7 +69,7 @@ connect::ProviderResult DecodeProfile(const Json& json, NativeConnectionProfile&
     }
     profile = {string_value("name"), string_value("peer_id"), string_value("address"),
                port->get<std::uint16_t>(), string_value("fingerprint")};
-    const auto validated = ValidateProfile(profile);
+    const auto validated = ValidateProfile(profile, saved);
     if (!validated.accepted) return validated;
     const auto pairing_code = json.find("pairing_code");
     if (pairing_code == json.end() || !pairing_code->is_string() ||
@@ -75,8 +84,9 @@ connect::ProviderResult DecodeProfile(const Json& json, NativeConnectionProfile&
 
 NativeConnectionProfile ConnectWorkspace::NativeIdentity() const {
     const auto& identity = native_running_ ? active_settings_ : settings_;
+    const auto addresses = ListenAddresses();
     return {settings_.display_name, identity.local_id,
-            identity.listen_ip.empty() ? local_ipv4_ : identity.listen_ip,
+            native_running_ ? ActiveNativeListenAddress() : addresses.empty() ? "" : addresses.front(),
             ParseConnectionPort(identity.listen_port),
             connect::TextLTCertificateFingerprint(identity.certificate).value_or("")};
 }
@@ -123,10 +133,10 @@ connect::ProviderResult ConnectWorkspace::SaveNativeIdentityPaths(std::string ce
     }
     const bool changed = *fingerprint != previous;
     if (native_running_) {
-        return {true, changed ? "PEM paths saved. Restart TextLT, then share the new JSON."
+        return {true, changed ? "PEM paths saved. Restart TextLT, then pair again."
                               : "PEM paths saved. Restart TextLT to use them."};
     }
-    return {true, changed ? "PEM paths saved. Share the new identity JSON." : "PEM paths saved."};
+    return {true, changed ? "PEM paths saved. Pair again or share your new details." : "PEM paths saved."};
 }
 
 connect::ProviderResult ConnectWorkspace::RegenerateNativeIdentity(std::string_view name) {
@@ -148,7 +158,7 @@ connect::ProviderResult ConnectWorkspace::RegenerateNativeIdentity(std::string_v
                 active_settings_ = {};
             }
             status_ = "TextLT identity regenerated.";
-            return {true, "Identity regenerated. Share the new JSON with your peers."};
+            return {true, "Identity regenerated. Pair again or share your new details."};
         }
     }
     settings_ = previous;
@@ -164,6 +174,9 @@ connect::ProviderResult ConnectWorkspace::ExportNativeIdentity(std::string_view 
     profile.port = ParseConnectionPort(port);
     const auto result = ValidateProfile(profile);
     if (!result.accepted) return result;
+    // Zone identifiers belong to the recipient's machine.
+    if (const auto zone = profile.address.find('%'); zone != std::string::npos)
+        profile.address.erase(zone);
     json = EncodeProfile(profile).dump(2);
     return {true, {}};
 }
@@ -188,31 +201,95 @@ void ConnectWorkspace::LoadNativeConnections() {
         connections == saved.end() || !connections->is_array()) return;
     for (const auto& item : *connections) {
         NativeConnectionProfile profile;
-        if (DecodeProfile(item, profile).accepted) native_connections_.push_back(std::move(profile));
+        if (DecodeProfile(item, profile, true).accepted) {
+            profile.nearby = item.contains("nearby") && item["nearby"] == true;
+            native_connections_.push_back(std::move(profile));
+        }
     }
 }
 
-connect::ProviderResult ConnectWorkspace::ImportNativeConnection(std::string_view json, std::size_t& index) {
-    if (json.size() > kMaxConnectionJson) return {false, "The identity JSON is too large."};
+connect::ProviderResult ConnectWorkspace::PreviewNativeConnection(std::string_view json,
+                                                                  NativeConnectionProfile& profile) const {
+    if (json.size() > kMaxConnectionJson) return {false, "The copied details are too long."};
     auto value = Json::parse(json.begin(), json.end(), nullptr, false);
-    NativeConnectionProfile profile;
+    if (value.is_object() && value.contains("address") && value["address"].is_string()) {
+        const auto address = value["address"].get<std::string>();
+        if (!connect::NormalizeAddress(address) && connect::NormalizeAddress(address + "%1")) {
+            const auto selected = ListenAddresses();
+            for (const auto& ip : selected) {
+                if (const auto zone = ip.find('%'); zone != std::string::npos) {
+                    value["address"] = address + ip.substr(zone);
+                    break;
+                }
+            }
+        }
+    }
     const auto result = DecodeProfile(value, profile);
+    if (!result.accepted) return {false, "Ask the other person to use Copy my details, then paste again."};
+    if (profile.peer_id == settings_.local_id ||
+        profile.fingerprint == connect::TextLTCertificateFingerprint(settings_.certificate))
+        return {false, "These are your own details. Paste the other device’s details."};
+    return {true, {}};
+}
+
+connect::ProviderResult ConnectWorkspace::ImportNativeConnection(std::string_view json, std::size_t& index) {
+    NativeConnectionProfile profile;
+    const auto result = PreviewNativeConnection(json, profile);
     if (!result.accepted) return result;
+    return SaveProfile(std::move(profile), index);
+}
+
+std::unique_ptr<connect::PairingSession> ConnectWorkspace::StartPairing() {
+    RefreshLocalIPv4();
+    const auto addresses = ListenAddresses();
+    if (addresses.empty() || !connect::IsValidTextLTAddress(addresses.front())) return {};
+    connect::TextLTDiscoveryOptions options{addresses.front(), settings_.local_id, settings_.display_name};
+    options.additional_interfaces.assign(addresses.begin() + 1, addresses.end());
+    return std::make_unique<connect::PairingSession>(std::move(options),
+        ParseConnectionPort(settings_.listen_port), settings_.certificate, settings_.private_key, redraw_);
+}
+
+connect::ProviderResult ConnectWorkspace::FinishPairing(const connect::PairingSession& session) {
+    const auto state = session.Status();
+    if (state.stage != connect::PairingStatus::Stage::Complete) return {false, "Pairing incomplete."};
+    const auto& peer = state.peer;
+    NativeConnectionProfile profile{peer.name, peer.id, peer.address, peer.port, peer.fingerprint, true};
+    const auto valid = ValidateProfile(profile);
+    if (!valid.accepted) return valid;
+    std::size_t index = 0;
+    auto result = SaveProfile(std::move(profile), index);
+    if (!result.accepted) return result;
+    return ActivateNativeConnection(index);
+}
+
+connect::ProviderResult ConnectWorkspace::SaveProfile(NativeConnectionProfile profile, std::size_t& index) {
     const auto local_fingerprint = connect::TextLTCertificateFingerprint(settings_.certificate);
     if (profile.peer_id == settings_.local_id || profile.fingerprint == local_fingerprint) {
-        return {false, "Import the JSON copied from the other TextLT app."};
+        return {false, "Paste the details from the other device."};
     }
     auto connections = native_connections_;
     const auto existing = std::find_if(connections.begin(), connections.end(), [&](const auto& entry) {
         return entry.peer_id == profile.peer_id;
     });
     const bool added = existing == connections.end();
+    // A new certificate must not inherit permission to accept transfers.
+    if (!added && existing->fingerprint != profile.fingerprint) {
+        const PeerKey peer{connect::kTextLTProviderId, profile.peer_id};
+        if (auto_accept_peers_.erase(peer) && !SaveSettings()) {
+            auto_accept_peers_.insert(peer);
+            return {false, "Could not clear automatic acceptance for the old certificate."};
+        }
+    }
     const auto saved_index = static_cast<std::size_t>(existing - connections.begin());
     if (added) connections.push_back(std::move(profile));
     else *existing = std::move(profile);
 
     auto entries = Json::array();
-    for (const auto& entry : connections) entries.push_back(EncodeProfile(entry));
+    for (const auto& entry : connections) {
+        auto encoded = EncodeProfile(entry);
+        if (entry.nearby) encoded["nearby"] = true;
+        entries.push_back(std::move(encoded));
+    }
     if (!WriteJsonAtomically(localsend_identity_.parent_path() / kConnectionsFile,
                              {{"version", kConnectionVersion}, {"connections", std::move(entries)}}, true)) {
         return {false, "Could not save the TextLT connection list."};
@@ -225,6 +302,10 @@ connect::ProviderResult ConnectWorkspace::ImportNativeConnection(std::string_vie
 connect::ProviderResult ConnectWorkspace::ActivateNativeConnection(std::size_t index) {
     if (index >= native_connections_.size()) return {false, "Choose a saved connection first."};
     const auto& profile = native_connections_[index];
+    for (const auto& [key, chat] : conversations_) {
+        if (key.first == connect::kTextLTProviderId && chat.active_transfer)
+            return {false, "Wait for the active TextLT transfer before connecting."};
+    }
     const Settings previous = settings_;
     const Settings previous_active = active_settings_;
     const bool was_running = native_running_;
@@ -232,7 +313,13 @@ connect::ProviderResult ConnectWorkspace::ActivateNativeConnection(std::size_t i
         StopProvider(connect::kTextLTProviderId);
         native_running_ = false;
     }
-    settings_.peer_ip = profile.address;
+    if (profile.nearby) {
+        settings_.discovery = true;
+        settings_.discovery_ip.clear();
+        settings_.peer_ip.clear();
+    } else {
+        settings_.peer_ip = profile.address;
+    }
     settings_.peer_port = std::to_string(profile.port);
     settings_.peer_id = profile.peer_id;
     settings_.peer_fingerprint = profile.fingerprint;
@@ -241,7 +328,8 @@ connect::ProviderResult ConnectWorkspace::ActivateNativeConnection(std::size_t i
         const PeerKey peer{connect::kTextLTProviderId, profile.peer_id};
         Get({peer.first, peer.second}).name = profile.name;
         OpenConversation(peer, false);
-        status_ = "Connecting to " + profile.name + " at " + profile.address + ":" + std::to_string(profile.port);
+        status_ = "Connecting to " + profile.name;
+        if (!profile.nearby) status_ += " at " + profile.address + ":" + std::to_string(profile.port);
         return {true, status_};
     }
 

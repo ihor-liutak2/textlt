@@ -89,12 +89,14 @@ add_library(textlt_connect STATIC
   src/browser/server.cpp
   src/browser/websocket.cpp
   src/identity.cpp
+  src/network/network.cpp
   src/service.cpp
   src/providers/irc/irc_provider.cpp
   src/providers/irc/protocol.cpp
   src/providers/localsend/https.cpp
   src/providers/localsend/localsend_provider.cpp
   src/providers/textlt/discovery.cpp
+  src/providers/textlt/pairing.cpp
   src/providers/textlt/protocol.cpp
   src/providers/textlt/socket.cpp
   src/providers/textlt/tls.cpp
@@ -119,7 +121,7 @@ if(MSVC)
 endif()
 if(WIN32)
   target_compile_definitions(textlt_connect PRIVATE _WIN32_WINNT=0x0601)
-  target_link_libraries(textlt_connect PRIVATE ws2_32)
+  target_link_libraries(textlt_connect PRIVATE ws2_32 iphlpapi)
 endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -129,6 +131,18 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 if(CMAKE_PROJECT_NAME STREQUAL "textlt")
+  add_executable(textlt_connect_network_test ../tests/connect_network_test.cpp)
+  target_include_directories(textlt_connect_network_test PRIVATE src)
+  target_link_libraries(textlt_connect_network_test PRIVATE textlt::connect OpenSSL::SSL)
+  add_test(NAME textlt_connect_address_test COMMAND textlt_connect_network_test addresses)
+  add_test(NAME textlt_connect_network_test COMMAND textlt_connect_network_test)
+  set_tests_properties(textlt_connect_network_test PROPERTIES TIMEOUT 30)
+
+  add_executable(textlt_connect_pairing_test ../tests/connect_pairing_test.cpp)
+  target_link_libraries(textlt_connect_pairing_test PRIVATE textlt::connect)
+  add_test(NAME textlt_connect_pairing_test COMMAND textlt_connect_pairing_test)
+  set_tests_properties(textlt_connect_pairing_test PROPERTIES TIMEOUT 30)
+
   add_executable(textlt_irc_provider_test ../tests/irc_provider_test.cpp)
   target_include_directories(textlt_irc_provider_test PRIVATE src)
   target_link_libraries(textlt_irc_provider_test PRIVATE

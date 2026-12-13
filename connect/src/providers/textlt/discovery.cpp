@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <thread>
+#include <set>
+#include <system_error>
 #include <utility>
 
 namespace textlt::connect::detail {
 namespace {
 
+constexpr std::string_view kPairMagic = "TLTP";
 constexpr std::string_view kMagic = "TLTD";
 constexpr std::string_view kFileMagic = "TLTF";
 constexpr char kDiscoveryVersion = 1;
@@ -33,44 +36,159 @@ bool ValidDiscoveryName(std::string_view name) {
            });
 }
 
-Discovery::Discovery(const TextLTDiscoveryOptions& options, std::uint16_t listen_port)
-    : socket_(Socket::JoinMulticast(options.interface_ip)), local_id_(options.local_peer_id) {
+void ListenerSet::Bind(const std::vector<std::string>& ips, std::uint16_t port, const ReportNetwork& report) {
+    for (const auto& ip : ips) {
+        std::string reason;
+        try {
+            auto socket = Socket::Listen(ip, port, &reason);
+            if (!port) port = socket.LocalPort();
+            sockets_.push_back(std::move(socket));
+            addresses.push_back(ip);
+            if (report) report("TCP listening on " + ip + " port " + std::to_string(port));
+        } catch (IoError) {
+            if (report) report("TCP bind failed on " + ip + " port " + std::to_string(port) + reason);
+        }
+    }
+    if (sockets_.empty()) throw IoError::Connection;
+}
+
+Socket ListenerSet::Accept(std::string* source) const {
+    for (const auto& socket : sockets_) {
+        if (socket.Ready(false, 0)) return socket.Accept(source);
+    }
+    return {};
+}
+
+// Race only TCP. The winner alone enters TLS and the application protocol.
+Socket ConnectFirst(Candidates candidates, PeerEndpoint& selected, Deadline deadline,
+                    const std::atomic<bool>& stopping, const std::atomic<bool>& cancelled,
+                    const ReportNetwork& report) {
+    std::vector<std::pair<PeerEndpoint, Socket>> pending;
+    std::size_t next = 0;
+    Deadline launch{};
+    while (next < candidates.size() || !pending.empty()) {
+        if (stopping || cancelled) throw IoError::Cancelled;
+        if (Clock::now() >= deadline) throw IoError::Timeout;
+        if (next < candidates.size() && (pending.empty() || Clock::now() >= launch)) {
+            const auto& address = candidates[next++];
+            try {
+                auto socket = Socket::Open(address.ip);
+                if (socket.BeginConnect(address.ip, address.port)) {
+                    selected = address;
+                    return socket;
+                }
+                pending.emplace_back(address, std::move(socket));
+                launch = Clock::now() + std::chrono::milliseconds(250);
+            } catch (const std::system_error& error) {
+                if (report) report("TCP connect failed on " + address.ip + " (" +
+                    std::to_string(error.code().value()) + ") " + error.what());
+                continue;
+            } catch (IoError) {
+                if (report) report("TCP connect failed on " + address.ip);
+                continue;
+            }
+        }
+        for (auto it = pending.begin(); it != pending.end();) {
+            try {
+                if (!it->second.Ready(true, 0)) {
+                    ++it;
+                    continue;
+                }
+                it->second.FinishConnect();
+                selected = it->first;
+                return std::move(it->second);
+            } catch (const std::system_error& error) {
+                if (report) report("TCP connect failed on " + it->first.ip + " (" +
+                    std::to_string(error.code().value()) + ") " + error.what());
+                it = pending.erase(it);
+                launch = {};
+            } catch (IoError) {
+                if (report) report("TCP connect failed on " + it->first.ip);
+                it = pending.erase(it);
+                launch = {};
+            }
+        }
+        if (!pending.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    throw IoError::Connection;
+}
+
+Discovery::Discovery(const TextLTDiscoveryOptions& options, std::uint16_t listen_port, bool pairing,
+                     const ReportNetwork& report)
+    : directory_(options.local_peer_id, pairing, pairing && options.interface_ip == "127.0.0.1"), report_(report) {
+    const auto& local_id = options.local_peer_id;
+    const auto snapshot = ActiveNetworkAddresses();
+    std::set<unsigned> joined_v6;
+    auto addresses = options.additional_interfaces;
+    addresses.insert(addresses.begin(), options.interface_ip);
+    for (const auto& ip : addresses) {
+        std::string reason;
+        try {
+            unsigned index = 0;
+            if (ip.find(':') != std::string::npos) {
+                const auto normalized = NormalizeAddress(ip);
+                for (const auto& item : snapshot)
+                    if (item.ip == normalized) index = item.index;
+                if (joined_v6.count(index)) continue;
+            }
+            sockets_.push_back(Socket::JoinMulticast(ip, &reason));
+            interfaces_.push_back(ip);
+            if (index) joined_v6.insert(index);
+            if (report) report("Multicast joined on " + ip);
+        } catch (IoError) {
+            if (report) report("Multicast unavailable on " + ip + reason);
+        }
+    }
+    if (sockets_.empty()) throw IoError::Connection;
     if (listen_port != 0) {
-        announcement_ = kMagic;
+        announcement_ = pairing ? kPairMagic : kMagic;
         announcement_.push_back(kDiscoveryVersion);
         announcement_.push_back(static_cast<char>(kTextProtocolVersion));
         announcement_.push_back(static_cast<char>(listen_port >> 8));
         announcement_.push_back(static_cast<char>(listen_port));
-        announcement_.push_back(static_cast<char>(local_id_.size()));
+        announcement_.push_back(static_cast<char>(local_id.size()));
         announcement_.push_back(static_cast<char>(options.display_name.size()));
-        announcement_ += local_id_;
+        announcement_ += local_id;
         announcement_ += options.display_name;
+        if (pairing) return;
         file_announcement_ = announcement_;
         file_announcement_.replace(0, kMagic.size(), kFileMagic);
         file_announcement_[5] = static_cast<char>(kFileProtocolVersion);
     }
 }
 
-std::optional<PeerEndpoint> Discovery::FindCompatiblePeer(const std::string& id) const {
+Candidates PeerDirectory::FindCompatiblePeers(const std::string& id, Deadline now) const {
     std::lock_guard lock(mutex_);
-    const auto entry = peers_.find(id);
-    if (entry == peers_.end() || entry->second.expires <= Clock::now() ||
-        (entry->second.peer.protocol_version != kTextProtocolVersion &&
-         entry->second.peer.protocol_version != kFileProtocolVersion)) {
-        return std::nullopt;
+    Candidates result;
+    const auto found = peers_.find(id);
+    if (found == peers_.end()) return result;
+    for (const auto& entry : found->second) {
+        if (entry.expires > now && (entry.peer.protocol_version == kTextProtocolVersion ||
+            entry.peer.protocol_version == kFileProtocolVersion)) result.push_back(entry.endpoint);
     }
-    return entry->second.endpoint;
+    const auto rank = [&](const auto& e) {
+        return e.ip == preferred_ ? 0 : e.ip.find(':') != std::string::npos ? 1 : 2;
+    };
+    std::stable_sort(result.begin(), result.end(), [&](auto& a, auto& b) { return rank(a) < rank(b); });
+    if (result.size() > 2) {
+        const auto v6 = [](const auto& e) { return e.ip.find(':') != std::string::npos; };
+        auto alternate = std::find_if(result.begin() + 1, result.end(),
+            [&](const auto& e) { return v6(e) != v6(result.front()); });
+        if (alternate != result.end()) std::iter_swap(result.begin() + 1, alternate);
+    }
+    return result;
 }
 
-void Discovery::Receive(const ProviderEventSink& sink) {
-    char buffer[kHeaderSize + kMaxTransferId + kMaxName + 1];
-    std::string ip;
-    const int count = socket_.ReceiveAnnouncement(buffer, sizeof(buffer), ip);
-    const std::string_view bytes(buffer, static_cast<std::size_t>(count));
+void PeerDirectory::Remember(const PeerEndpoint& selected) {
+    std::lock_guard lock(mutex_);
+    preferred_ = selected.ip;
+}
+
+void PeerDirectory::Observe(std::string_view bytes, std::string ip, Deadline now, const ProviderEventSink& sink) {
     const auto magic = bytes.substr(0, kMagic.size());
     const bool file_announcement = magic == kFileMagic;
-    if (bytes.size() < kHeaderSize || (!file_announcement && magic != kMagic) ||
-        bytes[4] != kDiscoveryVersion || !IsLanIPv4(ip) ||
+    if (bytes.size() < kHeaderSize || (pairing_ ? magic != kPairMagic : (!file_announcement && magic != kMagic)) ||
+        bytes[4] != kDiscoveryVersion || (loopback_ ? ip != "127.0.0.1" : !IsLanAddress(ip)) ||
         (file_announcement && Byte(bytes, 5) != kFileProtocolVersion)) {
         return;
     }
@@ -91,41 +209,45 @@ void Discovery::Receive(const ProviderEventSink& sink) {
     {
         std::lock_guard lock(mutex_);
         const auto& key = peer.identity.peer_id;
-        const auto previous = peers_.find(key);
-        if (previous == peers_.end() && peers_.size() == kMaxPeers) {
-            return;
-        }
-        const auto now = Clock::now();
-        const bool same_endpoint = previous != peers_.end() &&
-            previous->second.endpoint.ip == ip && previous->second.endpoint.port == port;
+        if (!peers_.count(key) && peers_.size() >= kMaxPeers) return;
+        auto& entries = peers_[key];
+        auto previous = std::find_if(entries.begin(), entries.end(), [&](const auto& e) {
+            return e.endpoint.ip == ip;
+        });
+        const bool fresh = previous == entries.end();
+        if (fresh && entries.size() >= 8) return;
         const auto files_expire = file_announcement ? now + kPeerLifetime :
-            same_endpoint ? previous->second.files_expire : Deadline{};
+            !fresh && previous->endpoint.port == port ? previous->files_expire : Deadline{};
         if (files_expire > now) {
             peer.protocol_version = kFileProtocolVersion;
             peer.capabilities.push_back({kFileTypeId, {}});
         }
-        const bool changed = !same_endpoint || previous->second.peer.display_name != name ||
-            previous->second.peer.protocol_version != peer.protocol_version;
-        peers_.insert_or_assign(key, Entry{peer, {std::move(ip), port}, now + kPeerLifetime, files_expire});
-        if (!changed) {
-            return;
-        }
+        const bool changed = entries.empty() || (!fresh && (previous->endpoint.port != port ||
+            previous->peer.display_name != peer.display_name || previous->peer.protocol_version != peer.protocol_version));
+        Entry entry{peer, {std::move(ip), port}, now + kPeerLifetime, files_expire};
+        if (fresh) entries.push_back(std::move(entry));
+        else *previous = std::move(entry);
+        if (!changed) return;
     }
     sink(peer);
 }
 
-void Discovery::Expire(const ProviderEventSink& sink) {
+void PeerDirectory::Expire(Deadline now, const ProviderEventSink& sink) {
     std::vector<Peer> expired;
     {
         std::lock_guard lock(mutex_);
-        const auto now = Clock::now();
         for (auto peer = peers_.begin(); peer != peers_.end();) {
-            if (peer->second.expires > now) {
+            auto& entries = peer->second;
+            const auto end = std::remove_if(entries.begin(), entries.end(),
+                [&](const auto& entry) { return entry.expires <= now; });
+            if (end != entries.begin()) {
+                entries.erase(end, entries.end());
                 ++peer;
                 continue;
             }
-            peer->second.peer.online = false;
-            expired.push_back(std::move(peer->second.peer));
+            auto& offline = entries.front().peer;
+            offline.online = false;
+            expired.push_back(std::move(offline));
             peer = peers_.erase(peer);
         }
     }
@@ -134,20 +256,34 @@ void Discovery::Expire(const ProviderEventSink& sink) {
     }
 }
 
-void Discovery::Run(const std::atomic<bool>& stopping, const ProviderEventSink& sink) {
-    auto next_announcement = Clock::now();
-    while (!stopping) {
-        const auto now = Clock::now();
-        if (!announcement_.empty() && now >= next_announcement) {
-            socket_.Announce(file_announcement_);
-            socket_.Announce(announcement_);
-            next_announcement = now + kAnnounceInterval;
+void Discovery::Poll(const ProviderEventSink& sink) {
+    const auto now = Clock::now();
+    if (!announcement_.empty() && now >= next_announcement_) {
+        for (std::size_t i = 0; i < sockets_.size(); ++i) {
+            if (!file_announcement_.empty()) sockets_[i].Announce(file_announcement_);
+            const int error = sockets_[i].Announce(announcement_);
+            if (error && report_) report_("Multicast send failed on " + interfaces_[i] + " (" +
+                std::to_string(error) + ") " + std::system_category().message(error));
         }
-        Expire(sink);
+        next_announcement_ = now + kAnnounceInterval;
+    }
+    directory_.Expire(now, sink);
+    bool received = false;
+    for (auto& socket : sockets_) {
+        if (!socket.Ready(false, 0)) continue;
+        char buffer[kHeaderSize + kMaxTransferId + kMaxName + 1];
+        std::string ip;
+        const int count = socket.ReceiveAnnouncement(buffer, sizeof(buffer), ip);
+        directory_.Observe({buffer, static_cast<std::size_t>(count)}, std::move(ip), now, sink);
+        received = true;
+    }
+    if (!received) std::this_thread::sleep_for(std::chrono::milliseconds(kPollMilliseconds));
+}
+
+void Discovery::Run(const std::atomic<bool>& stopping, const ProviderEventSink& sink) {
+    while (!stopping) {
         try {
-            if (socket_.Ready(false, kPollMilliseconds) && !stopping) {
-                Receive(sink);
-            }
+            Poll(sink);
         } catch (IoError) {
             std::this_thread::sleep_for(std::chrono::milliseconds(kPollMilliseconds));
         }

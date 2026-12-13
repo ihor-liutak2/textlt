@@ -154,6 +154,13 @@ def run(binary):
 
         private_config = config / "textlt"
         private_config.mkdir(parents=True)
+        (private_config / "connect-settings.json").write_text(json.dumps({
+            "display_name": "Desk Laptop", "listen_ip": "192.0.2.10", "listen_port": "54321",
+        }))
+        for tool in ("iptables", "ip6tables"):
+            stub = tools / tool
+            stub.write_text("#!/bin/sh\necho '-A INPUT -p tcp --dport 54321 -j DROP'\n")
+            stub.chmod(0o755)
         (private_config / "telegram-settings.json").write_text(json.dumps({
             "authorized_chat_ids": ["1", "2"],
             "known_chats": [{"id": "1", "title": "Maya"}, {"id": "2", "title": "Build Room"}],
@@ -171,7 +178,69 @@ def run(binary):
             assert not any("Online apps" in row or "Server responses" in row for row in term.rows)
 
             term.click("New…")
-            term.position("Pair a TextLT device")
+            term.click("Pair a TextLT device")
+            term.wait_for("Pair nearby")
+            term.resize(80, 24)
+            term.position("Diagnostics")
+            term.position("Device name")
+            term.position("Desk Laptop")
+            assert not any("JSON" in row or "fingerprint" in row for row in term.rows)
+            term.click("Desk Laptop")
+            term.send("\x1b[F 2")
+            term.wait_for("Desk Laptop 2")
+            term.click("Advanced")
+            assert term.wait_for("Certificate files")[1] > term.position("TCP port to share")[1]
+            term.click("Certificate files")
+            term.wait_for("Private key PEM path")
+            term.click("Back")
+            term.wait_for("Peer ID")
+            term.click("Devices")
+            term.click("Copy my details")
+            term.wait_for("Copied.")
+            details = json.loads(clipboard.read_text())
+            assert details["name"] == "Desk Laptop 2" and details["port"] == 54321
+            assert "private_key" not in details
+            term.resize(128, 36)
+            term.click("Paste device details")
+            term.wait_for("These are your own details")
+            term.send(ESC)
+            term.wait_for("Pair nearby")
+            details.update(name="Studio PC", peer_id="studio", fingerprint="AB" * 32,
+                           pairing_code="TextLT1/studio/" + "AB" * 32)
+            clipboard.write_text(json.dumps(details))
+            term.click("Paste device details")
+            term.wait_for("Save this device?")
+            term.position("Studio PC")
+            saved = private_config / "textlt-connections.json"
+            assert not saved.exists()
+            term.click("Save device")
+            term.wait_for("Saved devices")
+            assert json.loads(saved.read_text())["connections"][0]["name"] == "Studio PC"
+            term.click("Diagnostics")
+            term.wait_for("TextLT connection check")
+            term.wait_for("Firewall")
+            term.position("54321")
+            term.position("47653")
+            term.click("Copy report")
+            term.wait_for("Report copied")
+            report = clipboard.read_text()
+            assert "LocalSend" not in report and "53317" not in report
+            assert "fingerprint" not in report and "private_key" not in report
+            if os.uname().sysname == "Linux":
+                assert "blocking rule" in report, report
+                term.click("Commands")
+                term.wait_for("Copy command")
+                term.click("Copy command")
+                term.wait_for("Copied.")
+                assert "54321" in clipboard.read_text() and "47653" in clipboard.read_text()
+                term.send(ESC)
+                term.wait_for("TextLT connection check")
+            clipboard.write_text("12345:clipboard-token\n")
+            term.click("Network")
+            term.wait_for("Listen IPv4 or IPv6 address")
+            term.position("Link-local example")
+            term.send(ESC)
+            term.wait_for("Pair a TextLT device")
             term.position("Send to a nearby device")
             term.position("Join IRC")
             term.click("Open a Telegram chat")
@@ -250,6 +319,7 @@ def run(binary):
             x, y = term.position("Maya")
             term.send(f"{ESC}[<2;{x};{y}M{ESC}[<2;{x};{y}m")
             term.wait_for("Open conversation")
+            term.position("Clear all")
             term.send(ESC + "[B" + "\r")
             term.wait_for("maya-draft")
             term.position("build-draft-active")

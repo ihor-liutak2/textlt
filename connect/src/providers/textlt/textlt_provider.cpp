@@ -106,21 +106,25 @@ public:
             return {false, "invalid provider options or event sink"};
         }
 
-        if ((options_.listen_port && !IsUnicastIPv4(options_.listen_ip)) ||
-            (options_.peer_port && !IsUnicastIPv4(options_.peer_ip))) {
-            return {false, "endpoints require specific numeric unicast IPv4 addresses"};
+        if ((options_.listen_port && !IsUnicast(options_.listen_ip)) ||
+            (options_.peer_port && !IsUnicast(options_.peer_ip))) {
+            return {false, "endpoints require specific numeric unicast IPv4 or IPv6 addresses"};
         }
         if (!options_.tls && ((options_.listen_port && options_.listen_ip != "127.0.0.1") ||
                               (options_.peer_port && options_.peer_ip != "127.0.0.1"))) {
             return {false, "LAN endpoints require mutual TLS and an expected peer fingerprint"};
         }
 
+        for (const auto& ip : options_.additional_listen_ips) {
+            if (!options_.tls || !options_.listen_port || !IsLanAddress(ip))
+                return {false, "additional listeners require LAN addresses and mutual TLS"};
+        }
         if (options_.trusted_discovery_peer_id &&
             (!options_.tls || !ValidDiscoveryId(*options_.trusted_discovery_peer_id))) {
             return {false, "a trusted discovery peer requires a valid peer ID and TLS fingerprint"};
         }
         if (const auto& discovery = options_.discovery) {
-            if (!IsLanIPv4(discovery->interface_ip) ||
+            if (!IsLanAddress(discovery->interface_ip) ||
                 (!discovery->local_peer_id.empty() && !ValidDiscoveryId(discovery->local_peer_id)) ||
                 (options_.trusted_discovery_peer_id &&
                  *options_.trusted_discovery_peer_id == discovery->local_peer_id)) {
@@ -149,14 +153,23 @@ public:
 
         try {
             auto tls = options_.tls ? std::make_unique<TlsContext>(*options_.tls) : nullptr;
-            auto listener = options_.listen_port
-                ? Socket::Listen(options_.listen_ip, options_.listen_port) : Socket{};
+            ListenerSet listener;
+            if (options_.listen_port) {
+                auto addresses = options_.additional_listen_ips;
+                addresses.insert(addresses.begin(), options_.listen_ip);
+                listener.Bind(addresses, options_.listen_port, options_.report_network);
+            }
             std::unique_ptr<Discovery> discovery;
             if (options_.discovery) {
+                auto config = *options_.discovery;
+                if (listener) {
+                    config.interface_ip = listener.addresses.front();
+                    config.additional_interfaces.assign(listener.addresses.begin() + 1, listener.addresses.end());
+                }
                 try {
-                    discovery = std::make_unique<Discovery>(*options_.discovery, options_.listen_port);
+                    discovery = std::make_unique<Discovery>(config, options_.listen_port, false, options_.report_network);
                 } catch (IoError) {
-                    return {false, "could not join IPv4 multicast on the discovery interface"};
+                    if (!options_.peer_port) return {false, "could not join multicast on the selected interfaces"};
                 }
             }
 
@@ -172,10 +185,14 @@ public:
                             RunBrowser(wire, peer, enable_cancel);
                         });
                 } catch (const std::exception& error) {
-                    stopping_ = true;
-                    lock.unlock();
-                    Stop();
-                    return {false, std::string("could not start TextLT HTTPS: ") + error.what()};
+                    const auto message = std::string("could not start TextLT HTTPS: ") + error.what();
+                    if (!listener_ && !options_.peer_port) {
+                        stopping_ = true;
+                        lock.unlock();
+                        Stop();
+                        return {false, message};
+                    }
+                    if (options_.report_network) options_.report_network(message);
                 }
             }
             worker_ = std::thread([this] { Run(); });
@@ -186,7 +203,7 @@ public:
         } catch (const TlsError& error) {
             return {false, error.reason};
         } catch (IoError) {
-            return {false, "could not bind the TextLT listener to the selected IPv4 address and port"};
+            return {false, "could not bind the TextLT listener to the selected address and port"};
         } catch (const std::system_error&) {
             stopping_ = true;
             lock.unlock();
@@ -263,12 +280,12 @@ public:
             if (stopping_ || busy_) {
                 return {false, "provider is stopped or busy"};
             }
-            std::optional<PeerEndpoint> endpoint;
+            Candidates endpoints;
             if (peer.peer_id == kTextLTManualPeerId && options_.peer_port) {
-                endpoint = PeerEndpoint{options_.peer_ip, options_.peer_port};
+                endpoints.push_back({options_.peer_ip, options_.peer_port});
             } else if (discovery_ && options_.trusted_discovery_peer_id == peer.peer_id) {
-                endpoint = discovery_->FindCompatiblePeer(peer.peer_id);
-                if (!endpoint) {
+                endpoints = discovery_->FindCompatiblePeers(peer.peer_id);
+                if (endpoints.empty()) {
                     return {false, "trusted peer is offline or has an unsupported protocol version"};
                 }
             } else {
@@ -278,7 +295,7 @@ public:
             direction_ = kOutgoing;
             busy_ = true;
             cancelled_ = false;
-            outgoing_ = PendingSend{std::move(transfer), std::move(*endpoint)};
+            outgoing_ = PendingSend{std::move(transfer), std::move(endpoints)};
         }
         changed_.notify_all();
         return {true, {}};
@@ -317,7 +334,7 @@ public:
 private:
     struct PendingSend {
         OutgoingTransfer transfer;
-        PeerEndpoint endpoint;
+        Candidates endpoints;
     };
 
     struct Decision {
@@ -431,10 +448,11 @@ private:
         const auto bytes = *transfer.metadata.byte_length;
         const bool file = transfer.metadata.type_id == kFileTypeId;
         const auto* structured = std::get_if<StructuredPayload>(&transfer.payload);
-        auto socket = Socket::Open();
-        Wire wire(socket, Clock::now() + options_.timeout, stopping_, cancelled_);
-        wire.Connect(send.endpoint.ip, send.endpoint.port);
-        wire.Authenticate(tls_.get(), false);
+        const auto deadline = Clock::now() + options_.timeout;
+        PeerEndpoint selected;
+        auto socket = ConnectFirst(send.endpoints, selected, deadline, stopping_, cancelled_, options_.report_network);
+        Wire wire(socket, deadline, stopping_, cancelled_);
+        AuthenticatePeer(wire, selected);
         wire.SendHello(structured ? kStructuredProtocolVersion :
                        file ? kFileProtocolVersion : kTextProtocolVersion);
         if (structured) {
@@ -692,12 +710,27 @@ private:
             (options_.peer_port || (discovery_ && options_.trusted_discovery_peer_id));
     }
 
-    std::vector<Capability> ProbeCapabilities(const PeerEndpoint& endpoint, std::uint8_t version,
+    void AuthenticatePeer(Wire& wire, const PeerEndpoint& selected) {
+        try {
+            wire.Authenticate(tls_.get(), false);
+        } catch (const TlsError& error) {
+            if (options_.report_network) options_.report_network("TLS failed on " + selected.ip + " " + error.reason);
+            throw;
+        }
+        if (discovery_) discovery_->Remember(selected);
+        if (options_.report_network && tls_) {
+            const std::string family = selected.ip.find(':') == std::string::npos ? "IPv4" : "IPv6";
+            options_.report_network("TLS 1.3 verified over " + family + " " + selected.ip);
+        }
+    }
+
+    std::vector<Capability> ProbeCapabilities(const Candidates& endpoints, std::uint8_t version,
                                                const std::atomic<bool>& no_cancel) {
-        auto socket = Socket::Open();
-        Wire wire(socket, Clock::now() + std::chrono::seconds(1), stopping_, no_cancel);
-        wire.Connect(endpoint.ip, endpoint.port);
-        wire.Authenticate(tls_.get(), false);
+        const auto deadline = Clock::now() + std::chrono::seconds(2);
+        PeerEndpoint selected;
+        auto socket = ConnectFirst(endpoints, selected, deadline, stopping_, no_cancel, options_.report_network);
+        Wire wire(socket, deadline, stopping_, no_cancel);
+        AuthenticatePeer(wire, selected);
         wire.SendHello(version);
         const char query = 0;
         wire.Write({&query, 1});
@@ -709,20 +742,26 @@ private:
         ReportManualPeer();
         const std::atomic<bool> no_cancel{false};
         const auto peer_id = options_.peer_port ? kTextLTManualPeerId : *options_.trusted_discovery_peer_id;
+        Candidates verified;
         std::unique_lock lock(probe_mutex_);
         while (!stopping_) {
             lock.unlock();
             const auto endpoint = options_.peer_port
-                ? std::optional<PeerEndpoint>{{options_.peer_ip, options_.peer_port}}
-                : discovery_->FindCompatiblePeer(peer_id);
-            if (endpoint) {
+                ? Candidates{{options_.peer_ip, options_.peer_port}}
+                : discovery_->FindCompatiblePeers(peer_id);
+            const bool unchanged = std::is_permutation(verified.begin(), verified.end(),
+                endpoint.begin(), endpoint.end(), [](const auto& a, const auto& b) {
+                    return a.ip == b.ip && a.port == b.port;
+                });
+            if (endpoint.empty()) verified.clear();
+            if (!endpoint.empty() && !unchanged) {
                 std::optional<std::vector<Capability>> capabilities;
                 try {
                     try {
-                        capabilities = ProbeCapabilities(*endpoint, kStructuredProtocolVersion, no_cancel);
+                        capabilities = ProbeCapabilities(endpoint, kStructuredProtocolVersion, no_cancel);
                     } catch (ProtocolError error) {
                         if (error != ProtocolError::UnsupportedVersion) throw;
-                        capabilities = ProbeCapabilities(*endpoint, kFileProtocolVersion, no_cancel);
+                        capabilities = ProbeCapabilities(endpoint, kFileProtocolVersion, no_cancel);
                     }
                 } catch (ProtocolError error) {
                     if (error == ProtocolError::UnsupportedVersion) capabilities = std::vector<Capability>{{kTextTypeId, {}}};
@@ -731,7 +770,8 @@ private:
                 }
                 if (capabilities && !stopping_) {
                     sink_(PeerCapabilities{{kTextLTProviderId, peer_id}, std::move(*capabilities)});
-                    return;
+                    if (options_.peer_port) return;
+                    verified = endpoint;
                 }
             }
             lock.lock();
@@ -760,14 +800,14 @@ private:
 
             Socket client;
             try {
-                if (listener_.Ready(false, kPollMilliseconds)) {
-                    std::lock_guard lock(mutex_);
-                    if (!stopping_ && !busy_) {
-                        client = listener_.Accept();
-                        if (client) {
-                            busy_ = true;
-                            cancelled_ = false;
-                        }
+                std::unique_lock lock(mutex_);
+                if (!stopping_ && !busy_) {
+                    client = listener_.Accept();
+                    if (client) {
+                        busy_ = true;
+                        cancelled_ = false;
+                    } else {
+                        changed_.wait_for(lock, std::chrono::milliseconds(kPollMilliseconds));
                     }
                 }
             } catch (IoError) {
@@ -793,7 +833,7 @@ private:
     std::atomic<bool> stopping_{true};
     std::atomic<bool> cancelled_{false};
     bool busy_ = false;
-    Socket listener_;
+    ListenerSet listener_;
     std::unique_ptr<TlsContext> tls_;
     std::unique_ptr<browser::Server> browser_;
     ProviderEventSink sink_;
@@ -823,7 +863,7 @@ bool IsValidTextLTDeviceName(std::string_view name) {
 }
 
 bool IsValidTextLTAddress(std::string_view address) {
-    return detail::IsLanIPv4(std::string(address));
+    return detail::IsLanAddress(std::string(address));
 }
 
 std::unique_ptr<IConnectProvider> MakeTextLTProvider(TextLTProviderOptions options) {

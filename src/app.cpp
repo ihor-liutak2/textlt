@@ -894,6 +894,7 @@ TextltApp::TextltApp()
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); });
     textlt_config_modal_.Configure(current_theme_, *connect_workspace_,
         [this](const std::string& text) { return clipboard_controller_.WriteText(text); },
+        [this](ClipboardController::PasteCallback deliver) { clipboard_controller_.ReadText(std::move(deliver)); },
         [this] { CloseTextLTConfigModal(); });
 
     json_tools_modal_.Configure(current_theme_,

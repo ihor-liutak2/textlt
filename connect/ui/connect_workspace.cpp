@@ -115,8 +115,7 @@ ConnectWorkspace::ConnectWorkspace(const Theme& theme, std::function<void()> red
       write_clipboard_(std::move(write_clipboard)),
       notify_(std::move(notify)),
       open_telegram_settings_(std::move(open_telegram_settings)),
-      message_menu_(theme, [this](const std::string& command) { ExecuteMessageCommand(command); }),
-      tab_menu_(theme, [this](const std::string& command) { ExecuteTabCommand(command); }),
+      message_menu_(theme, {}),
       localsend_identity_(std::move(localsend_identity)) {
     LoadSettings();
     LoadNativeConnections();
@@ -162,14 +161,17 @@ ConnectWorkspace::ConnectWorkspace(const Theme& theme, std::function<void()> red
     for (std::size_t index = 0; index < provider_labels.size(); ++index) {
         const auto panel = static_cast<Panel>(static_cast<int>(Panel::TextLT) + index);
         provider_buttons_[index] = FlatAction(provider_labels[index], ButtonRole::Navigation,
-            [this, panel] { ShowPanel(panel); });
+            [this, panel, open_textlt_config] {
+                if (panel == Panel::TextLT && panel_ == Panel::New) open_textlt_config();
+                else ShowPanel(panel);
+            });
         Add(provider_buttons_[index]);
     }
     navigator_ = CatchEvent(Renderer([](bool) { return emptyElement(); }),
                             [this](Event event) { return NavigatorEvent(event); });
     messenger_navigator_ = CatchEvent(Renderer([](bool) { return emptyElement(); }),
                                       [this](Event event) { return MessengerNavigatorEvent(event); });
-    toggle_native_ = ProviderToggle(native_running_, [this] { ToggleNative(); });
+    toggle_native_ = ProviderToggle(native_requested_, [this] { ToggleNative(); });
     textlt_config_ = FlatAction("TextLT Config", ButtonRole::Utility, std::move(open_textlt_config));
     toggle_localsend_ = ProviderToggle(localsend_runtime_.listening, [this] { ToggleLocalSend(); });
     auto refresh_local = ButtonOption::Simple();
@@ -342,21 +344,20 @@ void ConnectWorkspace::StartNative() {
         status_ = "Enter a port between 1 and 65535. Use 0 to disable the native TCP listener.";
         return;
     }
-    const auto is_loopback = [](const std::string& address) {
-        return address.compare(0, 4, "127.") == 0;
-    };
-    if ((*listen_port && is_loopback(settings_.listen_ip)) ||
-        (*peer_port && is_loopback(settings_.peer_ip)) ||
-        (settings_.discovery && is_loopback(settings_.discovery_ip.empty()
-                                           ? settings_.listen_ip : settings_.discovery_ip))) {
-        status_ = "Use a non-loopback IPv4 address for Connect";
+    RefreshLocalIPv4();
+    const auto addresses = ListenAddresses();
+    const auto listen_ip = addresses.empty() ? std::string{} : addresses.front();
+    if ((!listen_ip.empty() && !IsValidTextLTAddress(listen_ip)) ||
+        (*peer_port && !IsValidTextLTAddress(settings_.peer_ip))) {
+        status_ = "Use a LAN IPv4 or IPv6 address. Link-local IPv6 requires %interface.";
         return;
     }
-
-    const auto listen_ip = settings_.listen_ip.empty() ? local_ipv4_ : settings_.listen_ip;
     TextLTProviderOptions options;
     options.listen_ip = listen_ip;
+    options.report_network = [this](std::string line) { NetworkMessage(std::move(line)); };
     options.listen_port = settings_.peer_fingerprint.empty() ? 0 : *listen_port;
+    if (options.listen_port && addresses.size() > 1)
+        options.additional_listen_ips.assign(addresses.begin() + 1, addresses.end());
     options.peer_ip = settings_.peer_ip;
     options.peer_port = *peer_port;
     options.probe_manual_peer = true;
@@ -375,31 +376,40 @@ void ConnectWorkspace::StartNative() {
     }
     if (!settings_.peer_id.empty() && options.tls) options.trusted_discovery_peer_id = settings_.peer_id;
     if (settings_.discovery) {
-        const auto& ip = settings_.discovery_ip.empty() ? listen_ip : settings_.discovery_ip;
+        const auto ip = settings_.discovery_ip.empty() ? listen_ip :
+            NormalizeAddress(settings_.discovery_ip).value_or(settings_.discovery_ip);
         options.discovery = TextLTDiscoveryOptions{ip, settings_.local_id, settings_.display_name};
+        if (settings_.discovery_ip.empty() && addresses.size() > 1)
+            options.discovery->additional_interfaces.assign(addresses.begin() + 1, addresses.end());
     }
-    if (IsValidTextLTAddress(listen_ip)) {
+    if (IsValidTextLTAddress(listen_ip) && listen_ip.find(':') == std::string::npos) {
         UpdateBrowserTheme();
         options.browser = TextLTBrowserOptions{listen_ip, settings_.certificate, settings_.private_key,
             [this] { return BrowserTheme(); },
             [this](std::uint16_t port) { native_browser_port_ = port; }};
     } else if (!options.listen_port && !options.peer_port && !options.discovery) {
-        status_ = "Select a local IPv4 address in TextLT Config → Network";
+        status_ = "Select a LAN address or pair a TextLT app first";
         return;
     }
     auto provider = MakeTextLTProvider(std::move(options));
     const auto native = provider->Start([this](ProviderEvent event) { QueueProviderEvent(std::move(event)); });
     if (!native.accepted) {
         status_ = native.reason;
+        NetworkMessage(status_);
         return;
     }
     service_->RegisterProvider(std::move(provider));
     active_settings_ = settings_;
     active_settings_.listen_port = std::to_string(*listen_port);
-    active_settings_.listen_ip = listen_ip;
+    if (!network_monitor_) {
+        network_monitor_ = std::make_unique<NetworkMonitor>([this] {
+            network_changed_ = true;
+            redraw_();
+        });
+    }
     native_browser_ip_ = listen_ip;
     active_settings_.peer_port = *peer_port ? std::to_string(*peer_port) : "";
-    native_running_ = true;
+    native_requested_ = native_running_ = true;
     status_ = settings_.peer_fingerprint.empty() && native_browser_port_
         ? "TextLT browser receiver running. Pair an app for direct TextLT transfers."
         : "TextLT running";
@@ -412,7 +422,7 @@ void ConnectWorkspace::StartNative() {
 }
 
 void ConnectWorkspace::ToggleNative() {
-    if (native_running_) {
+    if (native_requested_) {
         StopProvider(kTextLTProviderId);
         native_running_ = false;
         status_ = "TextLT stopped";
@@ -437,8 +447,9 @@ ProviderResult ConnectWorkspace::StartLocalSend(bool test_ports) {
 
     const auto udp_port = Port(settings_.localsend_udp_port.empty() ? kDefaultLocalSendPort : settings_.localsend_udp_port);
     const auto https_port = Port(settings_.localsend_https_port.empty() ? kDefaultLocalSendPort : settings_.localsend_https_port);
-    const bool eligible = std::any_of(network.local.addresses.begin(), network.local.addresses.end(),
-        [&](const auto& entry) { return entry.ipv4 && entry.usable && entry.address == address; });
+    const auto local_addresses = ActiveNetworkAddresses();
+    const bool eligible = std::any_of(local_addresses.begin(), local_addresses.end(),
+        [&](const auto& entry) { return entry.ip.find(':') == std::string::npos && entry.ip == address; });
     if (!udp_port || !*udp_port || !https_port) {
         localsend_runtime_.error = "Invalid LocalSend UDP or HTTPS port";
     } else if (!eligible) {
@@ -637,7 +648,7 @@ std::string ConnectWorkspace::ActiveNativeListenPort() const {
 }
 
 std::string ConnectWorkspace::ActiveNativeListenAddress() const {
-    return native_running_ ? active_settings_.listen_ip : std::string{};
+    return native_running_ ? native_browser_ip_ : std::string{};
 }
 
 ProviderResult ConnectWorkspace::StartNativeListener() {
@@ -652,6 +663,11 @@ ProviderResult ConnectWorkspace::StartNativeListener() {
 }
 
 void ConnectWorkspace::StopProvider(std::string_view provider) {
+    if (provider == kTextLTProviderId) {
+        native_requested_ = false;
+        network_monitor_.reset();
+        network_changed_ = false;
+    }
     if (auto* transport = service_->FindProvider(provider)) transport->Stop();
     if (provider != telegram::kTelegramProviderId && provider != kIrcProviderId) {
         service_->UnregisterProvider(provider);
@@ -715,6 +731,32 @@ void ConnectWorkspace::DrainEvents() {
     }
     for (const auto& event : events) {
         std::visit([this](const auto& item) { Handle(item); }, event);
+    }
+    if (network_monitor_ && network_changed_.exchange(false)) RefreshNativeNetwork();
+}
+
+void ConnectWorkspace::RefreshNativeNetwork() {
+    // The editor owns provider lifecycle. Defer rebind while a transfer or
+    // offer is active, and never replay a pending application request.
+    for (const auto& [key, chat] : conversations_) {
+        if (key.first == kTextLTProviderId && (chat.active_transfer || chat.offer)) {
+            network_monitor_->Retry();
+            return;
+        }
+    }
+    auto monitor = std::move(network_monitor_);
+    if (native_running_) StopProvider(kTextLTProviderId);
+    native_running_ = false;
+    network_monitor_ = std::move(monitor);
+    native_requested_ = true;
+    const auto edited = settings_;
+    settings_ = active_settings_;
+    NetworkMessage("Network changed. Refreshing TextLT connections.");
+    StartNative();
+    settings_ = edited;
+    if (!native_running_) {
+        status_ = "Reconnecting TextLT… " + status_;
+        network_monitor_->Retry();
     }
 }
 
@@ -959,6 +1001,7 @@ void ConnectWorkspace::Handle(const Peer& peer) {
             [](const Capability& capability) { return capability.type_id == kFileTypeId; });
     }
     chat.online = peer.online;
+    if (!peer.online && identity.provider_id == kTextLTProviderId) chat.authenticated_capabilities.clear();
     if (!manual) chat.protocol = peer.protocol_version;
     const auto target_separator = peer.display_name.rfind(" / ");
     if (identity.provider_id == kIrcProviderId && requested_irc_target_ &&
@@ -1059,6 +1102,10 @@ void ConnectWorkspace::Handle(const TransferEvent& transfer) {
         ? "Received" : telegram_file && !outgoing && transfer.state == TransferState::InProgress
             ? "Downloading" : TransferLabel(transfer.state);
     status_ = transfer.reason ? summary + ": " + *transfer.reason : summary;
+    if (outgoing && peer.provider_id == kTextLTProviderId &&
+        (transfer.failure == TransferFailure::ConnectionFailure || transfer.failure == TransferFailure::Timeout)) {
+        status_ += ". Delivery unconfirmed. Check with the recipient before resending.";
+    }
     if (transfer.state == TransferState::InProgress && transfer.bytes_transferred && transfer.total_bytes) {
         status_ = std::to_string(*transfer.bytes_transferred) + " / " +
                   std::to_string(*transfer.total_bytes) + " bytes";
@@ -1114,6 +1161,7 @@ void ConnectWorkspace::Handle(const TransferEvent& transfer) {
 }
 
 void ConnectWorkspace::Handle(const IncomingConnectionFailure& failure) {
+    if (failure.provider_id == connect::kTextLTProviderId) NetworkMessage(failure.reason);
     status_ = failure.reason;
 }
 
@@ -1193,11 +1241,8 @@ bool ConnectWorkspace::Paste(Event event) {
 }
 
 bool ConnectWorkspace::HandleMessageMenuEvent(Event event) {
-    if (tab_menu_.IsOpen()) {
-        const bool handled = tab_menu_.OnEvent(event);
-        if (!tab_menu_.IsOpen()) tab_menu_peer_.reset();
-        if (handled) return true;
-    }
+    if (message_menu_.IsOpen() && message_menu_.OnEvent(event)) return true;
+    if (pending_share_ || preview_) return false;
     if (event.is_mouse() && event.mouse().button == Mouse::Right &&
         event.mouse().motion == Mouse::Pressed) {
         for (const auto& rows : {&tab_rows_, &inbox_rows_}) {
@@ -1210,12 +1255,7 @@ bool ConnectWorkspace::HandleMessageMenuEvent(Event event) {
             }
         }
     }
-    if (message_menu_.IsOpen()) {
-        const bool handled = message_menu_.OnEvent(event);
-        if (!message_menu_.IsOpen()) message_menu_index_.reset();
-        if (handled) return true;
-    }
-    if (!event.is_mouse() || pending_share_ || preview_) return false;
+    if (!event.is_mouse()) return false;
     const auto& mouse = event.mouse();
     if (mouse.button != Mouse::Right || mouse.motion != Mouse::Pressed ||
         !history_box_.Contain(mouse.x, mouse.y)) return false;
@@ -1223,17 +1263,21 @@ bool ConnectWorkspace::HandleMessageMenuEvent(Event event) {
     const auto row = std::find_if(message_rows_.begin(), message_rows_.end(), [&](const auto& entry) {
         return entry.second.Contain(mouse.x, mouse.y);
     });
-    if (row == message_rows_.end()) return false;
     const auto* chat = Selected();
-    if (!chat || row->first >= chat->messages.size()) return false;
-    const auto& message = chat->messages[row->first];
-    const bool can_copy = write_clipboard_ && !message.text.empty();
-    message_menu_index_ = row->first;
-    message_menu_.Open(mouse.x, mouse.y, {
-        {"copy", "Copy", can_copy},
-        {"delete", "Delete"},
-        {"cut", "Cut", can_copy},
-    });
+    if (!chat || chat->messages.empty() || IsIrcServerSelected()) return false;
+    const bool on_message = row != message_rows_.end() && row->first < chat->messages.size();
+    std::vector<ContextMenuComponent::Item> items;
+    if (on_message) {
+        const bool can_copy = write_clipboard_ && !chat->messages[row->first].text.empty();
+        items = {{"copy", "Copy", can_copy}, {"delete", "Delete"}, {"cut", "Cut", can_copy}, {"", ""}};
+    }
+    items.push_back({"clear", "Clear all"});
+    message_menu_.Open(mouse.x, mouse.y, std::move(items),
+        [this, key = *selected_, index = on_message ? row->first : chat->messages.size(),
+         x = mouse.x, y = mouse.y](const std::string& command) {
+            if (command == "clear") ConfirmClearHistory(key, x, y);
+            else if (selected_ == key) ExecuteMessageCommand(command, index);
+        });
     return true;
 }
 
@@ -1247,20 +1291,16 @@ bool ConnectWorkspace::HandleSendEnter(Event event) {
 
 void ConnectWorkspace::CloseMessageMenu() {
     message_menu_.Close();
-    message_menu_index_.reset();
-    tab_menu_.Close();
-    tab_menu_peer_.reset();
 }
 
 Element ConnectWorkspace::RenderMessageMenu() {
-    return tab_menu_.IsOpen() ? tab_menu_.Render() : message_menu_.Render();
+    return message_menu_.Render();
 }
 
-void ConnectWorkspace::ExecuteMessageCommand(const std::string& command) {
-    const auto index = std::exchange(message_menu_index_, std::nullopt);
+void ConnectWorkspace::ExecuteMessageCommand(const std::string& command, std::size_t index) {
     auto* chat = Selected();
-    if (!chat || !index || *index >= chat->messages.size()) return;
-    const auto message = chat->messages.begin() + *index;
+    if (!chat || index >= chat->messages.size()) return;
+    const auto message = chat->messages.begin() + index;
     if (command != "delete") {
         if (!write_clipboard_ || !write_clipboard_(message->text)) {
             Report(NotificationType::Error, ClipboardController::kWriteFailed);

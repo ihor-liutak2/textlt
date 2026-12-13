@@ -1,6 +1,13 @@
 #include "socket.hpp"
 
+#include "textlt/connect/network.hpp"
+
 #include <utility>
+#include <system_error>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ip/udp.hpp>
+#include <boost/asio/ip/v6_only.hpp>
+#include <boost/asio/ip/multicast.hpp>
 
 #ifdef _WIN32
 #include <ws2tcpip.h>
@@ -15,6 +22,10 @@
 
 namespace textlt::connect::detail {
 namespace {
+namespace net = boost::asio;
+using net::ip::tcp;
+using net::ip::udp;
+constexpr char kDiscoveryGroup6[] = "ff12::544c:5401";
 
 constexpr char kDiscoveryGroup[] = "239.255.76.84";
 constexpr std::uint16_t kDiscoveryPort = 47653;
@@ -61,29 +72,40 @@ bool Connecting() {
 }
 #endif
 
-sockaddr_in Endpoint(const std::string& ip, std::uint16_t port) {
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    if (inet_pton(AF_INET, ip.c_str(), &address.sin_addr) != 1) {
-        throw IoError::Connection;
-    }
-    address.sin_port = htons(port);
+int SocketError() {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+net::ip::address Address(const std::string& ip) {
+    auto value = NormalizeAddress(ip);
+    if (!value) throw IoError::Connection;
+    boost::system::error_code ec;
+    auto address = net::ip::make_address(*value, ec);
+    if (ec) throw IoError::Connection;
     return address;
+}
+
+std::string Scoped(net::ip::address address, unsigned index = 0) {
+    if (!address.is_v6() || !address.to_v6().is_link_local()) return address.to_string();
+    auto v6 = address.to_v6();
+    const auto zone = v6.scope_id() ? v6.scope_id() : index;
+    v6.scope_id(0);
+    return v6.to_string() + "%" + std::to_string(zone);
 }
 
 } // namespace
 
-bool IsUnicastIPv4(const std::string& ip) {
-    in_addr address{};
-    if (ip.find('\0') != std::string::npos || inet_pton(AF_INET, ip.c_str(), &address) != 1) {
-        return false;
-    }
-    const auto first_octet = ntohl(address.s_addr) >> 24;
-    return first_octet > 0 && first_octet < 224;
+bool IsUnicast(const std::string& ip) {
+    return NormalizeAddress(ip).has_value();
 }
 
-bool IsLanIPv4(const std::string& ip) {
-    return IsUnicastIPv4(ip) && ip.compare(0, 4, "127.") != 0;
+bool IsLanAddress(const std::string& ip) {
+    const auto normalized = NormalizeAddress(ip);
+    return normalized && normalized->compare(0, 4, "127.") != 0 && *normalized != "::1";
 }
 
 Socket::Socket(Handle handle) : handle_(handle) {
@@ -117,11 +139,12 @@ Socket::~Socket() {
     Close();
 }
 
-Socket::Socket(Socket&& other) noexcept : handle_(std::exchange(other.handle_, Invalid)) {}
+Socket::Socket(Socket&& other) noexcept : group_index_(other.group_index_), handle_(std::exchange(other.handle_, Invalid)) {}
 
 Socket& Socket::operator=(Socket&& other) noexcept {
     if (this != &other) {
         Close();
+        group_index_ = other.group_index_;
         handle_ = std::exchange(other.handle_, Invalid);
     }
     return *this;
@@ -139,117 +162,132 @@ void Socket::Close() noexcept {
     handle_ = Invalid;
 }
 
-Socket Socket::Open() {
+Socket Socket::Open(const std::string& ip) {
 #ifdef _WIN32
     InitializeSockets();
 #endif
-    return Socket(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    return Socket(socket(Address(ip).is_v6() ? AF_INET6 : AF_INET, SOCK_STREAM, IPPROTO_TCP));
 }
 
-Socket Socket::JoinMulticast(const std::string& interface_ip) {
-#ifdef _WIN32
-    InitializeSockets();
-    using MulticastOption = unsigned long;
-#else
-    using MulticastOption = unsigned char;
-#endif
-    Socket socket_handle(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
-    const int reuse = 1;
-#ifdef IP_MULTICAST_ALL
-    const int joined_groups_only = 0;
-#endif
-    const auto any = Endpoint("0.0.0.0", kDiscoveryPort);
-    const auto group = Endpoint(kDiscoveryGroup, kDiscoveryPort);
-    const auto interface_address = Endpoint(interface_ip, 0).sin_addr;
-    const ip_mreq membership{group.sin_addr, interface_address};
-    const MulticastOption enabled = 1;
-    const auto set = [&](int level, int option, const auto& value) {
-        return setsockopt(socket_handle.handle_, level, option,
-                          reinterpret_cast<const char*>(&value), sizeof(value)) == 0;
-    };
-    if (!set(SOL_SOCKET, SO_REUSEADDR, reuse) ||
+Socket Socket::JoinMulticast(const std::string& interface_ip, std::string* reason) try {
+    net::io_context context;
+    const auto local = Address(interface_ip);
+    const bool v6 = local.is_v6();
+    udp::socket channel(context, v6 ? udp::v6() : udp::v4());
+    channel.set_option(net::socket_base::reuse_address(true));
+    if (v6) channel.set_option(net::ip::v6_only(true));
 #ifdef SO_REUSEPORT
-        !set(SOL_SOCKET, SO_REUSEPORT, reuse) ||
-#endif
-        bind(socket_handle.handle_, reinterpret_cast<const sockaddr*>(&any), sizeof(any)) != 0 ||
-#ifdef IP_MULTICAST_ALL
-        !set(IPPROTO_IP, IP_MULTICAST_ALL, joined_groups_only) ||
-#endif
-        !set(IPPROTO_IP, IP_ADD_MEMBERSHIP, membership) ||
-        !set(IPPROTO_IP, IP_MULTICAST_IF, interface_address) ||
-        !set(IPPROTO_IP, IP_MULTICAST_TTL, enabled) ||
-        !set(IPPROTO_IP, IP_MULTICAST_LOOP, enabled)) {
+    const int reuse = 1;
+    if (setsockopt(channel.native_handle(), SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse)))
         throw IoError::Connection;
+#endif
+    channel.bind(udp::endpoint(v6 ? udp::v6() : udp::v4(), kDiscoveryPort));
+    unsigned index = 0;
+    if (v6) {
+        for (const auto& item : ActiveNetworkAddresses())
+            if (item.ip == Scoped(local)) index = item.index;
+        if (!index) throw IoError::Connection;
+#ifdef IPV6_MULTICAST_ALL
+        const int all = 0;
+        setsockopt(channel.native_handle(), IPPROTO_IPV6, IPV6_MULTICAST_ALL, &all, sizeof(all));
+#endif
+        channel.set_option(net::ip::multicast::join_group(net::ip::make_address_v6(kDiscoveryGroup6), index));
+        channel.set_option(net::ip::multicast::outbound_interface(index));
+    } else {
+#ifdef IP_MULTICAST_ALL
+        const int all = 0;
+        setsockopt(channel.native_handle(), IPPROTO_IP, IP_MULTICAST_ALL, &all, sizeof(all));
+#endif
+        channel.set_option(net::ip::multicast::join_group(net::ip::make_address_v4(kDiscoveryGroup), local.to_v4()));
+        channel.set_option(net::ip::multicast::outbound_interface(local.to_v4()));
     }
-    return socket_handle;
+    channel.set_option(net::ip::multicast::hops(1));
+    channel.set_option(net::ip::multicast::enable_loopback(true));
+    Socket result(channel.release());
+    result.group_index_ = index;
+    return result;
+} catch (const boost::system::system_error& error) {
+    if (reason) *reason = " (" + std::to_string(error.code().value()) + ") " + error.code().message();
+    throw IoError::Connection;
 }
 
-void Socket::Announce(std::string_view bytes) const {
-    const auto group = Endpoint(kDiscoveryGroup, kDiscoveryPort);
-    sendto(handle_, bytes.data(), static_cast<int>(bytes.size()), 0,
-           reinterpret_cast<const sockaddr*>(&group), sizeof(group));
+int Socket::Announce(std::string_view bytes) const {
+    auto address = net::ip::make_address(kDiscoveryGroup);
+    if (group_index_) {
+        auto group = net::ip::make_address_v6(kDiscoveryGroup6);
+        group.scope_id(group_index_);
+        address = group;
+    }
+    const udp::endpoint group(address, kDiscoveryPort);
+    const auto count = sendto(handle_, bytes.data(), static_cast<int>(bytes.size()), 0, group.data(),
+           static_cast<AddressLength>(group.size()));
+    return count < 0 ? SocketError() : 0;
 }
 
 int Socket::ReceiveAnnouncement(char* buffer, int size, std::string& source_ip) const {
-    sockaddr_in source{};
-    AddressLength source_length = sizeof(source);
-    const auto received = recvfrom(handle_, buffer, size, 0, reinterpret_cast<sockaddr*>(&source),
-                                   &source_length);
-    if (received <= 0) {
-        return 0;
-    }
-    char ip[INET_ADDRSTRLEN];
-    if (!inet_ntop(AF_INET, &source.sin_addr, ip, sizeof(ip))) {
-        return 0;
-    }
-    source_ip = ip;
+    udp::endpoint source;
+    AddressLength length = static_cast<AddressLength>(source.capacity());
+    const auto received = recvfrom(handle_, buffer, size, 0, source.data(), &length);
+    if (received <= 0) return 0;
+    source.resize(length);
+    const auto addr = source.address();
+    if (addr.is_v6() && addr.to_v6().scope_id() && addr.to_v6().scope_id() != group_index_) return 0;
+    source_ip = Scoped(addr, group_index_);
     return static_cast<int>(received);
 }
 
-Socket Socket::Listen(const std::string& ip, std::uint16_t port) {
-    auto listener = Open();
+Socket Socket::Listen(const std::string& ip, std::uint16_t port, std::string* reason) try {
+    net::io_context context;
+    const tcp::endpoint address(Address(ip), port);
+    tcp::acceptor listener(context, address.protocol());
+    if (address.address().is_v6()) listener.set_option(net::ip::v6_only(true));
 #ifdef _WIN32
-    constexpr int option = SO_EXCLUSIVEADDRUSE;
-#else
-    constexpr int option = SO_REUSEADDR;
-#endif
     const int enabled = 1;
-    const auto address = Endpoint(ip, port);
-    if (setsockopt(listener.handle_, SOL_SOCKET, option,
-                   reinterpret_cast<const char*>(&enabled), sizeof(enabled)) != 0 ||
-        bind(listener.handle_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 ||
-        listen(listener.handle_, 4) != 0) {
-        throw IoError::Connection;
-    }
-    return listener;
+    if (setsockopt(listener.native_handle(), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                   reinterpret_cast<const char*>(&enabled), sizeof(enabled))) throw IoError::Connection;
+#else
+    listener.set_option(net::socket_base::reuse_address(true));
+#endif
+    listener.bind(address);
+    listener.listen(4);
+    return Socket(listener.release());
+} catch (const boost::system::system_error& error) {
+    if (reason) *reason = " (" + std::to_string(error.code().value()) + ") " + error.code().message();
+    throw IoError::Connection;
 }
 
 bool Socket::BeginConnect(const std::string& ip, std::uint16_t port) {
-    const auto address = Endpoint(ip, port);
-    if (::connect(handle_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0) {
-        return true;
-    }
-    if (!Connecting()) {
-        throw IoError::Connection;
-    }
+    const tcp::endpoint address(Address(ip), port);
+    if (::connect(handle_, address.data(), static_cast<AddressLength>(address.size())) == 0) return true;
+    if (!Connecting()) throw std::system_error(SocketError(), std::system_category());
     return false;
 }
 
 void Socket::FinishConnect() const {
     int error = 0;
     AddressLength length = sizeof(error);
-    if (getsockopt(handle_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) != 0 ||
-        error != 0) {
-        throw IoError::Connection;
-    }
+    if (getsockopt(handle_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) != 0)
+        error = SocketError();
+    if (error) throw std::system_error(error, std::system_category());
 }
 
-Socket Socket::Accept() const {
-    const auto client = accept(handle_, nullptr, nullptr);
-    if (client == Invalid && Retry()) {
-        return {};
-    }
-    return Socket(client);
+std::uint16_t Socket::LocalPort() const {
+    tcp::endpoint address;
+    AddressLength length = static_cast<AddressLength>(address.capacity());
+    if (getsockname(handle_, address.data(), &length)) throw IoError::Connection;
+    address.resize(length);
+    return address.port();
+}
+
+Socket Socket::Accept(std::string* source) const {
+    tcp::endpoint address;
+    AddressLength length = static_cast<AddressLength>(address.capacity());
+    const auto client = accept(handle_, address.data(), &length);
+    if (client == Invalid && Retry()) return {};
+    Socket result(client);
+    address.resize(length);
+    if (source) *source = Scoped(address.address());
+    return result;
 }
 
 bool Socket::Ready(bool writing, int milliseconds) const {

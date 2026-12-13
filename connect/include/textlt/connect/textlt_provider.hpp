@@ -26,6 +26,7 @@ struct TextLTDiscoveryOptions {
     // Required for advertising a listener. Use a unique, persistent ID per device.
     std::string local_peer_id;
     std::string display_name;
+    std::vector<std::string> additional_interfaces{};
 };
 
 struct TextLTBrowserOptions {
@@ -54,6 +55,8 @@ struct TextLTProviderOptions {
     std::vector<Capability> structured_capabilities{};
     std::function<bool(const TransferMetadata&, const StructuredPayload&)> validate_structured{};
     std::optional<TextLTBrowserOptions> browser;
+    std::vector<std::string> additional_listen_ips{};
+    std::function<void(std::string)> report_network{};
 };
 
 bool IsValidTextLTPeerId(std::string_view peer_id);

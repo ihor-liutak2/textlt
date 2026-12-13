@@ -72,7 +72,7 @@ public:
     Wire(Socket& socket, Deadline deadline, const std::atomic<bool>& stopping,
          const std::atomic<bool>& cancelled);
 
-    void Connect(const std::string& ip, std::uint16_t port) const;
+    std::string PairingBinding() const;
     void Authenticate(const TlsContext* context, bool incoming);
     void RenewDeadline(std::chrono::milliseconds timeout) override { deadline_ = Clock::now() + timeout; }
     void CheckActive() const override { PollTimeout(); }

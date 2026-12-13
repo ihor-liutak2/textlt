@@ -94,11 +94,13 @@ int Wire::RunTls(Operation operation, bool authenticating) const {
     }
 }
 
-void Wire::Connect(const std::string& ip, std::uint16_t port) const {
-    if (!socket_.BeginConnect(ip, port)) {
-        Wait(true);
-        socket_.FinishConnect();
-    }
+std::string Wire::PairingBinding() const {
+    constexpr char label[] = "EXPORTER-TextLT-pairing-v1";
+    std::string bytes(32, 0);
+    if (!tls_ || SSL_export_keying_material(tls_.get(), reinterpret_cast<unsigned char*>(bytes.data()),
+                                            bytes.size(), label, sizeof(label) - 1, nullptr, 0, 0) != 1)
+        throw ProtocolError::Invalid;
+    return bytes;
 }
 
 void Wire::Authenticate(const TlsContext* context, bool incoming) {
