@@ -1,7 +1,5 @@
 # TextLT Connect Architecture
 
-See the [dual-stack implementation plan](connect-dual-stack-plan.md) (Ukrainian) for the implementation stages and release checks.
-
 The standalone library includes the TextLT, LocalSend and IRC providers.
 Telegram is an application-level adapter using the same provider contract.
 Baseline: TextLT `main` at
@@ -175,6 +173,22 @@ The design assumes recipients can accept or decline an incoming transfer. A
 TextLT user can approve a peer for subsequent chat messages. Files and
 structured items are presented as offers, and importing a note or action
 requires another explicit choice after receipt.
+
+## Pending dual-stack release checks
+
+- Build and run the standalone library and editor on Windows, macOS and WSL.
+  Check incoming connections and multicast in both NAT and mirrored WSL modes.
+- On two physical devices, test IPv4-only, IPv6-only and dual-stack networks.
+  Verify IPv6 multicast, link-local scope selection across two interfaces,
+  fallback when the first address fails and manual setup when multicast is blocked.
+- Switch between Wi-Fi and Ethernet, change IP addresses and resume from sleep.
+  Disconnect an interface during a transfer and check for duplicate offers,
+  stalled transfers and leaked sockets.
+- Verify IPv4 discovery with an older TextLT client and transfers in both
+  directions. Check LocalSend v2.2 interoperability and confirm that forged
+  announcements and changed certificates cannot override saved trust.
+- Exercise nearby pairing, reopening a saved chat and recovery from connection
+  errors in a narrow terminal.
 
 ## Public interfaces
 

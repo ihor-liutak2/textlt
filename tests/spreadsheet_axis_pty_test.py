@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from editor_context_menu_pty_test import ESC, Terminal, mouse
 from spreadsheet_pivot_pty_test import tag, write_formula_source, write_source
-from spreadsheet_pty_test import OFFICE_RELS, SHEET_NS, read_xlsx
+from spreadsheet_pty_test import OFFICE_RELS, SHEET_NS, read_xlsx, save_and_read, workbook_status
 
 
 @contextmanager
@@ -22,23 +22,6 @@ def traced_terminal(binary, root, path, env):
     except Exception:
         print(f"PTY trace for {path.name}\n{trace.getvalue()}", file=sys.stderr, end="")
         raise
-
-
-def workbook_status(term, path, *, dirty):
-    term.wait_for(f"{path.name}{' *' if dirty else ''} | XLSX")
-
-
-def save_and_read(term, path, *, dirty=True):
-    workbook_status(term, path, dirty=dirty)
-    # A clean workbook has no status change to acknowledge an explicit save.
-    # Keep the old file open so its inode cannot be reused before the rename.
-    with path.open("rb") as previous:
-        original = os.fstat(previous.fileno())
-        term.send("\x13")
-        term.wait_for_screen(f"atomic replacement of {path.name}",
-                             lambda _: not os.path.samestat(original, path.stat()))
-    workbook_status(term, path, dirty=False)
-    return read_xlsx(path)
 
 
 def column_header(term, column):

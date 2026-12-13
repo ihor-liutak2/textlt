@@ -55,6 +55,23 @@ def read_xlsx(path):
     return sheets
 
 
+def workbook_status(term, path, *, dirty):
+    term.wait_for(f"{path.name}{' *' if dirty else ''} | XLSX")
+
+
+def save_and_read(term, path, *, dirty=True):
+    workbook_status(term, path, dirty=dirty)
+    # A clean workbook has no status change to acknowledge an explicit save.
+    # Keep the old file open so its inode cannot be reused before the rename.
+    with path.open("rb") as previous:
+        original = os.fstat(previous.fileno())
+        term.send("\x13")
+        term.wait_for_screen(f"atomic replacement of {path.name}",
+                             lambda _: not os.path.samestat(original, path.stat()))
+    workbook_status(term, path, dirty=False)
+    return read_xlsx(path)
+
+
 def write_excel_style_fixture(path, *, first_name=LONG_SHEET_NAME, short_name="Q", far_row=1_048_576):
     # Exercise relationships, shared strings, cached results and ignored workbook features.
     def relationships(*entries):
@@ -126,6 +143,18 @@ def choose_cell_action(term, point, action):
         x, y = term.wait_for("Format Cell...")
         return term.click_at((x, y + {"Cut": -4, "Copy": -3, "Paste": -2, "Format Cell...": 0}[action]))
     return term.click_at(term.wait_for(f" {action} "))
+
+
+def resize_column(term, column, next_column, width):
+    left, y = term.position(f" {column} ")
+    right, _ = term.position(f" {next_column} ")
+    term.drag((right - 1, y), (left + width - 1, y))
+    # The press can redraw the old grid before the move and release are rendered.
+    term.wait_for_screen(
+        f"column {column} to reach width {width}",
+        lambda rows: f" {next_column} " in rows[y - 1]
+        and term.position(f" {next_column} ") == (left + width, y),
+    )
 
 
 def grid_pixel(output, anchor, offset, column):
@@ -245,22 +274,22 @@ def run(binary):
             term.position("notes.txt")
             term.position("CSV")
 
-            column_a, header_y = term.position(" A ")
-            column_b, _ = term.position(" B ")
+            column_a, _ = term.position(" A ")
             gutter_edge = column_a - 1
             for width in (25, 12, 10, 15):
-                term.drag((column_b - 1, header_y), (column_a + width - 1, header_y))
+                resize_column(term, "A", "B", width)
                 column_b, _ = term.position(" B ")
                 column_c, _ = term.position(" C ")
                 assert column_b - column_a == width and column_c - column_b == 15, term.rows
 
             _, row_two = term.position("Bob, Jr.")
             term.drag((gutter_edge, row_two + 1), (gutter_edge, row_two + 3))
-            assert term.position('line "two"')[1] == row_two + 1
+            assert term.wait_for('line "two"')[1] == row_two + 1
             assert term.position("Alice")[1] == row_two + 4
             term.click_at((column_b + 1, row_two + 2))
-            term.position("B2 │")
+            term.wait_for("B2 │")
             term.drag((gutter_edge, row_two + 3), (gutter_edge, row_two + 1))
+            term.wait_for_screen("row 2 to collapse", lambda rows: "Alice" in rows[row_two + 1])
             assert term.position("Alice")[1] == row_two + 2
             assert all('line "two"' not in row for row in term.rows), term.rows
             assert any("* data.CSV" in row for row in term.rows), term.rows
@@ -450,9 +479,8 @@ def run(binary):
             term.click_at(cell_b)
             term.position("B2:C2 │ Shared value")
             choose_cell_action(term, cell_b, "Unmerge Cells")
-            column_b, header_y = term.position(" B ")
-            column_c, _ = term.position(" C ")
-            term.drag((column_c - 1, header_y), (column_b + 10, header_y))
+            column_b, _ = term.position(" B ")
+            resize_column(term, "B", "C", 11)
             choose_cell_action(term, cell_b, "Enable Word Wrap")
             assert "Shared" in term.rows[cell_b[1] - 1] and "value" in term.rows[cell_b[1]]
             choose_cell_action(term, cell_b, "Disable Word Wrap")
@@ -476,13 +504,12 @@ def run(binary):
             original = term.wait_for("12.50%")
             _, row_two = term.position("1/2/04")
             term.position("ID 007")
-            column_a, header_y = term.position(" A ")
+            column_a, _ = term.position(" A ")
             column_b, _ = term.position(" B ")
             column_c, _ = term.position(" C ")
             column_d, _ = term.position(" D ")
-            column_e, _ = term.position(" E ")
             assert column_b - column_a == 25 and column_d - column_c == 10
-            term.drag((column_e - 1, header_y), (column_d + 11, header_y))
+            resize_column(term, "D", "E", 12)
             assert term.position(" E ")[0] - column_d == 12
             term.drag((column_a - 1, row_two + 1), (column_a - 1, row_two + 2))
 
@@ -832,13 +859,13 @@ def run_find_and_rename(binary):
             term.send("=Q!A1\r")
             term.click_at((ex + 1, header_y + 2))
             term.send("42\r")
-            term.send("\x13")
-            assert read_xlsx(source)["Input"]["E1"] == ("n", "42")
+            assert save_and_read(term, source)["Input"]["E1"] == ("n", "42")
 
             fx, header_y = term.position(" F ")
             term.click_at((fx + 1, header_y + 2))
             term.send("=Q!A1\r")
             term.send("\x1a")
+            workbook_status(term, source, dirty=False)
 
             term.click_at(term.position("Q  ┊"), button=2)
             term.click_at(term.wait_for(" Rename Sheet... "))
@@ -851,22 +878,18 @@ def run_find_and_rename(binary):
             term.send(f"{ESC}[F" + "\x7f" * len("Bad/Name") + "Résumé 2026\r")
             term.wait_for("Résumé 2026*")
             term.position("0.125")
-            term.send("\x13")
-            saved = read_xlsx(source)
+            saved = save_and_read(term, source)
             assert list(saved) == ["Input", "Résumé 2026", "Sheet 4"]
             assert saved["Input"]["A1"] == ("formula", "'Résumé 2026'!A1")
             assert "F1" not in saved["Input"]
 
             term.send("\x19")
-            term.send("\x13")
-            assert read_xlsx(source)["Input"]["F1"] == ("formula", "'Résumé 2026'!A1")
+            assert save_and_read(term, source)["Input"]["F1"] == ("formula", "'Résumé 2026'!A1")
             term.send("\x1a")
             term.send("\x1a")
-            term.send("\x13")
-            assert read_xlsx(source)["Input"]["E1"] == ("formula", "'Résumé 2026'!A1")
+            assert save_and_read(term, source)["Input"]["E1"] == ("formula", "'Résumé 2026'!A1")
             term.send("\x19")
-            term.send("\x13")
-            assert read_xlsx(source)["Input"]["E1"] == ("n", "42")
+            assert save_and_read(term, source)["Input"]["E1"] == ("n", "42")
 
         with Terminal(binary, root, source, env) as term:
             term.click_at(term.wait_for("Résumé 2026┊"))
