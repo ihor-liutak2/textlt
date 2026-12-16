@@ -182,6 +182,10 @@ int main() {
         "Sheet should offer function insertion and pivot creation.");
     Expect(menu_bar.CommandIdAt(sheet_index, 2) == "sheet.view_settings",
         "Automatic workbooks outside a pivot should hide recalculation and pivot refresh.");
+    Expect(menu_bar.CommandIdAt(sheet_index, 3) == "sheet.insert_chart" &&
+            menu_bar.CommandIdAt(sheet_index, 4) == "sheet.next_chart" &&
+            menu_bar.CommandIdAt(sheet_index, 5) == "sheet.chart_properties",
+        "Sheet should offer chart insertion, selection and properties.");
     menu_bar.SetRecalculateVisible(true);
     Expect(menu_bar.CommandIdAt(sheet_index, 1) == "sheet.recalculate",
         "Sheet should offer recalculation for a Manual workbook.");

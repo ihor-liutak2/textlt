@@ -123,6 +123,30 @@ void Primitives() {
     Check(!Occupied(Render(doc,{0,0,{}})),"collapsed viewport");
 }
 
+void ChartLabels() {
+    Chart chart;
+    chart.legend = Legend::Right;
+    chart.horizontal = "Month";
+    chart.vertical = "Sales";
+    chart.categories = {"Feb","Mar"};
+    chart.series.push_back({"Plan",0x33bbcc,{Point{0,3},Point{1,7}}});
+    Object object;
+    object.box = {0,0,120,80};
+    object.style.fill = 0x102030;
+    object.content = chart;
+    Document scene;
+    scene.Add(object);
+    auto canvas = Render(scene,{60,20,{}});
+    std::string labels;
+    for (int y = 0; y < 20; ++y) {
+        for (int x = 0; x < 60; ++x) labels += canvas.GetCell(x,y).character;
+        labels += "\n";
+    }
+    for (const auto* name : {"Month","Sales","Plan","Feb","Mar"})
+        Check(labels.find(name) != std::string::npos,"chart label missing");
+    Check(canvas.GetCell(10,5).background_color == ftxui::Color::RGB(16,32,48),"chart background");
+}
+
 void Charts() {
     for (auto plot : {Plot::Column,Plot::Bar,Plot::Line,Plot::Area,Plot::Scatter,Plot::Pie,Plot::Doughnut}) {
         Document doc;
@@ -148,4 +172,5 @@ int main() {
     Rendering();
     Primitives();
     Charts();
+    ChartLabels();
 }

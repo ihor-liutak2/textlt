@@ -152,6 +152,50 @@ bool TextltApp::HandleSheetFunctionRangePick(ftxui::Event event) {
     return true;
 }
 
+void TextltApp::OpenChart(bool insert) {
+    const auto pane = ActiveSpreadsheet();
+    if (!pane) return;
+    CloseDropdown();
+    const auto document = pane->BoundDocument();
+    if (document->read_only || FileManager::IsCsvPath(document->path)) {
+        NotifyWarning("Chart editing requires a writable XLSX workbook.");
+        return;
+    }
+    if (!CommitSpreadsheetEdits(document.get())) return;
+    try {
+        const auto sheet = pane->ActiveSheetId();
+        auto& session = *document->spreadsheet;
+        session.Synchronize();
+        const auto index = session.FindSheet(sheet).value();
+        auto& book = *session.Native().Get();
+        uint32_t id = 0;
+        if (!insert) {
+            const auto ids = SheetCharts(book,index);
+            id = pane->DrawingId();
+            if (!id && ids.size() == 1) id = ids.front();
+            if (std::find(ids.begin(),ids.end(),id) == ids.end())
+                throw std::runtime_error(ids.empty() ? "This worksheet has no charts." :
+                    "Alt-click the chart you want to edit.");
+        }
+        ChartEditor editor(book,index,id,pane->SelectedRange());
+        chart_modal_.Open(book,std::move(editor),[this, document, sheet, index, id](ChartEditor& draft, bool remove) {
+            auto current = ActiveSpreadsheet();
+            if (!current || !current->Edits(document.get()) || document->read_only ||
+                current->ActiveSheetId() != sheet || document->spreadsheet->FindSheet(sheet) != index)
+                throw std::runtime_error("The active worksheet changed.");
+            auto& native = *document->spreadsheet->Native().Get();
+            auto change = remove ? DeleteChart(native,index,id) : draft.Apply(native);
+            if (!change.id) return;
+            current->SelectDrawing(remove ? 0 : change.id);
+            current->record_chart(std::move(change));
+        });
+        SetActiveLayer(UiLayer::Chart);
+        chart_modal_.View()->TakeFocus();
+    } catch (const std::exception& error) {
+        NotifyWarning(error.what());
+    }
+}
+
 void TextltApp::OpenPivotTable() {
     if (workspace_mode_ != WorkspaceMode::Documents) return;
     const auto component = ActiveSpreadsheet();

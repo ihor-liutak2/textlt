@@ -13,6 +13,7 @@
 namespace textlt::graphics {
 namespace {
 
+constexpr Color palette[] = {0x5599ff,0xff924d,0x60cd86,0xe971af,0xffda55,0xae83fc};
 constexpr double tau = 6.283185307179586;
 using Points = std::vector<Point>;
 const Points corners{{0,0},{1,0},{1,1},{0,1}};
@@ -140,6 +141,93 @@ public:
 
     void PlotChart(const Chart&, const Transform&);
 
+    // A chart background owns the cell background. Painting it as dots would
+    // saturate the Braille mask before the series are drawn.
+    void ChartBackground(const Object& object, const Transform& t) {
+        auto style = object.style;
+        if (style.fill) {
+            ftxui::Cell cell;
+            cell.character = " ";
+            cell.background_color = Ink(*style.fill);
+            for (int y = 0; y < h; y += 4)
+                for (int x = 0; x < w; x += 2)
+                    if (Rect{}.Contains(t.Inverse({x+1.,y+2.}))) canvas.DrawCell(x,y,cell);
+            style.fill.reset();
+        }
+        PolygonDots(corners,t,style);
+    }
+
+    static Color SliceColor(const Chart& chart, size_t i) {
+        return i == 0 ? chart.series.front().color.value_or(palette[0]) : palette[i%6];
+    }
+
+    void ChartLayout(const Chart& chart, const Transform& t, bool title, Color textColor) {
+        const double rows = std::hypot(t.y.x,t.y.y)/4;
+        const double cols = std::hypot(t.x.x,t.x.y)/2;
+        if (!std::isfinite(rows) || !std::isfinite(cols)) return;
+        const double line = 1.1/std::max(1.,rows);
+        double top = title ? std::min(.25,line+.03) : .04, bottom = .96, left = .04, right = .96;
+        const bool side = chart.legend == Legend::Left || chart.legend == Legend::Right ||
+            chart.legend == Legend::TopRight;
+        const bool legend = chart.legend != Legend::None && rows >= 5 && cols >= 12;
+        const bool axes = rows >= 8 && chart.plot != Plot::Pie && chart.plot != Plot::Doughnut;
+        const double axisY = top;
+        if (axes && !chart.vertical.empty()) top += line;
+        if (axes && !chart.horizontal.empty()) bottom -= line;
+        const double legendY = chart.legend == Legend::Bottom ? bottom-line : top;
+        if (legend && !chart.overlay) {
+            if (chart.legend == Legend::Left) left += .28;
+            else if (side) right -= .28;
+            else if (chart.legend == Legend::Bottom) bottom -= line;
+            else top += line;
+        }
+        const bool labels = axes && rows >= 10 && cols >= 24 &&
+            chart.plot != Plot::Scatter && !chart.categories.empty();
+        const bool bar = chart.plot == Plot::Bar;
+        const double labelWidth = std::min(.2,12/std::max(1.,cols));
+        if (labels) {
+            if (bar) left += labelWidth;
+            else bottom -= line;
+        }
+        PlotChart(chart,t.Local({left,top,right-left,bottom-top},0));
+        auto caption = [&](std::string value, double x, double y, double width, Color ink) {
+            Object label;
+            label.text.value = std::move(value);
+            label.text.color = ink;
+            Label(label,t.Local({x,y,width,line},0));
+        };
+        if (axes) {
+            caption(chart.vertical,.04,axisY,.92,textColor);
+            caption(chart.horizontal,.04,.96-line,.92,textColor);
+        }
+        if (labels) {
+            const auto count = chart.categories.size();
+            const double step = (bar ? bottom-top : right-left)/count;
+            const double spacing = bar ? line : 8/cols;
+            const auto stride = std::max<size_t>(1,static_cast<size_t>(std::ceil(spacing/step)));
+            for (size_t i = 0; i < count; i += stride) {
+                const double offset = (i+.5)*step;
+                if (bar) caption(chart.categories[i],left-labelWidth,top+offset-line/2,labelWidth,textColor);
+                else {
+                    const double width = std::min(step*stride,2*std::min(offset,right-left-offset));
+                    caption(chart.categories[i],left+offset-width/2,bottom,width,textColor);
+                }
+            }
+        }
+        if (!legend) return;
+        const bool radial = chart.plot == Plot::Pie || chart.plot == Plot::Doughnut;
+        const auto count = radial && !chart.series.empty() ? chart.series.front().points.size() : chart.series.size();
+        const auto shown = std::min(count,static_cast<size_t>(std::min(1000.,side ? rows*.65 : std::max(1.,cols/10))));
+        for (size_t i = 0; i < shown; ++i) {
+            auto name = radial ? (i < chart.categories.size() ? chart.categories[i] : "") : chart.series[i].name;
+            if (name.empty()) name = (radial ? "" : "Series ") + std::to_string(i+1);
+            const double width = side ? .27 : .92/shown;
+            const double x = side ? (chart.legend == Legend::Left ? .02 : .71) : .04+width*i;
+            auto ink = radial ? SliceColor(chart,i) : chart.series[i].color.value_or(palette[i%6]);
+            caption((ascii ? "* " : "■ ") + name,x,legendY+(side ? i*line : 0),width,ink);
+        }
+    }
+
     void Paint(const Object& o, Transform parent) {
         auto t = parent.Local(o.box,o.rotation);
         if (auto group = std::get_if<Group>(&o.content)) {
@@ -156,15 +244,14 @@ public:
             }
         } else if (auto poly = std::get_if<Polygon>(&o.content)) PolygonDots(poly->vertices,t,o.style);
         else if (auto chart = std::get_if<Chart>(&o.content)) {
-            PolygonDots(corners,t,o.style);
-            PlotChart(*chart,t.Local({.07,o.text.value.empty() ? .07 : .22,.86,o.text.value.empty() ? .86 : .71},0));
+            ChartBackground(o,t);
+            ChartLayout(*chart,t,!o.text.value.empty(),o.text.color);
         } else PolygonDots(Outline(std::get<Shape>(o.content)),t,o.style);
         Label(o,t);
     }
 };
 
 void Painter::PlotChart(const Chart& chart, const Transform& t) {
-    constexpr Color palette[] = {0x5599ff,0xff924d,0x60cd86,0xe971af,0xffda55,0xae83fc};
     const auto kind = chart.plot;
     if (chart.series.empty()) return;
     auto valid = [](const std::optional<Point>& p) { return p && std::isfinite(p->x) && std::isfinite(p->y); };
@@ -186,7 +273,7 @@ void Painter::PlotChart(const Chart& chart, const Transform& t) {
             double r = kind == Plot::Pie ? 0 : std::clamp(chart.hole,0.,1.);
             for (int j = steps; j >= 0; --j)
                 sector.push_back({.5+r*(sector[j].x-.5),.5+r*(sector[j].y-.5)});
-            PolygonDots(std::move(sector),t,{palette[i%6],std::nullopt});
+            PolygonDots(std::move(sector),t,{SliceColor(chart,i),std::nullopt});
             angle += arc;
         }
         return;
@@ -244,7 +331,7 @@ public:
                 auto cell = canvas_.GetCell(x,y);
                 if (cell.character.empty()) continue;
                 auto& dest = screen.CellAt(box_.x_min+x,box_.y_min+y);
-                cell.background_color = dest.background_color;
+                if (cell.background_color == ftxui::Color::Default) cell.background_color = dest.background_color;
                 dest = std::move(cell);
             }
     }

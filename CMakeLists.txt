@@ -390,6 +390,7 @@ add_executable(textlt
   src/modals/pivot_condition_editor.cpp
   src/modals/modal_sheet_function.cpp
   src/modals/modal_sheet_sort.cpp
+  src/modals/modal_chart.cpp
   src/sheet/spreadsheet_component.cpp
   src/sheet/spreadsheet_component/display.cpp
   src/sheet/spreadsheet_component/fill.cpp
@@ -559,6 +560,7 @@ endblock()
 
 target_sources(textlt PRIVATE
   src/sheet/formulon_graphics.cpp
+  src/sheet/chart_editor.cpp
   src/sheet/formulon_check.cpp
   src/sheet/formulon_workbook.cpp)
 add_library(textlt_graphics STATIC src/graphics/document.cpp)
@@ -1192,6 +1194,10 @@ if(UNIX)
     add_test(NAME textlt_spreadsheet_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
+    add_test(NAME textlt_spreadsheet_chart_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> chart)
+    set_tests_properties(textlt_spreadsheet_chart_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_graphics_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> graphics)

@@ -47,11 +47,15 @@ struct Series {
     std::optional<Color> color;
     std::vector<std::optional<Point>> points;
 };
+enum class Legend { None, Bottom, Top, Left, Right, TopRight };
 struct Chart {
     Plot plot = Plot::Column;
     std::vector<Series> series;
     double hole = 0.5;
     std::vector<std::string> categories;
+    Legend legend = Legend::None;
+    std::string horizontal, vertical;
+    bool overlay = false;
 };
 struct Group { double width = 1, height = 1; };
 struct Object {

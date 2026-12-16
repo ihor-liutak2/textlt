@@ -485,6 +485,7 @@ TextltApp::TextltApp()
           },
           [this] { ClosePivotTable(); }),
       sheet_sort_modal_(current_theme_, [this] { CloseSpreadsheetSort(); }),
+      chart_modal_(current_theme_, [this] { chart_modal_.Close(); FocusEditor(); }),
       sheet_function_modal_(current_theme_, [this] { CloseSheetFunction(); },
           [this] { ActiveSpreadsheet()->BeginFormulaRangePick(); }),
       spreadsheet_rename_(current_theme_, [this] { CloseSpreadsheetRename(); }),
@@ -727,6 +728,12 @@ TextltApp::TextltApp()
                     CellChange{address, std::move(before), std::move(after)}}});
             },
             [this] { OpenSheetFunction(); });
+        spreadsheet_panes_[pane_index]->record_chart = [this, pane_index](ChartChange change) {
+            const auto& pane = spreadsheet_panes_[pane_index];
+            const auto doc = pane->BoundDocument();
+            RememberSpreadsheetEdit({{doc, pane->ActiveSheetId(), doc->spreadsheet->date1904, std::move(change)}});
+        };
+        spreadsheet_panes_[pane_index]->edit_chart = [this] { OpenChart(false); };
         auto pane_content = ftxui::Container::Tab({
             editor_pane_components_[pane_index],
             spreadsheet_panes_[pane_index],
@@ -957,6 +964,7 @@ TextltApp::TextltApp()
         ftxui::Renderer([this] { return RenderSpreadsheetConfirmation(); }),
         pivot_table_modal_.View(),
         sheet_sort_modal_.View(),
+        chart_modal_.View(),
         sheet_function_modal_.View(),
         spreadsheet_rename_.View(),
     }, &active_layer_index_);

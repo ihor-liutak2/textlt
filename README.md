@@ -66,13 +66,19 @@ Accounting, Date, Time, Percentage, Fraction, Scientific, Text, and Custom.
 Custom Excel format codes are preserved on save. TextLT previews common
 number and date patterns and displays the raw value for unsupported patterns.
 
-Sheets previews [drawings and charts](docs/graphics.md) from Formulon.
-Alt-click a drawing to select it, use arrow keys to move it or Shift+arrow
-keys to resize it, and press Escape to return to cells. These anchor edits
-are outside the cell undo history. They require a writable XLSX workbook
-and a terminal that forwards modified mouse events. Unsupported drawings
-show a placeholder. Formulon saves the workbook, including properties
-that the terminal preview cannot display.
+To create an Excel chart, select the data and choose **Sheet → Insert Chart**.
+The [chart editor](docs/graphics.md#creating-and-editing-charts) previews
+Column, Bar, Line, Area, Scatter, Pie and Doughnut charts. Select an existing
+chart with Alt-click or **Sheet → Select Next Chart**, then press Enter or
+choose **Sheet → Chart Properties**. Apply commits the draft. Cancel and
+Escape leave the workbook unchanged.
+
+Arrow keys move a selected drawing and Shift+arrow keys resize it. Escape
+returns to cells. Chart insertion, editing, movement, resizing and deletion
+support Undo and Redo. Other drawing movements are outside cell history.
+Chart editing requires a writable XLSX workbook. Formulon retains the
+workbook and its Office drawing parts, including unsupported objects
+represented by placeholders in the [terminal preview](docs/graphics.md).
 
 ---
 

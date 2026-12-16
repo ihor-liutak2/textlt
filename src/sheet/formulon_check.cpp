@@ -1,5 +1,7 @@
 #include "formulon_check.hpp"
 #include "formulon_graphics.hpp"
+#include "sheet/chart_editor.hpp"
+#include "graphics/renderer.hpp"
 #include <c_api/parts/common.h>
 #include <chart/chart_edit.h>
 #include <drawing/shape_edit.h>
@@ -19,6 +21,132 @@
 
 namespace textlt {
 namespace {
+
+void CheckChartEditor() {
+    namespace fm = formulon;
+    FormulonWorkbook book;
+    auto& native = *book.Get();
+    RequireFormulon(fm_sheet_set_text(&native, 0, 0, 0, "Year"), "Write categories");
+    RequireFormulon(fm_sheet_set_text(&native, 0, 0, 1, "Sales"), "Write header");
+    for (uint32_t i = 1; i <= 4; ++i) {
+        RequireFormulon(fm_sheet_set_number(&native, 0, i, 0, 2000+i), "Write X");
+        RequireFormulon(fm_sheet_set_number(&native, 0, i, 1, i*10), "Write Y");
+    }
+    const CellRange range{{0,0},{4,1}};
+    {
+        ChartEditor editor(native,0,0,range);
+        editor.settings.header_row = 1;
+        editor.settings.header_column = 2;
+        editor.settings.direction = 1;
+        editor.Preview(native);
+        if (editor.series.size() != 2) throw std::runtime_error("Missing numeric series");
+        editor.settings.type = 5;
+        editor.Preview(native);
+        if (editor.series.size() != 1 || editor.series.front().fields.categories.empty())
+            throw std::runtime_error("Scatter did not re-split XY data");
+        editor.series.front().fields.color = "8833AA";
+        auto created = editor.Apply(native);
+        ChartEditor properties(native,0,created.id,range);
+        properties.Preview(native);
+        if (properties.series.front().fields.color != "8833AA")
+            throw std::runtime_error("Scatter marker color was lost");
+        properties.settings.type = 0;
+        properties.settings.range = "B2:B4";
+        properties.settings.header_row = 2;
+        properties.settings.header_column = 2;
+        properties.Preview(native);
+        properties.series.push_back({{}, {"Cost", "", "A2:A4", "CC5555"},false,true});
+        properties.Apply(native);
+        ChartEditor updated(native,0,created.id,range);
+        updated.Preview(native);
+        if (updated.series.size() != 2) throw std::runtime_error("Failed to add a series");
+        updated.series[0].removed = true;
+        updated.Apply(native);
+        auto data = fm::get_chart_data(*native.wb,0,created.id);
+        if (!data || data.value().series.size() != 1 || data.value().series[0].points.size() != 3 ||
+            data.value().series[0].points.front().value != 2001)
+            throw std::runtime_error("Series edit dropped the wrong source");
+        const auto before = CaptureChart(native,0,created.id);
+        ChartEditor invalid(native,0,created.id,range);
+        invalid.settings.title = "Not committed";
+        invalid.settings.range = "#REF!";
+        try {
+            invalid.Apply(native);
+            throw std::logic_error("Invalid range accepted");
+        } catch (const std::runtime_error&) {}
+        if (before.snapshot != CaptureChart(native,0,created.id).snapshot)
+            throw std::runtime_error("Invalid chart edit changed workbook");
+        DeleteChart(native,0,created.id);
+    }
+    for (int type = 0; type < 7; ++type) {
+        ChartEditor create(native,0,0,range);
+        auto& s = create.settings;
+        if (s.range != "A1:B5") throw std::runtime_error("Chart selection mismatch");
+        s.type = type;
+        s.title = "Forecast";
+        s.header_row = s.header_column = 1;
+        s.direction = 1;
+        s.anchor = "D3";
+        s.width = "350";
+        s.height = "200";
+        s.hole = "65";
+        s.legend = 4;
+        graphics::Document preview;
+        preview.Add(create.Preview(native));
+        auto canvas = graphics::Render(preview,graphics::Viewport::Fit(50,16,preview.Layers().front().box));
+        if (!SheetCharts(native,0).empty() || create.series.size() != 1 || canvas.width() != 100)
+            throw std::runtime_error("Invalid chart preview");
+        auto insert = create.Apply(native);
+        auto id = insert.id;
+        auto model = fm::get_chart(*native.wb,0,id);
+        if (!model || model.value().title.text != "Forecast" || model.value().from.col != 3 ||
+            model.value().from.row != 2 || model.value().legend.position != fm::ChartLegendPosition::kRight)
+            throw std::runtime_error("Chart creation failed");
+        ReplayChart(native,0,insert);
+        if (!SheetCharts(native,0).empty()) throw std::runtime_error("Undo insert failed");
+        ReplayChart(native,0,insert);
+        FormulonWorkbook imported(book.SaveXlsx());
+        auto& loaded = *imported.Get();
+        ChartEditor edit(loaded,0,id,range);
+        if (edit.settings.type != type) throw std::runtime_error("XLSX chart type changed");
+        edit.settings.title = "Annual sales";
+        edit.settings.type = 2;
+        edit.settings.legend = 2;
+        edit.settings.horizontal = "Years";
+        edit.settings.vertical = "USD";
+        edit.settings.background = "123456";
+        edit.settings.anchor = "F4";
+        edit.settings.width = "400";
+        edit.Preview(loaded);
+        edit.series.at(0).fields.color = "45CCAA";
+        edit.series.at(0).fields.name = "Revenue";
+        edit.series.at(0).fields.values = "B2:B4";
+        edit.series.at(0).fields.categories = "A2:A4";
+        const auto before = CaptureChart(loaded,0,id);
+        const auto projected = edit.Preview(loaded);
+        if (CaptureChart(loaded,0,id).snapshot != before.snapshot ||
+            std::get<graphics::Chart>(projected.content).series.front().points.size() != 3)
+            throw std::runtime_error("Draft changed the workbook or ignored series");
+        auto change = edit.Apply(loaded);
+        ReplayChart(loaded,0,change);
+        if (CaptureChart(loaded,0,id).snapshot != before.snapshot)
+            throw std::runtime_error("Chart undo did not restore original parts");
+        ReplayChart(loaded,0,change);
+        FormulonWorkbook saved(imported.SaveXlsx());
+        auto& final = *saved.Get();
+        ChartEditor verify(final,0,id,range);
+        verify.Preview(final);
+        if (verify.settings.type != 2 || verify.settings.title != "Annual sales" || verify.settings.legend != 2 ||
+            verify.settings.vertical != "USD" || verify.settings.horizontal != "Years" ||
+            verify.settings.anchor != "F4" || verify.settings.width != "400" || verify.settings.background != "123456" ||
+            verify.series.front().fields.color != "45CCAA" || verify.series.front().fields.name != "Revenue")
+            throw std::runtime_error("Chart edit round trip failed for type " + std::to_string(type));
+        auto deletion = DeleteChart(native,0,id);
+        ReplayChart(native,0,deletion);
+        if (SheetCharts(native,0).size() != 1) throw std::runtime_error("Undo delete failed");
+        ReplayChart(native,0,deletion);
+    }
+}
 
 void CheckDrawingRoundTrip() {
     namespace fm = formulon;
@@ -353,6 +481,7 @@ bool CheckFormulon() {
     std::cout << "Formula locale round trip passed: " << english << " -> " << localized
               << " -> " << result << '\n';
     try {
+        CheckChartEditor();
         CheckDrawingRoundTrip();
         CheckPivotRoundTrip();
         CheckTextltPivotProjection();

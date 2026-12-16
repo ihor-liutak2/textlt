@@ -12,6 +12,8 @@ Link `textlt_graphics_ftxui` to use the FTXUI renderer as well.
 | `document.hpp` | Document ownership, ordered layers, identifiers, hit regions and controller |
 | `renderer.hpp` | Viewport fitting, rasterization to Canvas and transparent overlay element |
 | `sheet/formulon_graphics.hpp` | Worksheet projection and anchor edits in the application target |
+| `sheet/chart_editor.hpp` | Draft settings, native chart edits and reversible chart snapshots |
+| `modals/modal_chart.hpp` | Shared Insert Chart and Chart Properties modal |
 
 ```cpp
 #include "graphics/renderer.hpp"
@@ -109,9 +111,71 @@ The terminal must forward Alt with mouse events. Formulon's partial
 `update_drawing` patch keeps the original anchor kind, offsets and
 unrelated properties. Only shapes, connectors and charts with one-cell or
 two-cell anchors are editable. Read-only documents and protected objects
-cannot be changed. Changes mark the session dirty outside cell undo history.
-Existing XLSX save diagnostics still reject reported losses. TextLT offers
-no drawing insertion or chart-source editing UI.
+cannot be changed. Shape movements mark the session dirty outside cell undo history.
+Chart edits use the spreadsheet history. Existing XLSX save diagnostics
+still reject reported losses.
+
+## Creating and editing charts
+
+Select a rectangular range in a writable workbook, then choose **Sheet →
+Insert Chart**. The source initially matches the selection. For example,
+select A1:C8 with month names in column A, revenue and cost in B and C,
+and labels in row 1. Choose Columns, set both header choices to Yes, and
+select Line to compare revenue and cost by month.
+
+Use **Sheet → Chart Properties** to edit the only chart on a sheet. With
+multiple charts, select one with Alt-click or **Sheet → Select Next Chart**.
+Enter opens properties for a selected chart. Click the tabs or focus them
+and use Left and Right. Move between fields with Tab, Shift+Tab or the
+arrow keys. Click a choice or use Left and Right to cycle its values.
+The preview moves below the form in narrow terminals. The wheel over the
+preview and the −, Fit and + controls change preview zoom only.
+
+| Tab | Controls |
+| --- | --- |
+| Data | Type, title, rectangular source, series in rows or columns and header detection |
+| Series | Cycle series, set name, category or X reference, value or Y reference and RGB color. Add, remove or restore a series. |
+| Style | Legend placement and overlay, horizontal and vertical axis titles, RGB background and doughnut hole percentage (10–90) |
+| Size | Top-left cell and width and height in logical pixels at 96 dpi |
+
+Enter ranges as A1 references, such as `B2:B8`. A name or title beginning
+with `=` links to a cell. Enter colors as six hex digits, such as `2589DB`.
+Choose the data range, orientation, headers and scatter mode before
+customizing individual series. Changing these settings can regenerate
+series from the range. Scatter uses X/Y pairs. Pie and doughnut previews
+require one series. Axis titles apply to charts with axes. A chart defined
+by unrelated series may have no rectangular source. Edit its individual
+references to keep that layout.
+
+**Apply** commits the draft. **Cancel** or Escape discards it. **Delete**
+in Chart Properties or the Delete key on a selected chart removes it.
+Ctrl+Z and Ctrl+Y undo and redo changes, including insertion, movement,
+resizing and deletion. Save as XLSX to keep charts. CSV has no charts.
+
+### Data flow and preservation
+
+`ChartEditor` keeps settings and per-series edits. Opening a dialog never
+inserts a temporary Excel object. For new sources Formulon splits the
+range and builds a chart template in memory. Existing charts use the typed
+Formulon model. Both paths pass through `ProjectChart`, the same data
+resolver and graphics renderer used by the worksheet. Each sheet redraw
+resolves references against the live workbook, including edited cells.
+The draft preview is regenerated when a field changes.
+
+Apply uses Formulon's chart insertion and typed patch APIs. It leaves
+untouched properties in their original parts. Range and chart type changes
+can restructure series and axes according to Formulon's conversion rules.
+For existing charts a native drawing snapshot captures the original chart,
+anchor, position in the drawing list and related parts before patching.
+A failed patch restores that snapshot. Undo and Redo exchange the current
+drawing with the saved state. An absent drawing represents one side of
+an insertion or deletion. Snapshots are held in bounded spreadsheet history
+and are never written as application metadata.
+
+Chart sheets, pivot charts, ChartEx, multiple plots, stacked previews and
+unsupported chart families are outside the editor's supported scope.
+Absolute anchors cannot be repositioned in the editor. The terminal
+approximates colors and layout. Excel may display additional formatting.
 
 ## Terminal limits and checks
 
@@ -121,12 +185,13 @@ upright, clips at glyph boundaries and supports explicit line breaks.
 The ASCII viewport option substitutes simple marks and question marks for
 non-ASCII labels. Very small objects may disappear or merge. Rich text,
 effects, gradients, partial opacity, precise font metrics, automatic
-routing, legends, tick labels and full Excel axis formatting are outside
+routing, full legends, tick labels and full Excel axis formatting are outside
 the preview. Canvas allocation depends on visible cells (up to four
 million), while chart data depends on visible series size.
 
-Run `ctest --test-dir build -R 'graphics|formulon'` after building.
+Run `ctest --test-dir build -R 'graphics|formulon|spreadsheet_chart'` after building.
 The C++ tests cover geometry, selection, layering, group transforms, charts,
 clipping and XLSX round trips. On systems with the PTY tests enabled,
 the terminal test checks selection, movement, resizing and preservation of
-rich text and anchor offsets in the saved XML.
+rich text and anchor offsets in the saved XML. The chart test also exercises
+live preview, Cancel, native XLSX output, deletion and Undo/Redo across saves.

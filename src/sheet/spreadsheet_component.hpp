@@ -18,6 +18,7 @@
 namespace textlt {
 
 class DocumentSession;
+struct ChartChange;
 struct Theme;
 
 class SpreadsheetComponent : public ftxui::ComponentBase {
@@ -61,6 +62,10 @@ public:
     std::optional<size_t> SheetTabAt(int x, int y) const;
     void SelectSheet(size_t index);
     bool HasCellRange() const;
+    uint32_t DrawingId() const { return drawing_id_; }
+    void SelectDrawing(uint32_t id) { drawing_id_ = id; }
+    std::function<void(ChartChange)> record_chart;
+    std::function<void()> edit_chart;
     std::shared_ptr<DocumentSession> BoundDocument() const { return document_; }
     uint64_t ActiveSheetId() const { return active_sheet_id_; }
     CellRange SelectedRange() const { return Selection(); }

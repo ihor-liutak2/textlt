@@ -48,6 +48,7 @@
 #include "sheet/spreadsheet_component.hpp"
 #include "modals/modal_pivot_table.hpp"
 #include "modals/modal_sheet_sort.hpp"
+#include "modals/modal_chart.hpp"
 #include "modals/modal_sheet_function.hpp"
 #include "sheet/spreadsheet_cell_format.hpp"
 #include "sheet/spreadsheet_view_settings.hpp"
@@ -145,6 +146,7 @@ private:
         SpreadsheetConfirmation,
         PivotTable,
         SheetSort,
+        Chart,
         SheetFunction,
         SpreadsheetRename,
     };
@@ -285,6 +287,7 @@ private:
     void UndoSpreadsheetEdit(bool redo);
     void OpenSpreadsheetTabContextMenu(int x, int y, const std::shared_ptr<SpreadsheetComponent>& pane,
         size_t index);
+    void OpenChart(bool insert);
     void OpenPivotTable();
     void OpenSheetFunction();
     void RecalculateSpreadsheet();
@@ -611,6 +614,7 @@ private:
     SpreadsheetCellFormatModal spreadsheet_cell_format_;
     PivotTableModal pivot_table_modal_;
     SheetSortModal sheet_sort_modal_;
+    ChartModal chart_modal_;
     SheetFunctionModal sheet_function_modal_;
     SpreadsheetRenameModal spreadsheet_rename_;
     std::shared_ptr<DocumentSession> pivot_document_;
@@ -716,7 +720,7 @@ private:
         std::weak_ptr<DocumentSession> document;
         uint64_t sheet;
         bool date1904;
-        std::variant<AxisSnapshot, SheetSortOrder, CellChange> operation;
+        std::variant<AxisSnapshot, SheetSortOrder, CellChange, ChartChange> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
     struct SpreadsheetHistoryEntry {

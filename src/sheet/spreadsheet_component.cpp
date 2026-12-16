@@ -9,6 +9,7 @@
 #include "ftxui/component/event.hpp"
 #include "sheet/formulon_workbook.hpp"
 #include "sheet/formulon_graphics.hpp"
+#include "sheet/chart_editor.hpp"
 #include "shortcut_key.hpp"
 
 namespace textlt {
@@ -292,9 +293,35 @@ bool SpreadsheetComponent::OnEvent(Event event) {
     if (drawing_id_) {
         const int dx = (event == Event::ArrowRight || shift("RIGHT")) - (event == Event::ArrowLeft || shift("LEFT"));
         const int dy = (event == Event::ArrowDown || shift("DOWN")) - (event == Event::ArrowUp || shift("UP"));
-        if (dx || dy) {
+        if (event == Event::Return && edit_chart) {
+            edit_chart();
+            return true;
+        }
+        if (dx || dy || event == Event::Delete) {
             auto& session = *document_->spreadsheet;
             const bool resize = shift("LEFT") || shift("RIGHT") || shift("UP") || shift("DOWN");
+            if (CanChangeSheetLayout() && session.LoadedWorkbook() && record_chart) {
+                try {
+                    auto& book = *session.Native().Get();
+                    const auto charts = SheetCharts(book, active_sheet_);
+                    if (std::find(charts.begin(), charts.end(), drawing_id_) != charts.end()) {
+                        if (event == Event::Delete) {
+                            record_chart(DeleteChart(book, active_sheet_, drawing_id_));
+                            drawing_id_ = 0;
+                        } else {
+                            auto before = CaptureChart(book, active_sheet_, drawing_id_);
+                            if (!AdjustDrawing(book, active_sheet_, drawing_id_, dx, dy, resize))
+                                throw std::runtime_error("Cannot change chart position or size");
+                            record_chart(std::move(before));
+                        }
+                        return true;
+                    }
+                } catch (const std::exception& e) {
+                    if (report_error_) report_error_(e.what());
+                    return true;
+                }
+            }
+            if (event == Event::Delete) return true;
             if (CanChangeSheetLayout() && session.LoadedWorkbook() &&
                 AdjustDrawing(*session.Native().Get(), active_sheet_, drawing_id_, dx, dy, resize)) {
                 session.MarkUntrackedEdit(active_sheet_id_);

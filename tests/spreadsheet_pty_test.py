@@ -622,6 +622,83 @@ def run(binary):
             term.wait_for("=literal")
 
 
+def run_chart(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-chart-") as directory:
+        root = Path(directory)
+        source = root / "chart.xlsx"
+        write_excel_style_fixture(source, far_row=100)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+
+        def chart_parts():
+            with ZipFile(source) as book:
+                return [book.read(part) for part in book.namelist() if re.fullmatch(r"xl/charts/chart\d+.xml", part)]
+
+        with Terminal(binary, root, source, env) as term:
+            def command(label):
+                term.click(" Sheet ")
+                term.click_at(term.wait_for(label))
+
+            workbook_status(term, source, dirty=False)
+            term.click("Q  ┊")
+            term.drag(term.wait_for("12.50%"), term.position("1/2/04"))
+            command("Insert Chart...")
+            term.wait_for("A1:A2")
+            term.wait_for("Preview")
+            term.send(ESC + "[C")
+            term.wait_for("Bar ›")
+            term.click("Chart title")
+            term.send("Income")
+            term.wait_for_screen("preview title", lambda rows: sum(r.count("Income") for r in rows) >= 2)
+            term.click("Apply")
+            workbook_status(term, source, dirty=True)
+            term.send("\x1a")
+            workbook_status(term, source, dirty=False)
+            term.send("\x19")
+            save_and_read(term, source)
+            original, = chart_parts()
+            assert b"Income" in original and b"barChart" in original and b"$A$1:$A$2" in original
+
+            term.send(ESC)
+            command("Select Next Chart")
+            term.send(ESC + "[C")
+            workbook_status(term, source, dirty=True)
+            term.send("\x1a")
+            workbook_status(term, source, dirty=False)
+            term.send("\r")
+            term.wait_for("Chart Properties")
+            term.click("Style")
+            term.click_at(term.wait_for("Horizontal axis"))
+            term.send("Discard")
+            term.click("Cancel")
+            workbook_status(term, source, dirty=False)
+            command("Chart Properties...")
+            term.click("Style")
+            term.click_at(term.wait_for("Horizontal axis"))
+            term.send("Year")
+            term.click("Series")
+            term.click_at(term.wait_for("Label or =A1"))
+            term.send("Revenue")
+            term.click("Apply")
+            workbook_status(term, source, dirty=True)
+            term.send("\x1a")
+            workbook_status(term, source, dirty=False)
+            term.send("\x19")
+            save_and_read(term, source)
+            edited, = chart_parts()
+            assert b"Year" in edited and b"Revenue" in edited and b"Discard" not in edited
+
+            command("Chart Properties...")
+            term.click("Delete")
+            save_and_read(term, source)
+            assert not chart_parts()
+            term.send("\x1a")
+            save_and_read(term, source)
+            assert chart_parts() == [edited]
+
+
 def run_graphics(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-graphics-") as directory:
         root = Path(directory)
@@ -1661,6 +1738,8 @@ if __name__ == "__main__":
         run_range_clipboard_dates(binary)
     elif sys.argv[2:] == ["fill"]:
         run_fill(binary)
+    elif sys.argv[2:] == ["chart"]:
+        run_chart(binary)
     elif sys.argv[2:] == ["graphics"]:
         run_graphics(binary)
     elif sys.argv[2:] == ["tabs"]:

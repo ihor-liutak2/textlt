@@ -2,6 +2,8 @@
 
 #include <c_api/parts/common.h>
 #include <chart/chart_edit.h>
+#include <chart/chart_data.h>
+#include "sheet/chart_projection.hpp"
 #include <drawing/drawing_geometry.h>
 #include <drawing/shape_edit.h>
 #include <drawing/shape_effective_style.h>
@@ -46,8 +48,13 @@ private:
 
 bool ReadChart(Object& o, const fm::Workbook& wb, size_t sheet) {
     auto model = fm::get_chart(wb,sheet,static_cast<uint32_t>(o.id));
-    if (!model || model.value().plots.size() != 1) return false;
-    const auto& plot = model.value().plots.front();
+    return model && ProjectChart(o,wb,sheet,model.value());
+}
+} // namespace
+
+bool ProjectChart(graphics::Object& o, const fm::Workbook& wb, size_t sheet, const fm::ChartModel& model) {
+    if (model.plots.size() != 1) return false;
+    const auto& plot = model.plots.front();
     if (plot.grouping == fm::ChartGrouping::kStacked || plot.grouping == fm::ChartGrouping::kPercentStacked)
         return false;
     Chart chart;
@@ -61,7 +68,7 @@ bool ReadChart(Object& o, const fm::Workbook& wb, size_t sheet) {
         case Type::kDoughnut: chart.plot = Plot::Doughnut; chart.hole = plot.hole_size.value_or(50)/100.; break;
         default: return false;
     }
-    auto data = fm::get_chart_data(wb,sheet,static_cast<uint32_t>(o.id));
+    auto data = fm::resolve_chart_data(wb,sheet,model);
     if (!data || !data.value().unresolved.empty()) return false;
     for (const auto& source : data.value().series) {
         if (source.filtered) continue;
@@ -69,7 +76,8 @@ bool ReadChart(Object& o, const fm::Workbook& wb, size_t sheet) {
         series.name = source.name.value_or("");
         for (const auto& spec : plot.series) {
             if (spec.idx != source.idx) continue;
-            const auto& color = chart.plot == Plot::Line ? spec.line.color : spec.fill.color;
+            const auto& color = chart.plot == Plot::Scatter && spec.marker && spec.marker->fill.color ?
+                spec.marker->fill.color : chart.plot == Plot::Line ? spec.line.color : spec.fill.color;
             if (color && color->resolved_argb) series.color = *color->resolved_argb & 0xffffff;
             break;
         }
@@ -85,11 +93,23 @@ bool ReadChart(Object& o, const fm::Workbook& wb, size_t sheet) {
     chart.categories = std::move(data.value().categories.labels);
     o.text.value = data.value().title_text.value_or("");
     o.text.vertical = Align::Start;
-    o.style.fill = 0x18202b;
+    if (model.legend.present) chart.legend = static_cast<Legend>(model.legend.position);
+    chart.overlay = model.legend.overlay;
+    for (const auto& axis : model.axes) {
+        const bool horizontal = axis.position == fm::ChartAxisPosition::kTop ||
+            axis.position == fm::ChartAxisPosition::kBottom;
+        for (const auto& title : data.value().axis_title_texts)
+            if (title.axis_id == axis.id) (horizontal ? chart.horizontal : chart.vertical) = title.text;
+    }
+    const auto& fill = model.chart_area.fill;
+    o.style.fill = fill.color ? fill.color->resolved_argb.value_or(0x18202b) & 0xffffff : 0x18202b;
+    const auto rgb = *o.style.fill;
+    if (299*(rgb >> 16)+587*((rgb >> 8)&255)+114*(rgb&255) > 140000) o.text.color = 0x181818;
     o.content = std::move(chart);
     return true;
 }
 
+namespace {
 bool ReadShape(Object& o, const fm::Workbook& wb, size_t sheet, const fm::ShapeInfo& shape,
                double sx, double sy) {
     auto& name = shape.prst;

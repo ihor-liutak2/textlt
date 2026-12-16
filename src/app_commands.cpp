@@ -1,5 +1,7 @@
 #include "app.hpp"
+#include "sheet/formulon_workbook.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -257,6 +259,30 @@ void TextltApp::InitializeCommands() {
     add("theme.open", "Theme", "Options", "", [this] { CommandThemeOpen(); });
     add("theme.colors", "Theme Color Settings", "Help", "", [this] { OpenThemeColorsModal(); });
     add("view.layout", "View Layout", "Options", "", [this] { CommandViewLayoutOpen(); });
+    add("sheet.insert_chart", "Insert Chart...", "Sheet", "", [this] { OpenChart(true); });
+    add("sheet.next_chart", "Select Next Chart", "Sheet", "", [this] {
+        const auto pane = ActiveSpreadsheet();
+        if (!pane) return;
+        CloseDropdown();
+        if (!pane->CommitEdit()) return;
+        try {
+            auto& session = *pane->BoundDocument()->spreadsheet;
+            const auto index = session.FindSheet(pane->ActiveSheetId()).value();
+            const auto charts = SheetCharts(*session.Native().Get(), index);
+            if (charts.empty()) {
+                NotifyWarning("This worksheet has no charts.");
+                return;
+            }
+            auto it = std::find(charts.begin(), charts.end(), pane->DrawingId());
+            if (it == charts.end() || ++it == charts.end()) it = charts.begin();
+            pane->SelectDrawing(*it);
+            active_action_ = "Chart " + std::to_string(it - charts.begin() + 1) + " of " +
+                std::to_string(charts.size()) + " selected. Press Enter for properties.";
+        } catch (const std::exception& error) {
+            NotifyWarning(error.what());
+        }
+    });
+    add("sheet.chart_properties", "Chart Properties...", "Sheet", "", [this] { OpenChart(false); });
     add("sheet.pivot_table", "Pivot Table...", "Sheet", "", [this] { OpenPivotTable(); });
     add("sheet.insert_function", "Insert Function...", "Sheet", "", [this] { OpenSheetFunction(); });
     add("sheet.export_csv", "Export Sheet as CSV...", "Sheet", "", [this] { OpenSheetCsvExport(); });

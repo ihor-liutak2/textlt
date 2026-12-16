@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "sheet/formulon_workbook.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -591,6 +592,14 @@ bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
         auto& book = *document->spreadsheet;
         const auto index = book.FindSheet(change.sheet);
         if (!index || book.date1904 != change.date1904) return false;
+        if (auto* chart = std::get_if<ChartChange>(&change.operation)) {
+            if (transaction.size() != 1) return false;
+            ReplayChart(*book.Native().Get(), *index, *chart);
+            for (const auto& pane : spreadsheet_panes_)
+                if (pane->Edits(document.get()) && pane->ActiveSheetId() == change.sheet)
+                    pane->SelectDrawing(chart->expected_present ? chart->id : 0);
+            return true;
+        }
         auto replacement = book.At(*index);
         if (const auto* order = std::get_if<SheetSortOrder>(&change.operation)) {
             if (!book.CanReplaceCells(change.sheet, order->range) || book.HasFormula(change.sheet, order->range) ||
