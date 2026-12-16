@@ -152,8 +152,7 @@ SidebarPanel::SidebarPanel(
       on_action_navigation_(std::move(on_action_navigation)),
       on_action_command_(std::move(on_action_command)),
       on_context_command_(std::move(on_context_command)),
-      project_root_(std::filesystem::current_path()),
-      current_path_(project_root_) {
+      project_root_(std::filesystem::current_path()) {
     ftxui::MenuOption option = ftxui::MenuOption::Vertical();
     option.on_enter = [this] { OpenSelectedEntry(); };
     menu_ = ftxui::Menu(&entry_labels_, &selected_entry_, option);
@@ -277,9 +276,7 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
             (mode_ == SidebarMode::Folder || mode_ == SidebarMode::Favorites) &&
             (entry_kinds_[entry] == EntryKind::Directory ||
              entry_kinds_[entry] == EntryKind::File ||
-             entry_kinds_[entry] == EntryKind::FavoriteFile) &&
-            !(mode_ == SidebarMode::Folder &&
-              entry_paths_[entry] == current_path_.parent_path());
+             entry_kinds_[entry] == EntryKind::FavoriteFile);
         if (file_entry) {
             OpenItemContextMenu(entry, event.mouse().x, event.mouse().y);
             return true;
@@ -333,15 +330,15 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
     }
 
     if (event == ftxui::Event::Backspace && mode_ == SidebarMode::Folder) {
-        const std::filesystem::path parent = current_path_.parent_path();
-        if (current_path_ != project_root_ && !parent.empty() && parent != current_path_) {
-            current_path_ = parent;
-            RebuildEntries();
-            list_scroll_offset_ = 0;
-            label_scroll_offset_ = 0;
-            FocusMenu();
-            return true;
+        if (selected_entry_ >= 0 && selected_entry_ < static_cast<int>(entry_paths_.size())) {
+            const auto parent = entry_paths_[selected_entry_].parent_path();
+            const auto it = std::find(entry_paths_.begin(), entry_paths_.end(), parent);
+            if (it != entry_paths_.end()) {
+                selected_entry_ = static_cast<int>(it - entry_paths_.begin());
+                EnsureSelectedEntryVisible();
+            }
         }
+        return true;
     }
 
     if (event.is_mouse() &&
@@ -399,16 +396,13 @@ bool SidebarPanel::OnEvent(ftxui::Event event) {
             if (duration < 300 && clicked_entry == last_clicked_entry_) {
                 last_clicked_entry_ = -1;
                 last_click_time_ = {};
-                if (OpenDirectoryEntry(clicked_entry)) {
-                    return true;
-                }
-
-                OpenSelectedEntry();
+                if (entry_kinds_[clicked_entry] == EntryKind::File) OpenSelectedEntry();
                 return true;
             }
 
             last_clicked_entry_ = clicked_entry;
             last_click_time_ = now;
+            if (entry_kinds_[clicked_entry] == EntryKind::Directory) ToggleDirectory(clicked_entry);
             return true;
         }
     }
@@ -425,16 +419,16 @@ void SidebarPanel::FocusMenu() {
 }
 
 void SidebarPanel::Refresh() {
-    std::filesystem::path selected_favorite;
-    if (mode_ == SidebarMode::Favorites &&
+    std::filesystem::path selected_path;
+    if (mode_ != SidebarMode::Actions &&
         selected_entry_ >= 0 &&
         selected_entry_ < static_cast<int>(entry_paths_.size())) {
-        selected_favorite = entry_paths_[static_cast<size_t>(selected_entry_)];
+        selected_path = entry_paths_[static_cast<size_t>(selected_entry_)];
     }
     RebuildEntries();
-    if (!selected_favorite.empty() && mode_ == SidebarMode::Favorites) {
+    if (!selected_path.empty()) {
         const auto selected = std::find(
-            entry_paths_.begin(), entry_paths_.end(), selected_favorite);
+            entry_paths_.begin(), entry_paths_.end(), selected_path);
         if (selected != entry_paths_.end()) {
             selected_entry_ = static_cast<int>(selected - entry_paths_.begin());
             EnsureSelectedEntryVisible();
@@ -649,7 +643,7 @@ void SidebarPanel::OpenSelectedEntry() {
 
     if (selected_kind == EntryKind::Directory &&
         std::filesystem::is_directory(selected_path, error)) {
-        OpenDirectoryEntry(selected_entry_);
+        ToggleDirectory(selected_entry_);
         return;
     }
 
@@ -774,29 +768,10 @@ void SidebarPanel::ExecuteActionContextCommand(size_t command_index) {
     if (on_action_command_) on_action_command_(command);
 }
 
-bool SidebarPanel::OpenDirectoryEntry(int entry_index) {
-    if (mode_ != SidebarMode::Folder ||
-        entry_index < 0 ||
-        entry_index >= static_cast<int>(entry_paths_.size()) ||
-        entry_index >= static_cast<int>(entry_kinds_.size()) ||
-        entry_kinds_[entry_index] != EntryKind::Directory) {
-        return false;
-    }
-
-    const std::filesystem::path selected_path = entry_paths_[entry_index];
-    std::error_code error;
-    if (!std::filesystem::is_directory(selected_path, error)) {
-        return false;
-    }
-
-    current_path_ = std::filesystem::canonical(selected_path, error);
-    if (error) {
-        current_path_ = selected_path;
-    }
-    RebuildEntries();
-    list_scroll_offset_ = 0;
-    label_scroll_offset_ = 0;
-    return true;
+void SidebarPanel::ToggleDirectory(int entry_index) {
+    const auto& path = entry_paths_[entry_index];
+    if (!expanded_directories_.erase(path)) expanded_directories_.insert(path);
+    Refresh();
 }
 
 int SidebarPanel::EntryIndexAtMouse(const ftxui::Mouse& mouse) const {
@@ -1185,21 +1160,23 @@ void SidebarPanel::RebuildActionEntries() {
 }
 
 void SidebarPanel::RebuildProjectEntries() {
-    std::error_code error;
-    const std::filesystem::path parent = current_path_.parent_path();
-    if (current_path_ != project_root_ && !parent.empty() && parent != current_path_) {
-        AddEntry(parent, " ../", EntryKind::Directory);
-    }
+    std::set<std::filesystem::path> ancestors{project_root_};
+    AppendDirectory(project_root_, 0, ancestors);
+}
 
+void SidebarPanel::AppendDirectory(const std::filesystem::path& path, int depth,
+                                   std::set<std::filesystem::path>& ancestors) {
+    std::error_code error;
+    const std::string indent(1 + depth * 2, ' ');
     std::vector<std::filesystem::directory_entry> directories;
     std::vector<std::filesystem::directory_entry> files;
-    for (const auto& entry : std::filesystem::directory_iterator(current_path_, error)) {
-        if (entry.is_directory(error)) {
-            directories.push_back(entry);
-        } else if (entry.is_regular_file(error)) {
-            files.push_back(entry);
-        }
+    for (std::filesystem::directory_iterator it(path, error), end;
+         !error && it != end; it.increment(error)) {
+        std::error_code status_error;
+        if (it->is_directory(status_error)) directories.push_back(*it);
+        else if (it->is_regular_file(status_error)) files.push_back(*it);
     }
+    if (error) AddEntry({}, indent + "<unavailable>", EntryKind::Placeholder);
 
     auto by_name = [](const auto& left, const auto& right) {
         return DisplayName(left.path()) < DisplayName(right.path());
@@ -1208,10 +1185,21 @@ void SidebarPanel::RebuildProjectEntries() {
     std::sort(files.begin(), files.end(), by_name);
 
     for (const auto& directory : directories) {
-        AddEntry(directory.path(), " [" + DisplayName(directory.path()) + "]", EntryKind::Directory);
+        const auto& child = directory.path();
+        const bool open = expanded_directories_.count(child);
+        AddEntry(child, indent + (open ? "↓[" : ">[") + DisplayName(child) + "]",
+                 EntryKind::Directory);
+        if (!open) continue;
+        const auto target = std::filesystem::canonical(child, error);
+        if (error || !ancestors.insert(target).second) {
+            AddEntry({}, indent + (error ? "  <unavailable>" : "  <cycle>"), EntryKind::Placeholder);
+            continue;
+        }
+        AppendDirectory(child, depth + 1, ancestors);
+        ancestors.erase(target);
     }
     for (const auto& file : files) {
-        AddEntry(file.path(), " " + DisplayName(file.path()), EntryKind::File);
+        AddEntry(file.path(), indent + DisplayName(file.path()), EntryKind::File);
     }
 }
 
@@ -1259,7 +1247,7 @@ void SidebarPanel::SetProjectRoot(const std::filesystem::path& root) {
     if (error) {
         project_root_ = root.lexically_normal();
     }
-    current_path_ = project_root_;
+    expanded_directories_.clear();
     selected_entry_ = 0;
     list_scroll_offset_ = 0;
     label_scroll_offset_ = 0;

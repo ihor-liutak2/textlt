@@ -4,6 +4,7 @@
 
 #include "connect_workspace.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -76,6 +77,39 @@ bool AppEventDispatcher::Handle(ftxui::Event event) {
         return false;
     }
 
+    // Intercept the divider before normal mouse routing changes keyboard focus.
+    if (event.is_mouse()) {
+        const auto& mouse = event.mouse();
+        if (app_.sidebar_resize_) {
+            const int delta = mouse.x - app_.sidebar_drag_start_x_;
+            if (mouse.motion == ftxui::Mouse::Moved) {
+                app_.editor_config_.sidebar_width = std::clamp(
+                    app_.sidebar_drag_width_ + delta, EditorConfig::kMinSidebarWidth,
+                    app_.sidebar_width_limit_);
+                app_.sidebar_last_click_ = {};
+            } else if (mouse.motion == ftxui::Mouse::Released) {
+                app_.sidebar_resize_.reset();
+                if (app_.sidebar_last_click_ == std::chrono::steady_clock::time_point{})
+                    app_.SaveConfig();
+            }
+            return true;
+        }
+        if (IsPrimaryMousePress(event) && app_.sidebar_divider_.Contain(mouse.x, mouse.y)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - app_.sidebar_last_click_ < std::chrono::milliseconds(300)) {
+                app_.sidebar_last_click_ = {};
+                app_.editor_config_.sidebar_width = EditorConfig::kMinSidebarWidth;
+                app_.SaveConfig();
+            } else {
+                app_.sidebar_resize_ = app_.screen_.CaptureMouse();
+                app_.sidebar_drag_start_x_ = mouse.x;
+                app_.sidebar_drag_width_ = std::min(app_.editor_config_.sidebar_width,
+                                                    app_.sidebar_width_limit_);
+                app_.sidebar_last_click_ = now;
+            }
+            return true;
+        }
+    }
     return HandleMainEvent(event);
 }
 

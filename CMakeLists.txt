@@ -1240,6 +1240,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> formula-copy)
     set_tests_properties(textlt_spreadsheet_formula_copy_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_project_sidebar_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/project_sidebar_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_project_sidebar_pty_test PROPERTIES TIMEOUT 30)
     add_test(NAME textlt_actions_sidebar_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/actions_sidebar_pty_test.py $<TARGET_FILE:textlt>)

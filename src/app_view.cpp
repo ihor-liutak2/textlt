@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "ftxui/screen/terminal.hpp"
 
 #include "actions/actions_workspace_component.hpp"
 #include "connect_workspace.hpp"
@@ -108,6 +109,18 @@ ftxui::Element TextltApp::Render() {
     const bool show_sidebar = !find_open && !distraction_mode &&
         ((workspace_mode_ == WorkspaceMode::Documents && editor_config_.show_file_explorer) ||
          (workspace_mode_ == WorkspaceMode::Actions && editor_config_.show_actions_sidebar));
+    const bool resizable = show_sidebar && workspace_mode_ == WorkspaceMode::Documents;
+    if (!resizable) {
+        sidebar_divider_ = {1, 0, 1, 0};
+        sidebar_resize_.reset();
+        sidebar_last_click_ = {};
+    } else {
+        // Keep four columns for the gap and at least 40 for editing when possible.
+        sidebar_width_limit_ = std::clamp(Terminal::Size().dimx - 44,
+                                          EditorConfig::kMinSidebarWidth,
+                                          EditorConfig::kMaxSidebarWidth);
+    }
+    const int sidebar_width = std::min(editor_config_.sidebar_width, sidebar_width_limit_);
     if (!show_sidebar) {
         std::static_pointer_cast<SidebarPanel>(sidebar_panel_)->ClearHitboxes();
     }
@@ -148,8 +161,12 @@ ftxui::Element TextltApp::Render() {
           })
         : show_sidebar
         ? hbox({
-              sidebar_panel_->Render() | yflex | size(WIDTH, EQUAL, 28),
-              text("    "),
+              sidebar_panel_->Render() | yflex | size(WIDTH, EQUAL, sidebar_width),
+              text(" "),
+              separatorCharacter("┊") | color(sidebar_resize_ ? current_theme_.modal_accent
+                                                  : MainWindowSeparatorColor(current_theme_))
+                          | reflect(sidebar_divider_),
+              text("  "),
               editor_workspace | xflex,
           })
         : hbox({

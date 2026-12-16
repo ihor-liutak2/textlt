@@ -22,6 +22,9 @@ struct EditorConfig {
     static constexpr size_t kRecentSheetFunctionLimit = 20;
 
     bool show_line_numbers = true;
+    static constexpr int kMinSidebarWidth = 28;
+    static constexpr int kMaxSidebarWidth = 48;
+    int sidebar_width = kMinSidebarWidth;
     bool show_file_explorer = true;
     bool show_notes_sidebar = true;
     bool show_actions_sidebar = true;

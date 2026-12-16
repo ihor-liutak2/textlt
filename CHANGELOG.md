@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a resizable Text sidebar with a saved width of 28–48 columns. Click a
+  folder to expand it in place and use Backspace to select its parent.
 - Upgraded Formulon to 0.21.0. Grouped spreadsheet edits into calculation
   passes, preserved manual save behavior and adopted profile-aware row heights.
 

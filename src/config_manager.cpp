@@ -57,6 +57,8 @@ EditorConfig ConfigManager::Load() const {
         root, "show_file_explorer", config.show_file_explorer);
     config.show_notes_sidebar = JsonBool(
         root, "show_notes_sidebar", config.show_notes_sidebar);
+    config.sidebar_width = std::clamp(JsonInt(root, "sidebar_width", config.sidebar_width),
+                                      EditorConfig::kMinSidebarWidth, EditorConfig::kMaxSidebarWidth);
     config.show_actions_sidebar = JsonBool(
         root, "show_actions_sidebar", config.show_actions_sidebar);
     config.notes_editor_columns = JsonInt(

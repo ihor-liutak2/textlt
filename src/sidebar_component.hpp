@@ -2,6 +2,7 @@
 
 
 #include <array>
+#include <set>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -97,7 +98,13 @@ public:
     bool IsFavoritesMode() const { return mode_ == SidebarMode::Favorites; }
     bool IsActionsMode() const { return mode_ == SidebarMode::Actions; }
 
-    std::filesystem::path CurrentPath() const { return current_path_; }
+    std::filesystem::path CurrentPath() const {
+        if (mode_ != SidebarMode::Folder || selected_entry_ < 0 ||
+            selected_entry_ >= static_cast<int>(entry_paths_.size())) return project_root_;
+        const auto& path = entry_paths_[selected_entry_];
+        if (path.empty()) return project_root_;
+        return expanded_directories_.count(path) ? path : path.parent_path();
+    }
     std::filesystem::path ProjectRoot() const { return project_root_; }
     void SetProjectRoot(const std::filesystem::path& root);
     std::filesystem::path SelectedProjectPath() const;
@@ -107,55 +114,12 @@ public:
         return panel_box_.x_min >= 0 && panel_box_.Contain(x, y);
     }
 
-    std::filesystem::path GetSelectedDirectoryPath() const {
-        if (mode_ == SidebarMode::Folder &&
-            selected_entry_ >= 0 &&
-            selected_entry_ < static_cast<int>(entry_paths_.size()) &&
-            selected_entry_ < static_cast<int>(entry_kinds_.size())) {
-            const auto& target_path = entry_paths_[selected_entry_];
-            if (entry_kinds_[selected_entry_] == EntryKind::Directory &&
-                std::filesystem::is_directory(target_path)) {
-                return target_path;
-            }
-        }
-        return current_path_;
-    }
-
-    std::filesystem::path GetSelectedFileNameInCurrentDirectory() const {
-        if (mode_ == SidebarMode::Folder &&
-            selected_entry_ >= 0 &&
-            selected_entry_ < static_cast<int>(entry_paths_.size()) &&
-            selected_entry_ < static_cast<int>(entry_kinds_.size()) &&
-            entry_kinds_[selected_entry_] == EntryKind::File) {
-            const std::filesystem::path& target_path = entry_paths_[selected_entry_];
-            if (target_path.parent_path() == current_path_) {
-                return target_path.filename();
-            }
-        }
-        return {};
-    }
-
-    std::filesystem::path GetSelectedPathInCurrentDirectory() const {
-        if (mode_ == SidebarMode::Folder &&
-            selected_entry_ >= 0 &&
-            selected_entry_ < static_cast<int>(entry_paths_.size()) &&
-            selected_entry_ < static_cast<int>(entry_kinds_.size()) &&
-            (entry_kinds_[selected_entry_] == EntryKind::File ||
-             entry_kinds_[selected_entry_] == EntryKind::Directory)) {
-            const std::filesystem::path& target_path = entry_paths_[selected_entry_];
-            if (target_path.parent_path() == current_path_) {
-                return target_path.filename();
-            }
-        }
-        return {};
-    }
-
 private:
     class EntryList;
 
     void SetMode(SidebarMode mode);
     void OpenSelectedEntry();
-    bool OpenDirectoryEntry(int entry_index);
+    void ToggleDirectory(int entry_index);
     int EntryIndexAtMouse(const ftxui::Mouse& mouse) const;
     char GitStatusForPath(const std::filesystem::path& path) const;
     size_t VisibleEntryCount() const;
@@ -210,7 +174,9 @@ private:
     ActionCommandCallback on_action_command_;
     ContextCommandCallback on_context_command_;
     std::filesystem::path project_root_;
-    std::filesystem::path current_path_;
+    std::set<std::filesystem::path> expanded_directories_;
+    void AppendDirectory(const std::filesystem::path& path, int depth,
+                         std::set<std::filesystem::path>& ancestors);
     std::vector<std::filesystem::path> entry_paths_;
     std::vector<std::string> entry_labels_;
     std::vector<EntryKind> entry_kinds_;

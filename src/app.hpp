@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <array>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <optional>
@@ -635,6 +636,12 @@ private:
     UiLayer active_layer_ = UiLayer::Main;
     int active_layer_index_ = static_cast<int>(UiLayer::Main);
     int goto_line_input_cursor_position_ = 0;
+    ftxui::Box sidebar_divider_{1, 0, 1, 0};
+    ftxui::CapturedMouse sidebar_resize_;
+    int sidebar_drag_start_x_ = 0;
+    int sidebar_drag_width_ = 0;
+    int sidebar_width_limit_ = EditorConfig::kMaxSidebarWidth;
+    std::chrono::steady_clock::time_point sidebar_last_click_{};
     bool sidebar_has_focus_ = false;
     bool show_goto_line_bar_ = false;
     NavigationPopupMode navigation_popup_mode_ = NavigationPopupMode::GoToLine;
