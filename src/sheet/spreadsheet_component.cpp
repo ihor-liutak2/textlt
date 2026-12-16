@@ -8,6 +8,7 @@
 #include "editor/document_session.hpp"
 #include "ftxui/component/event.hpp"
 #include "sheet/formulon_workbook.hpp"
+#include "sheet/formulon_graphics.hpp"
 #include "shortcut_key.hpp"
 
 namespace textlt {
@@ -40,6 +41,8 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
         return;
     }
     if (!CommitEdit()) return;
+    drawing_id_ = 0;
+    hit_drawing_ = {};
     scrollbar_drag_.reset();
     resize_drag_.reset();
     selection_drag_.reset();
@@ -286,6 +289,22 @@ bool SpreadsheetComponent::OnEvent(Event event) {
     }
 
     const auto shift = [&](const char* key) { return ShortcutKeyMatchesEvent({ShortcutKeyModifier::Shift, key}, event); };
+    if (drawing_id_) {
+        const int dx = (event == Event::ArrowRight || shift("RIGHT")) - (event == Event::ArrowLeft || shift("LEFT"));
+        const int dy = (event == Event::ArrowDown || shift("DOWN")) - (event == Event::ArrowUp || shift("UP"));
+        if (dx || dy) {
+            auto& session = *document_->spreadsheet;
+            const bool resize = shift("LEFT") || shift("RIGHT") || shift("UP") || shift("DOWN");
+            if (CanChangeSheetLayout() && session.LoadedWorkbook() &&
+                AdjustDrawing(*session.Native().Get(), active_sheet_, drawing_id_, dx, dy, resize)) {
+                session.MarkUntrackedEdit(active_sheet_id_);
+                document_->is_dirty = true;
+            } else if (report_error_) report_error_("Cannot change this drawing anchor");
+            return true;
+        }
+        if (event == Event::Escape) { drawing_id_ = 0; return true; }
+        if (event == Event::Delete || event == Event::Return || event.is_character()) return true;
+    }
     if (shift("UP")) MoveSelection(-1, 0, true);
     else if (shift("DOWN")) MoveSelection(1, 0, true);
     else if (shift("LEFT")) MoveSelection(0, -1, true);

@@ -111,6 +111,15 @@ bool SpreadsheetComponent::HandleScrollbarMouse(const Event& event) {
 
 bool SpreadsheetComponent::HandleMouse(Event event) {
     const auto& mouse = event.mouse();
+    if (mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed) {
+        drawing_id_ = 0;
+        if (mouse.meta && hit_drawing_ && !editing_ && !formula_range_pick_ &&
+            !grid_columns_.empty() && !grid_rows_.empty() && grid_box_.Contain(mouse.x, mouse.y) &&
+            mouse.x >= grid_columns_.front().first && mouse.y >= grid_rows_.front().first) {
+            drawing_id_ = hit_drawing_(mouse.x, mouse.y);
+            if (drawing_id_) return true;
+        }
+    }
     if (fill_drag_) return HandleFillDrag(mouse);
     if (selection_drag_) return HandleSelectionDrag(mouse);
     if ((!formula_range_pick_ && HandleResizeMouse(event)) || HandleScrollbarMouse(event)) return true;

@@ -314,6 +314,7 @@ public:
     void Synchronize();
     void ApplyAxisShift(size_t sheet, SheetAxisShift shift, Sheet replacement, bool replay);
     void ReadNative() { ReadNative(nullptr); }
+    const FormulonWorkbook* LoadedWorkbook() const { return native_.get(); }
     FormulonWorkbook& Native();
     const FormulonWorkbook& Native() const;
 

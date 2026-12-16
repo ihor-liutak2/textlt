@@ -205,6 +205,8 @@ private:
     SpreadsheetViewOptions options_;
     size_t active_sheet_ = 0;
     uint64_t active_sheet_id_ = 0;
+    uint32_t drawing_id_ = 0;
+    std::function<uint32_t(int, int)> hit_drawing_;
     size_t first_sheet_tab_ = 0;
     size_t visible_sheet_tabs_ = 0;
     bool reveal_active_sheet_ = true;

@@ -66,9 +66,13 @@ Accounting, Date, Time, Percentage, Fraction, Scientific, Text, and Custom.
 Custom Excel format codes are preserved on save. TextLT previews common
 number and date patterns and displays the raw value for unsupported patterns.
 
-Rich text becomes plain text. Formulas contribute their cached values when
-available. Formula expressions, visual styles beyond number formats, charts,
-and other features outside the worksheet model are omitted when saving.
+Sheets previews [drawings and charts](docs/graphics.md) from Formulon.
+Alt-click a drawing to select it, use arrow keys to move it or Shift+arrow
+keys to resize it, and press Escape to return to cells. These anchor edits
+are outside the cell undo history. They require a writable XLSX workbook
+and a terminal that forwards modified mouse events. Unsupported drawings
+show a placeholder. Formulon saves the workbook, including properties
+that the terminal preview cannot display.
 
 ---
 

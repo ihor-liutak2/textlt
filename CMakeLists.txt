@@ -558,8 +558,14 @@ block(SCOPE_FOR VARIABLES)
 endblock()
 
 target_sources(textlt PRIVATE
+  src/sheet/formulon_graphics.cpp
   src/sheet/formulon_check.cpp
   src/sheet/formulon_workbook.cpp)
+add_library(textlt_graphics STATIC src/graphics/document.cpp)
+target_include_directories(textlt_graphics PUBLIC src)
+add_library(textlt_graphics_ftxui STATIC src/graphics/renderer.cpp)
+target_link_libraries(textlt_graphics_ftxui PUBLIC textlt_graphics ftxui::dom)
+target_link_libraries(textlt PRIVATE textlt_graphics_ftxui)
 target_link_libraries(textlt PRIVATE formulon_static)
 # The copy transform extends Formulon's parser interface, which is built without RTTI.
 if(MSVC)
@@ -567,6 +573,10 @@ if(MSVC)
 else()
   set_source_files_properties(src/sheet/spreadsheet_formula_copy.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
 endif()
+add_executable(textlt_graphics_test tests/graphics_test.cpp)
+target_link_libraries(textlt_graphics_test PRIVATE textlt_graphics_ftxui)
+add_test(NAME textlt_graphics_test COMMAND textlt_graphics_test)
+
 add_test(NAME textlt_formulon_check COMMAND textlt --formulon-check)
 
 install(TARGETS textlt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -1182,6 +1192,10 @@ if(UNIX)
     add_test(NAME textlt_spreadsheet_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
+    add_test(NAME textlt_spreadsheet_graphics_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> graphics)
+    set_tests_properties(textlt_spreadsheet_graphics_pty_test PROPERTIES TIMEOUT 30)
     add_test(NAME textlt_spreadsheet_csv_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_csv_pty_test.py $<TARGET_FILE:textlt>)

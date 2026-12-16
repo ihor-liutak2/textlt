@@ -135,6 +135,8 @@ Element SpreadsheetComponent::RenderSheetTabs() {
 
 void SpreadsheetComponent::SelectSheet(size_t index) {
     if (!CommitEdit()) return;
+    drawing_id_ = 0;
+    hit_drawing_ = {};
     scrollbar_drag_.reset();
     resize_drag_.reset();
     selection_drag_.reset();

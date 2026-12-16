@@ -356,14 +356,15 @@ def run(binary):
             _, row = term.position("Bob, Jr.")
             bob_row = row
             column_b, _ = term.position(" B ")
-            assert "│" in term.rows[row - 1][:-1] and "┼" in term.rows[row], term.rows
-            assert "┊" not in term.rows[row - 1] and "┄" not in term.rows[row], term.rows
+            # The sidebar separator also uses ┊. Check the actual A/B boundary.
+            assert term.rows[row - 1][column_b - 2] == "│" and "┼" in term.rows[row], term.rows
+            assert "┄" not in term.rows[row], term.rows
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Use dotted gridlines"))
             click_and_close(term, "Apply", "Spreadsheet View Settings")
             _, row = term.position("Bob, Jr.")
-            assert "┊" in term.rows[row - 1] and "┄" in term.rows[row]
+            assert term.rows[row - 1][column_b - 2] == "┊" and "┄" in term.rows[row]
             term.click("Options")
             term.click_at(term.wait_for("Spreadsheet View Settings..."))
             term.click_at(term.wait_for("Show vertical gridlines"))
@@ -390,7 +391,7 @@ def run(binary):
             term.click_at(term.wait_for("Use dotted gridlines"))
             click_and_close(term, "Apply", "Spreadsheet View Settings")
             _, row = term.position("Bob, Jr.")
-            assert "│" in term.rows[row - 1][:-1] and "┊" not in term.rows[row - 1], term.rows
+            assert term.rows[row - 1][column_b - 2] == "│", term.rows
             assert "┼" not in term.rows[row], term.rows
 
             term.click("notes.txt")
@@ -619,6 +620,34 @@ def run(binary):
             term.position("X007")
             term.click("Sheet 5")
             term.wait_for("=literal")
+
+
+def run_graphics(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-graphics-") as directory:
+        root = Path(directory)
+        source = root / "graphics.xlsx"
+        write_excel_style_fixture(source, drawing=True)
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, source, env) as term:
+            workbook_status(term, source, dirty=False)
+            term.click("Q  ┊")
+            label = term.wait_for("Sale")
+            term.click_at(label, button=8)  # Alt + left
+            term.wait_for("■")
+            term.send(ESC + "[D")
+            workbook_status(term, source, dirty=True)
+            assert term.position("Sales")[0] < label[0]
+            term.send(ESC + "[1;2B")
+            save_and_read(term, source)
+            with ZipFile(source) as book:
+                drawing = ET.fromstring(book.read("xl/drawings/drawing1.xml"))
+                assert drawing.findtext(".//{*}col") == "4"
+                assert drawing.findtext(".//{*}colOff") == "1200"
+                assert int(drawing.find(".//{*}ext").get("cy")) > 300000
+                assert drawing.find(".//{*}rPr").get("b") == "1"
 
 
 def run_tabs(binary):
@@ -1632,6 +1661,8 @@ if __name__ == "__main__":
         run_range_clipboard_dates(binary)
     elif sys.argv[2:] == ["fill"]:
         run_fill(binary)
+    elif sys.argv[2:] == ["graphics"]:
+        run_graphics(binary)
     elif sys.argv[2:] == ["tabs"]:
         run_tabs(binary)
     elif sys.argv[2:] == ["conflict"]:

@@ -7,6 +7,9 @@
 #include "editor/document_session.hpp"
 #include "ftxui/dom/node.hpp"
 #include "sheet/spreadsheet_component/grid_geometry.hpp"
+#include "graphics/renderer.hpp"
+#include "sheet/formulon_graphics.hpp"
+#include "sheet/formulon_workbook.hpp"
 #include "theme.hpp"
 #include "ui_horizontal_scroll.hpp"
 
@@ -32,6 +35,7 @@ private:
         auto& component = component_;
         auto& rows = component.grid_rows_;
         auto& columns = component.grid_columns_;
+        component.hit_drawing_ = {};
         rows.clear();
         columns.clear();
         component.vertical_scrollbar_ = {};
@@ -174,6 +178,35 @@ private:
         for (const auto& merged : sheet.MergedRanges()) AddMergedCell(merged, selection);
         if (!primary_axis && !component.editing_ && !component.formula_range_pick_ &&
             !fill && !component.document_->read_only) AddFillHandle(selection);
+
+        const auto* native = component.document_->spreadsheet->LoadedWorkbook();
+        if (native && !rows.empty() && !columns.empty()) {
+            const Box area{column_start, grid.x_max, row_start, grid.y_max};
+            try {
+                DrawingAxis horizontal{columns.front().index, {}}, vertical{rows.front().index, {}};
+                for (auto& span : columns) horizontal.sizes.push_back(2.0 * column_width(span.index));
+                for (auto& span : rows) vertical.sizes.push_back(4.0 * (row_height(span.index) + row_gap));
+                auto drawings = SheetGraphics(*native->Get(), component.active_sheet_, horizontal, vertical);
+                if (!drawings.Layers().empty()) {
+                    auto layer = graphics::Overlay(graphics::Render(drawings, {column_space, row_space, {}}, component.drawing_id_));
+                    std::vector<graphics::HitRegion> bounds;
+                    for (const auto& drawing : drawings.Layers()) bounds.emplace_back(drawing);
+                    component.hit_drawing_ = [area, bounds = std::move(bounds)](int x, int y) {
+                        const graphics::Point center{(x - area.x_min) * 2.0 + 1, (y - area.y_min) * 4.0 + 2};
+                        for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
+                            if (it->Contains(center, {1, 2})) return static_cast<uint32_t>(it->id);
+                        return uint32_t{0};
+                    };
+                    layer->SetBox(area);
+                    children_.push_back(std::move(layer));
+                }
+            } catch (const std::exception&) {
+                auto warning = text("[Drawing preview unavailable]") | color(Color::Yellow);
+                warning->ComputeRequirement();
+                warning->SetBox(area);
+                children_.push_back(std::move(warning));
+            }
+        }
 
         view.scroll_rows = std::min(Sheet::kMaxRows, std::max({view.scroll_rows, sheet.RowCount(),
             sheet.row_heights.Extent(), view.selected.row + 1, view.first_row + view.visible_rows,

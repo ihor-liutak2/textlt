@@ -1,4 +1,8 @@
 #include "formulon_check.hpp"
+#include "formulon_graphics.hpp"
+#include <c_api/parts/common.h>
+#include <chart/chart_edit.h>
+#include <drawing/shape_edit.h>
 #include "formulon_workbook.hpp"
 #include "pivot_calculation.hpp"
 
@@ -15,6 +19,56 @@
 
 namespace textlt {
 namespace {
+
+void CheckDrawingRoundTrip() {
+    namespace fm = formulon;
+    FormulonWorkbook book;
+    auto& wb = *book.Get()->wb;
+    fm::ShapeSpec shape;
+    shape.fields = fm::shape_field::kPrst | fm::shape_field::kAnchor | fm::shape_field::kText |
+        fm::shape_field::kRotation;
+    shape.prst = "diamond";
+    shape.text = "Result";
+    shape.rotation = 1800000;
+    shape.to = {3, 2};
+    auto id = fm::insert_shape(wb, 0, shape);
+    if (!id) throw std::runtime_error("Cannot insert test drawing");
+    shape.prst = "star5";
+    if (!fm::insert_shape(wb, 0, shape)) throw std::runtime_error("Cannot insert unsupported preset");
+    for (uint32_t row = 0; row < 3; ++row)
+        RequireFormulon(fm_sheet_set_number(book.Get(), 0, row, 0, row + 1), "Set chart values");
+    fm::ChartInsertOptions chart;
+    chart.source = "A1:A3";
+    chart.title = "Trend";
+    chart.header_row = fm::ChartHeaderMode::kNo;
+    chart.header_column = fm::ChartHeaderMode::kNo;
+    chart.direction = fm::ChartSeriesDirection::kColumns;
+    auto chart_id = fm::insert_chart(wb, 0, chart);
+    if (!chart_id) throw std::runtime_error("Cannot insert test chart");
+    auto session = SpreadsheetSession::LoadXlsx(book.SaveXlsx());
+    auto& native = *session.Native().Get();
+    if (!AdjustDrawing(native, 0, id.value(), 1, 0, false) ||
+        !AdjustDrawing(native, 0, id.value(), 0, 1, true) ||
+        AdjustDrawing(native, 0, id.value(), 0, -1, false))
+        throw std::runtime_error("Drawing anchor adjustment failed");
+    session.At(0).SetCell({1, 0}, "42");
+    session.Synchronize();
+    FormulonWorkbook reload(session.SaveXlsx());
+    const DrawingAxis columns{0, {20, 30, 20, 20}}, rows{0, {8, 8, 8, 8}};
+    auto scene = SheetGraphics(*reload.Get(), 0, columns, rows);
+    const auto& objects = scene.Layers();
+    if (objects.size() != 3 || objects[0].id != id.value() || objects[0].box.x != 20 ||
+        objects[0].box.width != 50 || objects[0].box.height != 32 || objects[0].rotation != 30 ||
+        objects[0].text.value != "Result" || objects[1].text.value.find("[Unsupported]") != 0)
+        throw std::runtime_error("Drawing projection changed");
+    auto shapes = fm::list_shapes(*reload.Get()->wb, 0);
+    if (!shapes || shapes.value().size() != 2 || shapes.value()[1].prst != "star5")
+        throw std::runtime_error("Unsupported shape was lost");
+    auto plot = std::get_if<graphics::Chart>(&objects[2].content);
+    if (!plot || plot->plot != graphics::Plot::Column || plot->series.size() != 1 ||
+        plot->series[0].points.size() != 3 || !plot->series[0].points[1] || plot->series[0].points[1]->y != 42)
+        throw std::runtime_error("Chart did not resolve updated source");
+}
 
 void CheckTextltPivotProjection() {
     Sheet source;
@@ -299,6 +353,7 @@ bool CheckFormulon() {
     std::cout << "Formula locale round trip passed: " << english << " -> " << localized
               << " -> " << result << '\n';
     try {
+        CheckDrawingRoundTrip();
         CheckPivotRoundTrip();
         CheckTextltPivotProjection();
         CheckWorkbookCalculationAndFormat();
