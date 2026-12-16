@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Upgraded Formulon to 0.21.0. Grouped spreadsheet edits into calculation
+  passes, preserved manual save behavior and adopted profile-aware row heights.
+
 ## [1.2.0] - 2026-12-11
 
 - Added the Sheets workspace for XLSX and CSV, with Formulon formulas, pivot

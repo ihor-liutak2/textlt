@@ -108,12 +108,12 @@ void ReadLockedRanges(const fm_workbook_t* book, size_t index, Sheet& sheet) {
     }
 }
 
-void WriteLockedRanges(fm_workbook_t* book, size_t index, const Sheet& sheet, const Sheet& before) {
+void WriteLockedRanges(FormulonEditBatch& batch, size_t index, const Sheet& sheet, const Sheet& before) {
     const auto& ranges = sheet.LockedRanges();
     const auto& old = before.LockedRanges();
     if (std::equal(ranges.begin(), ranges.end(), old.begin(), old.end(), SameRange)) return;
     if (ranges.empty()) {
-        const auto status = fm_workbook_remove_defined_name(book, kLockedRanges, NativeLocalSheetIndex(index));
+        const auto status = fm_workbook_remove_defined_name(batch.Begin(), kLockedRanges, NativeLocalSheetIndex(index));
         if (status != FM_STATUS_NOT_FOUND) RequireFormulon(status, "Clear TextLT locked ranges");
         return;
     }
@@ -123,14 +123,14 @@ void WriteLockedRanges(fm_workbook_t* book, size_t index, const Sheet& sheet, co
         list += PivotRangeLabel(range);
     }
     const fm_defined_name_t name{sizeof(name), kLockedRanges, "=TRUE", NativeLocalSheetIndex(index), list.c_str(), 1};
-    RequireFormulon(fm_workbook_set_defined_name(book, &name), "Write TextLT locked ranges");
+    RequireFormulon(fm_workbook_set_defined_name(batch.Begin(), &name), "Write TextLT locked ranges");
 }
 
 void ReadGeometry(const fm_workbook_t* book, size_t index, Sheet& sheet) {
     fm_sheet_format_defaults_t defaults{};
     defaults.struct_size = sizeof(defaults);
     RequireFormulon(fm_sheet_get_format_defaults(book, index, &defaults), "Read worksheet dimensions");
-    sheet.row_heights.SetDefaultFileSize(defaults.effective_default_row_height_pt);
+    sheet.row_heights.SetDefaultFileSize(defaults.effective_visible_row_height_pt);
     sheet.column_widths.SetDefaultFileSize(defaults.effective_default_column_width_chars);
     sheet.has_default_column_width = defaults.has_default_column_width_chars;
     size_t count = 0;
@@ -200,7 +200,7 @@ void WriteCellFormat(fm_workbook_t* book, size_t sheet, CellAddress address, con
     RequireFormulon(fm_sheet_update_cell_format(book, sheet, &rect, &patch), "Change cell format");
 }
 
-void WriteGeometry(fm_workbook_t* book, size_t index, const Sheet& sheet, const Sheet& before, bool initialize) {
+void WriteGeometry(FormulonEditBatch& batch, size_t index, const Sheet& sheet, const Sheet& before, bool initialize) {
     if (initialize) {
         fm_sheet_format_defaults_patch_t patch{};
         patch.struct_size = sizeof(patch);
@@ -208,20 +208,20 @@ void WriteGeometry(fm_workbook_t* book, size_t index, const Sheet& sheet, const 
         patch.default_column_width_chars = sheet.column_widths.DefaultFileSize();
         patch.default_row_height_pt_op = FM_PATCH_OP_SET;
         patch.default_row_height_pt = sheet.row_heights.DefaultFileSize();
-        RequireFormulon(fm_sheet_update_format_defaults(book, index, &patch), "Set default worksheet dimensions");
+        RequireFormulon(fm_sheet_update_format_defaults(batch.Begin(), index, &patch), "Set default worksheet dimensions");
     }
     for (const auto& old : before.MergedRanges()) {
         const auto& ranges = sheet.MergedRanges();
         if (std::none_of(ranges.begin(), ranges.end(), [&](const auto& range) { return SameRange(old, range); })) {
             const auto rect = Rect(old);
-            RequireFormulon(fm_sheet_remove_merge(book, index, &rect), "Unmerge cells");
+            RequireFormulon(fm_sheet_remove_merge(batch.Begin(), index, &rect), "Unmerge cells");
         }
     }
     for (const auto& range : sheet.MergedRanges()) {
         const auto& old = before.MergedRanges();
         if (std::none_of(old.begin(), old.end(), [&](const auto& other) { return SameRange(range, other); })) {
             const auto rect = Rect(range);
-            RequireFormulon(fm_sheet_add_merge(book, index, &rect, nullptr), "Merge cells");
+            RequireFormulon(fm_sheet_add_merge(batch.Begin(), index, &rect, nullptr), "Merge cells");
         }
     }
     const auto sizes = [&](const SheetAxisSizes& next, const SheetAxisSizes& previous, auto set, auto reset) {
@@ -229,13 +229,13 @@ void WriteGeometry(fm_workbook_t* book, size_t index, const Sheet& sheet, const 
             const auto old = previous.Overrides().find(position);
             if (old == previous.Overrides().end() || old->second != size) {
                 const auto native_position = NativeCellIndex(position);
-                RequireFormulon(set(book, index, native_position, native_position, size), "Resize worksheet axis");
+                RequireFormulon(set(batch.Begin(), index, native_position, native_position, size), "Resize worksheet axis");
             }
         }
         for (const auto& [position, size] : previous.Overrides()) {
             if (!next.Overrides().count(position)) {
                 const auto native_position = NativeCellIndex(position);
-                RequireFormulon(reset(book, index, native_position, native_position), "Reset worksheet axis size");
+                RequireFormulon(reset(batch.Begin(), index, native_position, native_position), "Reset worksheet axis size");
             }
         }
     };
@@ -267,13 +267,14 @@ void UndoCellWrites(FormulonWorkbook& book, const std::vector<CellWrite>& writes
     }
 }
 
-void WriteCells(FormulonWorkbook& book, size_t index, const Sheet& sheet, const Sheet& before,
+void WriteCells(FormulonWorkbook& book, FormulonEditBatch& batch, size_t index, const Sheet& sheet, const Sheet& before,
     std::vector<CellWrite>& writes) {
     const auto write = [&](CellAddress address, const Cell& cell, const Cell& old) {
         const bool changed_value = cell.formula != old.formula ||
             (cell.formula.empty() && (cell.text != old.text || cell.kind != old.kind));
         const bool changed_format = !(cell.format == old.format) || !(cell.layout == old.layout);
         if (!changed_value && !changed_format) return;
+        batch.Begin();
         auto& undo = writes.emplace_back(CellWrite{index, address, &old});
         if (changed_format) {
             fm_effective_style_info_t style{};
@@ -314,16 +315,11 @@ SpreadsheetSession SpreadsheetSession::LoadXlsx(const std::vector<uint8_t>& byte
 
 std::vector<uint8_t> SpreadsheetSession::SaveXlsx() {
     Synchronize();
-    if (manual_calculation_ && pending_calculation_) {
-        auto* book = Native().Get();
-        int32_t calculate_on_save = 0;
-        RequireFormulon(fm_workbook_get_calc_on_save(book, &calculate_on_save), "Read calculation on save");
-        if (calculate_on_save) {
-            RequireFormulon(fm_workbook_recalc(book), "Recalculate before saving");
-            ReadNative();
-        }
-    }
-    return Native().SaveXlsx();
+    // Formulon honors calcOnSave for dirty manual workbooks. An explicit
+    // recalc here would also advance unrelated, clean iterative cycles.
+    auto bytes = Native().SaveXlsx();
+    if (manual_calculation_ && pending_calculation_) ReadNative();
+    return bytes;
 }
 
 FormulaResultStatus SpreadsheetSession::ResultStatus(size_t sheet, CellAddress address) const {
@@ -380,11 +376,12 @@ void SpreadsheetSession::Synchronize() {
     for (const auto& sheet : projection_) previous.push_back(&sheet);
     if (initialize) previous.push_back(&empty);
     std::vector<CellWrite> writes;
+    FormulonEditBatch batch(book);
 
     try {
         for (size_t index = previous.size(); index-- > 0;) {
             if (previous[index] != &empty && !FindSheet(previous[index]->Id())) {
-                RequireFormulon(fm_workbook_remove_sheet(book, index), "Remove worksheet");
+                RequireFormulon(fm_workbook_remove_sheet(batch.Begin(), index), "Remove worksheet");
                 previous.erase(previous.begin() + index);
             }
         }
@@ -395,35 +392,47 @@ void SpreadsheetSession::Synchronize() {
             const bool added = found == previous.end();
             if (added) {
                 size_t inserted = 0;
-                RequireFormulon(fm_workbook_add_sheet(book, sheet.name.c_str(), index, &inserted), "Add worksheet");
+                RequireFormulon(fm_workbook_add_sheet(batch.Begin(), sheet.name.c_str(), index, &inserted), "Add worksheet");
                 previous.insert(previous.begin() + index, &empty);
             } else if (found != previous.begin() + index) {
-                RequireFormulon(fm_workbook_move_sheet(book, found - previous.begin(), index), "Move worksheet");
+                RequireFormulon(fm_workbook_move_sheet(batch.Begin(), found - previous.begin(), index), "Move worksheet");
                 std::rotate(previous.begin() + index, found, found + 1);
             }
             const auto& before = *previous[index];
             if (&before != &empty && sheet.name != before.name) {
-                RequireFormulon(fm_workbook_rename_sheet(book, index, sheet.name.c_str()), "Rename worksheet");
+                RequireFormulon(fm_workbook_rename_sheet(batch.Begin(), index, sheet.name.c_str()), "Rename worksheet");
             }
             int32_t kind = 0;
             RequireFormulon(fm_sheet_get_kind(book, index, &kind), "Read worksheet type");
             if (kind != FM_SHEET_KIND_WORKSHEET) continue;
-            WriteGeometry(book, index, sheet, before, initialize || added);
-            WriteCells(native, index, sheet, before, writes);
-            WriteLockedRanges(book, index, sheet, before);
+            WriteGeometry(batch, index, sheet, before, initialize || added);
+            WriteCells(native, batch, index, sheet, before, writes);
+            WriteLockedRanges(batch, index, sheet, before);
         }
     } catch (...) {
         if (initialize) {
+            batch.Finish();
             native_.reset();
         } else {
             try {
                 UndoCellWrites(native, writes);
+                batch.Finish();
             } catch (...) {
+                batch.Finish();
                 ReadNative();
                 throw;
             }
             ReadNative();
         }
+        throw;
+    }
+    try {
+        batch.Finish();
+    } catch (const FormulonAppliedEditError&) {
+        // The native values were written. Keep the diff baseline in sync
+        // without another calculating read or a replay on the next save.
+        projection_ = sheets_;
+        ++content_revision_;
         throw;
     }
     ReadNative();
@@ -444,12 +453,14 @@ void SpreadsheetSession::ApplySheetName(size_t index, std::string name,
             if (result.changed) rewritten.emplace_back(formula, std::move(result.text));
         }
     }
-    const auto status = fm_workbook_rename_sheet(Native().Get(), index, name.c_str());
+    FormulonEditBatch batch(Native().Get());
+    const auto status = fm_workbook_rename_sheet(batch.Begin(), index, name.c_str());
     if (status == FM_STATUS_ALREADY_EXISTS) throw std::runtime_error("A worksheet with this name already exists.");
     RequireFormulon(status, "Rename worksheet");
     for (auto& [formula, text] : rewritten) *formula = std::move(text);
     // Keep the existing sheet identity when ReadNative matches the renamed sheet.
     At(index).name = std::move(name);
+    batch.Finish();
     ReadNative();
 }
 
@@ -460,7 +471,8 @@ void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift shift, Shee
     const auto operation = range.axis == SheetAxis::Row
         ? (insert ? fm_sheet_insert_rows : fm_sheet_delete_rows)
         : (insert ? fm_sheet_insert_columns : fm_sheet_delete_columns);
-    RequireFormulon(operation(Native().Get(), sheet, NativeCellIndex(range.first),
+    FormulonEditBatch batch(Native().Get());
+    RequireFormulon(operation(batch.Begin(), sheet, NativeCellIndex(range.first),
         NativeCellIndex(range.first + range.count - 1)),
         insert ? "Insert worksheet axis" : "Delete worksheet axis");
     ReadNative();
@@ -474,6 +486,8 @@ void SpreadsheetSession::ApplyAxisShift(size_t sheet, SheetAxisShift shift, Shee
     }
     shifted = std::move(replacement);
     Synchronize();
+    batch.Finish();
+    ReadNative();
 }
 
 void SpreadsheetSession::ReadNative(bool* results_changed) {

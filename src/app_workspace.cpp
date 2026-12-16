@@ -222,7 +222,8 @@ void TextltApp::ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, 
     }
     size_t destination = add_sheet ? workbook.SheetCount() : *workbook.FindSheet(pivot.output_sheet);
     auto& native = workbook.Native();
-    auto* book = native.Get();
+    FormulonEditBatch batch(native.Get());
+    auto* book = batch.Begin();
     if (add_sheet) {
         RequireFormulon(fm_workbook_add_sheet(book, new_sheet.c_str(), destination, &destination), "Add pivot worksheet");
     }
@@ -245,6 +246,7 @@ void TextltApp::ApplyPivotTable(PivotLocation pivot, const PivotFields& fields, 
         if (add_sheet) fm_workbook_remove_sheet(book, destination);
         throw;
     }
+    batch.Finish();
     workbook.ReadNative();
     workbook.At(destination).cursor = pivot.output.First();
     workbook.MarkUntrackedEdit(workbook.At(destination).Id());

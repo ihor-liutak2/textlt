@@ -16,6 +16,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <string>
 #include <utility>
 
@@ -34,8 +35,38 @@ uint32_t NativeCellIndex(size_t index) {
 void RequireFormulon(int32_t status, const char* operation) {
     if (status != FM_STATUS_OK) {
         const auto* detail = fm_get_last_error_message();
-        throw std::runtime_error(std::string(operation) + ": " + (detail ? detail : "Formulon error"));
+        const auto* context = fm_get_last_error_context();
+        const auto message = detail ? detail : "Formulon error";
+        if (context && std::string_view(context).find("edit=applied") != std::string_view::npos) {
+            throw FormulonAppliedEditError(std::string(operation) + ": edit applied, calculation failed: " + message);
+        }
+        throw std::runtime_error(std::string(operation) + ": " + message);
     }
+}
+
+fm_workbook* FormulonEditBatch::Begin() {
+    if (!mode_) {
+        int32_t mode = 0;
+        RequireFormulon(fm_workbook_get_calc_mode(book_, &mode), "Read calculation mode");
+        if (mode != FM_CALC_MODE_MANUAL) {
+            RequireFormulon(fm_workbook_set_calc_mode(book_, FM_CALC_MODE_MANUAL), "Defer calculation");
+        }
+        mode_ = mode;
+    }
+    return book_;
+}
+
+void FormulonEditBatch::Finish() {
+    const auto mode = std::exchange(mode_, std::nullopt);
+    if (mode && *mode != FM_CALC_MODE_MANUAL) {
+        // The mode change is already applied if the calculation fails. Never retry it.
+        RequireFormulon(fm_workbook_set_calc_mode(book_, *mode), "Calculate edited workbook");
+    }
+}
+
+FormulonEditBatch::~FormulonEditBatch() {
+    // Preserve the original exception during unwinding.
+    if (mode_ && *mode_ != FM_CALC_MODE_MANUAL) fm_workbook_set_calc_mode(book_, *mode_);
 }
 
 namespace {
@@ -329,7 +360,7 @@ void RemapValueFormats(std::vector<Format>& formats, const std::vector<std::opti
     }), formats.end());
 }
 
-void EditPivotValues(fm_workbook* handle, size_t sheet, size_t pivot,
+void EditPivotValues(fm_workbook* handle, FormulonEditBatch& batch, size_t sheet, size_t pivot,
     const std::vector<PivotValueSetting>& values) {
     namespace native = formulon::c_api::parts;
     namespace model = formulon::pivot;
@@ -415,6 +446,7 @@ void EditPivotValues(fm_workbook* handle, size_t sheet, size_t pivot,
     // Project once from the complete list so intermediate orderings never touch the sheet.
     model::clear_derived_state(*updated);
     updated->runtime_id().assign(current->runtime_id().value());
+    batch.Begin();
     auto previous = std::exchange(current, std::move(updated));
     const auto projected = native::project_pivot(workbook, sheet, pivot, formulon::ReportPlacement::kRefuse);
     if (!projected) {
@@ -428,10 +460,13 @@ void EditPivotValues(fm_workbook* handle, size_t sheet, size_t pivot,
 
 void FormulonWorkbook::EditPivot(size_t sheet, size_t pivot, const PivotEdit& edit) {
     const auto original = ReadPivotSettings(sheet, pivot);
+    FormulonEditBatch batch(Get());
     const auto& settings = edit.settings;
+    if (edit.page != PivotEdit::Page::Values) batch.Begin();
     switch (edit.page) {
     case PivotEdit::Page::Values:
-        EditPivotValues(Get(), sheet, pivot, settings.values);
+        EditPivotValues(Get(), batch, sheet, pivot, settings.values);
+        batch.Finish();
         return;
     case PivotEdit::Page::Layout: {
         std::set<uint32_t> seen;
@@ -564,6 +599,7 @@ void FormulonWorkbook::EditPivot(size_t sheet, size_t pivot, const PivotEdit& ed
     }
     }
     RequireFormulon(fm_sheet_project_pivot(Get(), sheet, pivot), "Project pivot table");
+    batch.Finish();
 }
 
 void FormulonWorkbook::AddPivotValueFields(size_t sheet, size_t pivot,
@@ -590,7 +626,8 @@ void FormulonWorkbook::CreatePivot(size_t source, const CellRange& range, size_t
     const std::string sheet_name = source_sheet;
     const auto ref = PivotRangeLabel(range);
     uint32_t cache = 0;
-    RequireFormulon(fm_workbook_add_pivot_cache(Get(), 0, &cache), "Create pivot cache");
+    FormulonEditBatch batch(Get());
+    RequireFormulon(fm_workbook_add_pivot_cache(batch.Begin(), 0, &cache), "Create pivot cache");
     const auto create_report = [&](size_t target, std::optional<size_t>& pivot) {
         const fm_pivot_spec_t report{sizeof(report), name.c_str(), cache,
             static_cast<uint32_t>(anchor.row), static_cast<uint32_t>(anchor.column)};
@@ -662,6 +699,7 @@ void FormulonWorkbook::CreatePivot(size_t source, const CellRange& range, size_t
         fm_workbook_remove_pivot_cache(Get(), cache);
         throw;
     }
+    batch.Finish();
 }
 
 void FormulonWorkbook::RefreshPivot(size_t sheet, size_t pivot) {

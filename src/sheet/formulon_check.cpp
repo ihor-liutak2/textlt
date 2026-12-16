@@ -67,6 +67,79 @@ void CheckWorkbookCalculationAndFormat() {
     }
 }
 
+void CheckVisibleRowHeight() {
+    SpreadsheetSession session;
+    session.Synchronize();
+    fm_sheet_format_defaults_patch_t patch{};
+    patch.struct_size = sizeof(patch);
+    patch.default_row_height_pt_op = patch.zero_height_op = FM_PATCH_OP_SET;
+    patch.default_row_height_pt = 24;
+    patch.zero_height = 1;
+    RequireFormulon(fm_sheet_update_format_defaults(session.Native().Get(), 0, &patch), "Set hidden row defaults");
+    auto loaded = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
+    fm_sheet_format_defaults_t defaults{};
+    defaults.struct_size = sizeof(defaults);
+    RequireFormulon(fm_sheet_get_format_defaults(loaded.Native().Get(), 0, &defaults), "Read hidden row defaults");
+    if (!defaults.custom_height || defaults.effective_default_row_height_pt != 0 ||
+        loaded.At(0).row_heights.DefaultFileSize() != 24) {
+        throw std::runtime_error("Hidden rows lost their visible height or custom flag.");
+    }
+}
+
+void CheckCircularCalculation() {
+    SpreadsheetSession session;
+    session.At(0).SetCell({0, 0}, "=B1");
+    session.At(0).SetCell({0, 1}, "=A1");
+    session.At(0).SetCell({0, 2}, "=B1+1");
+    session.Synchronize();
+    if (session.Recalculate().circular_cells != 2 || session.At(0).CellAt({0, 0}).text != "0" ||
+        session.At(0).CellAt({0, 2}).text != "0") {
+        throw std::runtime_error("A circular reference should hold its readers without counting them as cyclic.");
+    }
+    session.At(0).SetCell({0, 0}, "5");
+    session.Synchronize();
+    if (session.At(0).CellAt({0, 2}).text != "6") throw std::runtime_error("Cycle reader stayed frozen.");
+
+    auto* book = session.Native().Get();
+    fm_iterative_settings_patch_t patch{};
+    patch.struct_size = sizeof(patch);
+    patch.enabled_op = patch.max_iterations_op = FM_PATCH_OP_SET;
+    patch.enabled = 1;
+    patch.max_iterations = 1;
+    RequireFormulon(fm_workbook_update_iterative(book, &patch), "Enable single-step iteration");
+    RequireFormulon(fm_workbook_set_calc_mode(book, FM_CALC_MODE_AUTO_NO_TABLE), "Set automatic mode");
+    session.At(0).SetCell({1, 0}, "=A2+1");
+    session.Synchronize();
+    const auto expect = [&](int value) {
+        const auto& actual = session.At(0).CellAt({1, 0}).text;
+        if (actual != std::to_string(value)) {
+            throw std::runtime_error("Expected iteration " + std::to_string(value) + ", got " + actual);
+        }
+    };
+    expect(1);
+    session.At(0).SetCell({0, 0}, "7");
+    session.At(0).SetCell({0, 3}, "8");
+    session.Synchronize();
+    expect(2);
+    session.SaveXlsx();
+    expect(2);
+    int32_t mode = 0;
+    RequireFormulon(fm_workbook_get_calc_mode(book, &mode), "Read restored mode");
+    if (mode != FM_CALC_MODE_AUTO_NO_TABLE) throw std::runtime_error("Automatic mode changed.");
+    session.Recalculate();
+    expect(3);
+    RequireFormulon(fm_workbook_set_calc_mode(book, FM_CALC_MODE_MANUAL), "Set manual mode");
+    RequireFormulon(fm_workbook_set_calc_on_save(book, 1), "Enable calculation on save");
+    session.At(0).SetCell({0, 0}, "9");
+    session.Synchronize();
+    expect(3);
+    session.SaveXlsx();
+    expect(3);
+    if (session.At(0).CellAt({0, 2}).text != "10") throw std::runtime_error("Dirty reader missed save.");
+    session.Recalculate();
+    expect(4);
+}
+
 void CheckPivotRoundTrip() {
     FormulonWorkbook workbook;
     RequireFormulon(fm_workbook_rename_sheet(workbook.Get(), 0, "Data"), "Rename source sheet");
@@ -229,6 +302,8 @@ bool CheckFormulon() {
         CheckPivotRoundTrip();
         CheckTextltPivotProjection();
         CheckWorkbookCalculationAndFormat();
+        CheckVisibleRowHeight();
+        CheckCircularCalculation();
     } catch (const std::exception& error) {
         std::cerr << "Formulon check failed: " << error.what() << '\n';
         return false;

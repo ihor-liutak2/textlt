@@ -7,6 +7,7 @@
 #include "editor/clipboard_controller.hpp"
 #include "editor/document_session.hpp"
 #include "ftxui/component/event.hpp"
+#include "sheet/formulon_workbook.hpp"
 #include "shortcut_key.hpp"
 
 namespace textlt {
@@ -117,6 +118,9 @@ bool SpreadsheetComponent::SyncWorkbook(DocumentSession& document,
     const std::function<void(std::string)>& report_error) {
     try {
         document.spreadsheet->Synchronize();
+    } catch (const FormulonAppliedEditError& failure) {
+        // Keep the edit in Undo history even though its result is unavailable.
+        if (report_error) report_error(failure.what());
     } catch (const std::exception& failure) {
         if (report_error) report_error(failure.what());
         return false;

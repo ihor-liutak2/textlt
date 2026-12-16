@@ -72,14 +72,33 @@ def save_and_read(term, path, *, dirty=True):
     return read_xlsx(path)
 
 
-def write_excel_style_fixture(path, *, first_name=LONG_SHEET_NAME, short_name="Q", far_row=1_048_576):
+def write_excel_style_fixture(path, *, first_name=LONG_SHEET_NAME, short_name="Q", far_row=1_048_576, drawing=False):
     # Exercise relationships, shared strings, cached results and ignored workbook features.
     def relationships(*entries):
         links = "".join(f'<Relationship Id="{key}" Type="{OFFICE_RELS}/{kind}" Target="{part}"/>'
                         for key, kind, part in entries)
         return f'<Relationships xmlns="{PACKAGE_RELS}">{links}</Relationships>'
 
+    drawing_type = drawing_ref = ""
+    if drawing:
+        drawing_type = ('<Override PartName="/xl/drawings/drawing1.xml" '
+                        'ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>')
+        drawing_ref = f'<drawing xmlns:r="{OFFICE_RELS}" r:id="rId1"/>'
+
     with ZipFile(path, "w", ZIP_DEFLATED) as book:
+        if drawing:
+            book.writestr("xl/worksheets/_rels/short.xml.rels",
+                          relationships(("rId1", "drawing", "../drawings/drawing1.xml")))
+            book.writestr("xl/drawings/drawing1.xml",
+                          '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+                          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                          '<xdr:oneCellAnchor><xdr:from><xdr:col>5</xdr:col><xdr:colOff>1200</xdr:colOff>'
+                          '<xdr:row>4</xdr:row><xdr:rowOff>300</xdr:rowOff></xdr:from>'
+                          '<xdr:ext cx="900000" cy="300000"/><xdr:sp><xdr:nvSpPr>'
+                          '<xdr:cNvPr id="2" name="Shape 2"/><xdr:cNvSpPr/></xdr:nvSpPr>'
+                          '<xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></xdr:spPr>'
+                          '<xdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr b="1"/><a:t>Sales</a:t>'
+                          '</a:r></a:p></xdr:txBody></xdr:sp><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>')
         book.writestr("[Content_Types].xml",
                       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -96,7 +115,7 @@ def write_excel_style_fixture(path, *, first_name=LONG_SHEET_NAME, short_name="Q
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
                       '<Override PartName="/xl/strings.xml" '
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
-                      '</Types>')
+                      f'{drawing_type}</Types>')
         book.writestr("_rels/.rels", relationships(("root", "officeDocument", "xl/workbook.xml")))
         book.writestr("xl/_rels/workbook.xml.rels", relationships(
             ("rId9", "worksheet", "worksheets/other.xml"), ("rId4", "sharedStrings", "strings.xml"),
@@ -128,7 +147,7 @@ def write_excel_style_fixture(path, *, first_name=LONG_SHEET_NAME, short_name="Q
                       '<c r="D1"><v>123456</v></c></row>'
                       '<row r="2"><c r="A2" s="2"><v>1</v></c><c r="B2" s="3"><v>7</v></c>'
                       '<c r="D2" s="4"/></row><row r="5" ht="42.5" customHeight="1"/>'
-                      '</sheetData></worksheet>')
+                      f'</sheetData>{drawing_ref}</worksheet>')
         book.writestr("xl/worksheets/other.xml", f'<worksheet xmlns="{SHEET_NS}">'
                       '<sheetFormatPr defaultColWidth="15"/><sheetData>'
                       '<row r="1"><c r="A1" t="inlineStr"><is><t>second tab</t></is></c>'
@@ -205,6 +224,17 @@ def check_sheet_formats(path):
         assert {row.get("r"): float(row.get("ht")) for row in sheet.iter(tag("row")) if "ht" in row.attrib} == {
             "1": 30, "2": 30, "5": 42.5,
         }
+        defaults = sheet.find(tag("sheetFormatPr"))
+        assert float(defaults.get("defaultRowHeight")) == 15 and defaults.get("customHeight", "0") == "0"
+        drawing_id = sheet.find(tag("drawing")).get(f"{{{OFFICE_RELS}}}id")
+        links = ET.fromstring(book.read("xl/worksheets/_rels/sheet2.xml.rels"))
+        link = next(item for item in links if item.get("Id") == drawing_id)
+        assert link.get("Target").endswith("drawings/drawing1.xml")
+        shape = ET.fromstring(book.read("xl/drawings/drawing1.xml"))
+        assert shape.find(".//{*}cNvPr").get("name") == "Shape 2"
+        assert shape.find(".//{*}noFill") is not None
+        assert shape.find(".//{*}rPr").get("b") == "1" and shape.findtext(".//{*}t") == "Sales"
+        assert [int(item.text) for item in shape.find(".//{*}from")] == [5, 1200, 4, 300]
         styles = ET.fromstring(book.read("xl/styles.xml"))
         custom = {item.get("numFmtId"): item.get("formatCode") for item in styles.find(tag("numFmts"))}
         xf = [item.get("numFmtId") for item in styles.find(tag("cellXfs"))]
@@ -471,7 +501,7 @@ def run(binary):
 
 
         incoming = root / "incoming.xlsx"
-        write_excel_style_fixture(incoming)
+        write_excel_style_fixture(incoming, drawing=True)
         with Terminal(binary, root, incoming, dict(env, TEXTLT_TERMINAL_CLIPBOARD="1")) as term:
             term.wait_for("incoming.xlsx | XLSX")
             term.position(f"{VISIBLE_SHEET_NAME}┊  Q  ┊  Sheet 4┊  ")

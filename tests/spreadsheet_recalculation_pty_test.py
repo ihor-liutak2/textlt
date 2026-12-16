@@ -127,6 +127,8 @@ def run(binary):
             select_sheet(term, "ResultsSheet")
             term.send(F9)
             term.position("Circular references in 2 cells.")
+            term.send("\x13")
+            assert_cached_values(workbook, ["12", "13", "17", "11"])
             term.send("\x1a")
             term.send(F9)
             term.send("\x13")

@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,27 @@ struct FormulonPivotCell {
     std::string number_format;
     std::string text;
     std::optional<double> number;
+};
+
+class FormulonAppliedEditError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Defer calculation until a logical edit is complete. Begin lazily because
+// even restoring automatic mode on an unchanged workbook advances cycles.
+class FormulonEditBatch {
+public:
+    explicit FormulonEditBatch(fm_workbook* book) : book_(book) {}
+    FormulonEditBatch(const FormulonEditBatch&) = delete;
+    FormulonEditBatch& operator=(const FormulonEditBatch&) = delete;
+    ~FormulonEditBatch();
+    fm_workbook* Begin();
+    void Finish();
+
+private:
+    fm_workbook* book_;
+    std::optional<int32_t> mode_;
 };
 
 class FormulonWorkbook {

@@ -434,22 +434,22 @@ set(FM_BUILD_TESTING OFF)
 set(FM_BUILD_CLI OFF)
 FetchContent_Declare(formulon
   GIT_REPOSITORY https://github.com/libraz/formulon.git
-  GIT_TAG e49de9e5fcd9308af6d1f4849fc33f14a6c1db4e # v0.19.0
+  GIT_TAG 5b8a25d13c67f374ec68cc34e1323d445355b5a2 # v0.21.0
   PATCH_COMMAND
     ${CMAKE_COMMAND}
-      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pugixml.patch
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.21.0-pugixml.patch
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
     COMMAND
     ${CMAKE_COMMAND}
-      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-xlsb-cf.patch
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.21.0-xlsb-cf.patch
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
     COMMAND
     ${CMAKE_COMMAND}
-      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-xlsb-cf-x14.patch
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.21.0-xlsb-cf-x14.patch
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
     COMMAND
     ${CMAKE_COMMAND}
-      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.19.0-pivot-layout-gcc11.patch
+      -DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/formulon-v0.21.0-pivot-layout-gcc11.patch
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch_once.cmake
 )
 # Formulon forces static linkage for its dependencies. Keep the parent

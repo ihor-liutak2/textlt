@@ -147,7 +147,7 @@ ActionVariableResolver::ActionVariableResolver(const ActionVariables& variables,
     fm_workbook_t* raw = nullptr;
     const auto created = fm_workbook_create_default(&raw);
     const std::unique_ptr<fm_workbook_t, decltype(&fm_workbook_destroy)> workbook(raw, fm_workbook_destroy);
-    if (created != FM_STATUS_OK) {
+    if (created != FM_STATUS_OK || fm_workbook_set_calc_mode(raw, FM_CALC_MODE_MANUAL) != FM_STATUS_OK) {
         for (const auto& variable : variables.definitions) {
             results_[variable.name].error = "Could not create the formula workbook";
         }
@@ -187,13 +187,14 @@ ActionVariableResolver::ActionVariableResolver(const ActionVariables& variables,
         results_[variables.definitions[row].name].error = "Circular variable reference";
         fm_sheet_set_formula(raw, 0, static_cast<uint32_t>(row), 0, "=NA()");
     }
-    fm_workbook_recalc(raw);
+    const auto calculation = fm_workbook_recalc(raw);
     for (size_t row = 0; row < count; ++row) {
         auto& result = results_[variables.definitions[row].name];
         const auto& cell = cells[row];
         if (!cell.formula || !result.error.empty()) continue;
         fm_value_t value{};
-        if (fm_sheet_get_value(raw, 0, static_cast<uint32_t>(row), 0, &value) != FM_STATUS_OK) {
+        if (calculation != FM_STATUS_OK ||
+            fm_sheet_get_value(raw, 0, static_cast<uint32_t>(row), 0, &value) != FM_STATUS_OK) {
             result.error = "Could not calculate the formula";
         } else if (value.kind == FM_VALUE_KIND_ERROR) {
             const char* display = fm_get_error_display_name(value.u.error_code);

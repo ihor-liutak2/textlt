@@ -725,8 +725,14 @@ Run from the build directory:
 
 #### XLSX and Formulon
 
-TextLT includes Formulon for XLSX, formulas, and pivot tables. Building from
-source requires CMake 4.2.3 or newer.
+TextLT statically links Formulon 0.21.0 for XLSX, formulas, and pivot tables.
+Building from source requires CMake 4.2.3 or newer.
+See the [integration notes](docs/formulon.md) for upgrade and packaging details.
+
+In manual mode, **F9** recalculates the workbook. Each press advances iterative
+circular formulas by one solve, even without edits. Saving respects Excel's
+calculation-on-save setting. With iteration disabled, circular formulas and
+their dependents keep their cached values or show zero if no result exists.
 
 Enter a formula starting with `=`. The grid shows its result, and the edit
 field shows the formula. Open **Pivot Table…** from the **Sheet** menu to create
