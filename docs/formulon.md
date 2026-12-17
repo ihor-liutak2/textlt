@@ -76,3 +76,35 @@ Use automatic value reads for publication and respect manual calculation.
 Pending calls show `#BUSY!` and save as `#VALUE!`. Define a save policy
 before enabling these functions. `fm_workbook_has_pending_host_calls`
 tracks first delivery only, so track unfinished streams separately.
+
+## Cell visuals in 0.21
+
+`src/sheet/cell_visuals.cpp` uses the pinned C API for authoring. Excel
+sparkline groups live in worksheet x14 extensions. The third native kind
+is Stacked (Win/Loss). The C item getter prefixes formulas with `=`.
+For viewport reads and enumeration, use `io::read_sparkline_groups`
+once per sheet extension and consume the unprefixed references. Read
+numeric results from the native sheet cache. The renderer uses the
+graphics library's transparent Canvas overlay.
+
+For conditional formatting, use the enumeration index for updates and
+the priority for display order. The priority setter inserts at a priority
+and shifts following rules, including retained x14 entries. Moving down
+therefore promotes the next rule. Use field patches to retain unsupported
+settings. Differential formats are workbook resources shared by rules.
+Changing a color creates a style from the existing differential format
+so other references keep their style. Unused styles can remain after undo.
+
+The grid requests one sparse `fm_sheet_evaluate_cf_range` result for
+the visible rectangle. Formulon limits a single request to 1,048,576
+cells. The evaluator handles formula offsets, aggregates over rule ranges,
+priority and Stop If True. The native writer can omit Stop If True on
+extension-only bars and stock icons. The pane caches the projection by
+workbook, sheet, viewport and content revision. Neither scrolling nor
+painting calls workbook recalculation.
+
+Undo swaps the sheet's native conditional-format blocks, extension XML
+and runtime sparkline IDs together. These private Formulon C++ types
+need review on upgrades. Run `textlt --formulon-check` for native edits,
+rendering and XLSX round trips, and `ctest -R spreadsheet_visuals` for
+the mouse and keyboard workflow.

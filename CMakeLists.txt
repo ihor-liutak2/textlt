@@ -560,6 +560,8 @@ endblock()
 
 target_sources(textlt PRIVATE
   src/sheet/formulon_graphics.cpp
+  src/sheet/cell_visuals.cpp
+  src/modals/modal_cell_visuals.cpp
   src/sheet/chart_editor.cpp
   src/sheet/formulon_check.cpp
   src/sheet/formulon_workbook.cpp)
@@ -1225,6 +1227,10 @@ if(UNIX)
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pivot_pty_test.py $<TARGET_FILE:textlt> conditions)
     set_tests_properties(textlt_spreadsheet_pivot_conditions_pty_test PROPERTIES TIMEOUT 45)
+    add_test(NAME textlt_spreadsheet_visuals_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> visuals)
+    set_tests_properties(textlt_spreadsheet_visuals_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_sort_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> sort)

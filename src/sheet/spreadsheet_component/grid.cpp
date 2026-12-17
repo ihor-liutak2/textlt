@@ -1,6 +1,7 @@
 #include "sheet/spreadsheet_component.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <utility>
 
@@ -17,6 +18,23 @@ namespace textlt {
 
 using namespace ftxui;
 using spreadsheet_grid::ScrollbarUnits;
+
+namespace {
+class BarNode final : public Node {
+public:
+    explicit BarNode(const CellVisual& v) : axis_(v.axis), length_(v.bar), color_(VisualColor(v.bar_color)) {}
+    void Render(Screen& screen) override {
+        const int width = box_.x_max - box_.x_min + 1;
+        const int x = int(std::round(axis_ * width));
+        const int end = int(std::round((axis_ + length_) * width));
+        for (int j = std::max(0, std::min(x, end)); j < std::min(width, std::max(x, end)); ++j)
+            screen.CellAt(box_.x_min + j, box_.y_min).background_color = color_;
+    }
+private:
+    double axis_, length_;
+    Color color_;
+};
+}
 
 class SpreadsheetComponent::GridNode final : public ftxui::Node {
 public:
@@ -86,6 +104,19 @@ private:
         view.visible_rows = VisibleCount(rows);
         view.visible_columns = VisibleCount(columns);
 
+        if (!rows.empty() && !columns.empty()) {
+            const auto& book = *component.document_->spreadsheet;
+            CellRange visible({rows.front().index, columns.front().index}, {rows.back().index, columns.back().index});
+            if (component.visual_book_ != book.LoadedWorkbook() || component.visual_sheet_ != component.active_sheet_ ||
+                component.visual_revision_ != book.ContentRevision() || !(component.visual_range_.First() == visible.First()) ||
+                !(component.visual_range_.Last() == visible.Last())) {
+                component.visuals_ = EvaluateVisuals(book, component.active_sheet_, visible);
+                component.visual_book_ = book.LoadedWorkbook();
+                component.visual_revision_ = book.ContentRevision();
+                component.visual_sheet_ = component.active_sheet_;
+                component.visual_range_ = visible;
+            }
+        }
         const auto primary_axis = component.axis_selection_;
         const auto selected_axis = [&](SheetAxis axis, size_t position) {
             return primary_axis && primary_axis->axis == axis && position >= primary_axis->first &&
@@ -156,13 +187,20 @@ private:
                 const bool selected = primary_axis ? selected_axis(primary_axis->axis, primary_axis->Position(address))
                     : selection.Contains(address);
                 const bool active_in_range = !selection.IsSingleCell() && address == view.selected;
+                const auto found = component.visuals_.find(address);
+                const auto* visual = found == component.visuals_.end() || formula ? nullptr : &found->second;
+                std::string with_icon;
+                if (visual && !visual->icon.empty()) {
+                    with_icon = visual->icon + std::string(value);
+                    value = with_icon;
+                }
                 if (!cell.layout.wrap && row_height(row.index) == 1) {
                     auto label = DisplayText(value, text_width);
                     if (!formula && component.compact_grid_ && cell.kind == Cell::Kind::Number) {
                         label.insert(0, std::max(0, text_width - string_width(label)), ' ');
                     }
                     AddCell(column.first, row.first, width, label, false, selected,
-                        column.complete, right, active_in_range, border, stale);
+                        column.complete, right, active_in_range, border, stale, visual);
                     continue;
                 }
                 const auto lines = CellLines(value, column_width(column.index) - 3,
@@ -170,7 +208,7 @@ private:
                 for (int y = row.first; y <= row.last; ++y) {
                     const auto line = static_cast<size_t>(y - row.first);
                     AddCell(column.first, y, width, line < lines.size() ? lines[line] : "", false, selected,
-                        column.complete, right, active_in_range, border, stale);
+                        column.complete, right, active_in_range, border, stale, line == 0 ? visual : nullptr);
                 }
             }
             if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width, row.index);
@@ -365,10 +403,11 @@ private:
 
     void AddCell(int x, int y, int width, const std::string& value, bool header, bool selected,
         bool separator, bool border_visible, bool active_in_range = false, CellBorder border = {},
-        bool stale = false) {
+        bool stale = false, const CellVisual* visual = nullptr) {
         const auto& theme = component_.theme_;
         const int content_width = width - static_cast<int>(separator);
-        const auto label = VisibleLabel(value, 0, std::max(0, content_width - 1));
+        const auto label = visual && visual->plot ? std::string{} :
+            VisibleLabel(value, 0, std::max(0, content_width - 1));
         std::string caption = content_width > 0 ? " " + label : "";
         caption.append(std::max(0, content_width - ftxui::string_width(caption)), ' ');
         auto content = text(caption);
@@ -382,6 +421,17 @@ private:
             content = content | color(theme.menu_foreground) | bgcolor(theme.menu_background);
         } else {
             content = content | color(theme.foreground) | bgcolor(theme.background);
+        }
+        if (visual && content_width > 0) {
+            if (visual->fill) {
+                const auto rgb = *visual->fill;
+                const auto light = 299 * (rgb >> 16) + 587 * ((rgb >> 8) & 255) + 114 * (rgb & 255);
+                content = text(caption) | bgcolor(VisualColor(rgb)) | color(light > 140000 ? Color::Black : Color::White);
+                if (stale) content |= strikethrough;
+            }
+            if (visual->bar) content = dbox({content, std::make_shared<BarNode>(*visual)});
+            if (selected && (visual->bar || visual->fill)) content = content | underlined | bold;
+            if (visual->plot) content = dbox({content, DrawSpark(*visual->plot, content_width)});
         }
         if (separator) {
             content = hbox({content, Gridline(BorderGlyph(border.style, true), border_visible, border)});
@@ -411,10 +461,18 @@ private:
         const auto result = component_.ShowsFormula(cell) ? FormulaResultStatus::Current
             : workbook.ResultStatus(component_.active_sheet_, merged.First());
         std::vector<std::string> lines;
+        const auto found = component_.visuals_.find(merged.First());
+        const auto* visual = found == component_.visuals_.end() || component_.ShowsFormula(cell)
+            ? nullptr : &found->second;
         if (first == merged.First()) {
             const auto formatted = component_.GridCellValue(cell);
             std::string_view value = formatted ? *formatted : cell.text;
             if (value.empty() && result != FormulaResultStatus::Current) value = "—";
+            std::string with_icon;
+            if (visual && !visual->icon.empty()) {
+                with_icon = visual->icon + std::string(value);
+                value = with_icon;
+            }
             if (cell.layout.wrap || bottom > top) {
                 const int text_width = cell.layout.wrap ? component_.RangeWidth(sheet, merged) - 3 : width - 2;
                 lines = CellLines(value, text_width, bottom - top + 1, cell.layout.wrap);
@@ -428,7 +486,7 @@ private:
         for (int y = top; y <= bottom; ++y) {
             const auto line = static_cast<size_t>(y - top);
             AddCell(x, y, width, line < lines.size() ? lines[line] : "", false, selected, false, false, active, {},
-                result == FormulaResultStatus::Stale);
+                result == FormulaResultStatus::Stale, line == 0 ? visual : nullptr);
         }
     }
 

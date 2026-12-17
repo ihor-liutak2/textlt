@@ -444,6 +444,52 @@ void TextltApp::EditSpreadsheetAxis(const std::shared_ptr<DocumentSession>& docu
     }
 }
 
+void TextltApp::OpenCellVisuals(bool spark, bool properties) {
+    const auto pane = ActiveSpreadsheet();
+    if (!pane) return;
+    CloseDropdown();
+    const auto document = pane->BoundDocument();
+    if (document->read_only) {
+        NotifyWarning("This workbook is read-only.");
+        return;
+    }
+    if (!CommitSpreadsheetEdits(document.get())) return;
+    try {
+        auto& book = *document->spreadsheet;
+        book.Synchronize();
+        const auto id = pane->ActiveSheetId();
+        const auto index = book.FindSheet(id).value();
+        const auto range = pane->SelectedRange();
+        VisualSpec spec;
+        spec.spark = spark;
+        spec.type = spark ? 0 : 3;
+        spec.range = PivotRangeLabel(range);
+        auto list = spark && !properties ? std::vector<VisualSpec>{} : ListVisuals(book, index, spark);
+        if (properties) {
+            const auto address = PivotAddress(pane->SelectedAddress());
+            const auto match = std::find_if(list.begin(), list.end(), [&](const auto& item) {
+                return item.destination == address;
+            });
+            if (match == list.end() || match->multiple) {
+                NotifyWarning("Select a cell containing an ungrouped sparkline.");
+                return;
+            }
+            spec = *match;
+        } else if (spark && range.Last().column + 1 < Sheet::kMaxColumns) {
+            spec.destination = PivotAddress({range.First().row, range.Last().column + 1});
+        }
+        visual_modal_.Open(spec, std::move(list), [this, document, id](VisualChange change) {
+            AxisTransaction transaction;
+            transaction.push_back({document, id, document->spreadsheet->date1904, std::move(change)});
+            CommitAxisTransaction(std::move(transaction));
+            screen_.PostEvent(ftxui::Event::Custom);
+        });
+        SetActiveLayer(UiLayer::CellVisuals);
+    } catch (const std::exception& e) {
+        NotifyWarning(e.what());
+    }
+}
+
 void TextltApp::SortSpreadsheet(std::optional<bool> descending) {
     const auto pane = ActiveSpreadsheet();
     if (!pane) return;
@@ -592,6 +638,11 @@ bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
         auto& book = *document->spreadsheet;
         const auto index = book.FindSheet(change.sheet);
         if (!index || book.date1904 != change.date1904) return false;
+        if (auto* visual = std::get_if<VisualChange>(&change.operation)) {
+            if (transaction.size() != 1) return false;
+            ReplayVisual(book, *index, *visual);
+            return true;
+        }
         if (auto* chart = std::get_if<ChartChange>(&change.operation)) {
             if (transaction.size() != 1) return false;
             ReplayChart(*book.Native().Get(), *index, *chart);

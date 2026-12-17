@@ -1,3 +1,4 @@
+#include "sheet/cell_visuals.hpp"
 #include "formulon_check.hpp"
 #include "formulon_graphics.hpp"
 #include "sheet/chart_editor.hpp"
@@ -21,6 +22,140 @@
 
 namespace textlt {
 namespace {
+
+void CheckCellVisuals() {
+    const auto check = [](bool ok, const char* message) {
+        if (!ok) throw std::runtime_error(message);
+    };
+    SpreadsheetSession session;
+    auto& sheet = session.At(0);
+    sheet.SetCell({0,0}, "-2");
+    sheet.SetCell({1,0}, "4");
+    sheet.SetCell({2,0}, "4");
+    sheet.SetCell({3,0}, "=A2*3");
+    session.Synchronize();
+    const CellRange view{{0,0},{3,2}};
+    auto values = [&] { return EvaluateVisuals(session, 0, view); };
+    const auto apply = [&](VisualSpec spec, VisualAction action = VisualAction::Apply) {
+        VisualChange edit{spec, action, {}};
+        ReplayVisual(session, 0, edit);
+        return edit;
+    };
+    VisualSpec spark;
+    spark.spark = spark.markers = spark.axis = true;
+    spark.range = "A1:A4";
+    for (int i = 0; i < 3; ++i) {
+        spark.destination = PivotAddress({size_t(i),1});
+        spark.type = i;
+        apply(spark);
+        auto map = values();
+        const auto& plot = map.at({size_t(i),1}).plot.value();
+        check(plot.type == i && plot.values.back() == 12 && plot.axis, "Sparkline source or type");
+        auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(10), ftxui::Dimension::Fixed(1));
+        ftxui::Render(screen, DrawSpark(plot, 10));
+        check(screen.ToString().find_first_not_of(' ') != std::string::npos, "Empty sparkline rendering");
+    }
+    auto first = ListVisuals(session, 0, true).at(0);
+    first.minimum = "-10";
+    first.maximum = "30";
+    first.rgb = "349875";
+    first.destination = "C1";
+    auto edit = apply(first);
+    check(values().at({0,2}).plot->series == 0x349875, "Sparkline edit");
+    ReplayVisual(session, 0, edit);
+    check(values().count({0,1}), "Undo sparkline edit");
+    ReplayVisual(session, 0, edit);
+    check(values().count({0,2}), "Redo sparkline edit");
+    VisualSpec rule;
+    rule.range = "A1:A4";
+    rule.first = "5";
+    rule.rank = "1";
+    for (int type : {0, 1, 5, 16, 2, 3, 4}) {
+        rule.type = type;
+        rule.first = type == 0 ? "=A1>5" : "5";
+        auto add = apply(rule);
+        auto map = values();
+        if (type == 3) check(map[{3,0}].bar > 0 && map[{0,0}].bar < 0, "Signed data bars");
+        else if (type == 4) check(map[{3,0}].icon == "↑ " && map[{0,0}].icon == "↓ ", "Icon buckets");
+        else if (type == 2) check(map[{3,0}].fill != map[{0,0}].fill, "Color scale");
+        else if (type == 16) check(map[{1,0}].fill && !map[{3,0}].fill, "Duplicate rule");
+        else check(map[{3,0}].fill && !map[{1,0}].fill, "Comparison, formula or rank rule");
+        ReplayVisual(session, 0, add);
+        check(ListVisuals(session, 0, false).empty(), "Undo formatting creation");
+    }
+    rule.type = 1;
+    rule.stop = true;
+    apply(rule);
+    rule.stop = false;
+    rule.type = 4;
+    apply(rule);
+    check(values()[{3,0}].icon.empty(), "Stop if true");
+    auto move = apply(ListVisuals(session, 0, false).back(), VisualAction::Raise);
+    check(!values()[{3,0}].icon.empty(), "Priority move");
+    ReplayVisual(session, 0, move);
+    auto comparison = ListVisuals(session, 0, false).front();
+    comparison.first = "3";
+    apply(comparison);
+    check(values()[{1,0}].fill.has_value(), "Edited value rule");
+    session.At(0).SetCell({1,0}, "1");
+    session.Synchronize();
+    session.Recalculate();
+    check(values().at({0,2}).plot->values.back() == 3 && !values()[{3,0}].fill, "Recalculated visuals");
+    auto loaded = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
+    check(ListVisuals(loaded, 0, true).size() == 3 && ListVisuals(loaded, 0, false).size() == 2 &&
+        EvaluateVisuals(loaded, 0, view).at({0,2}).plot->series == 0x349875, "Visual XLSX round trip");
+    const auto imported = ListVisuals(loaded, 0, true).at(0);
+    check(imported.minimum == "-10" && imported.maximum == "30", "Custom sparkline axes");
+    // A property outside the editor must survive an edit and a second save.
+    auto* native = loaded.Native().Get();
+    fm_sparkline_group_t group{};
+    group.struct_size = sizeof(group);
+    RequireFormulon(fm_sheet_get_sparkline_group_at(native, 0, 0, &group), "Read imported sparkline");
+    fm_sparkline_group_patch_t patch{};
+    patch.struct_size = sizeof(patch);
+    patch.high_op = FM_PATCH_OP_SET;
+    patch.high = 1;
+    RequireFormulon(fm_sheet_update_sparkline_group(native, 0, group.id, &patch), "Set high marker");
+    VisualChange update{imported, VisualAction::Apply, {}};
+    update.spec.markers = false;
+    ReplayVisual(loaded, 0, update);
+    auto saved = SpreadsheetSession::LoadXlsx(loaded.SaveXlsx());
+    RequireFormulon(fm_sheet_get_sparkline_group_at(saved.Native().Get(), 0, 0, &group), "Read high marker");
+    check(group.high && !group.markers, "Preserve unsupported sparkline properties");
+    auto remove = apply(ListVisuals(session, 0, false).front(), VisualAction::Remove);
+    check(ListVisuals(session, 0, false).size() == 1, "Delete formatting rule");
+    ReplayVisual(session, 0, remove);
+    check(ListVisuals(session, 0, false).size() == 2, "Undo formatting deletion");
+    VisualSpec extra;
+    extra.range = "A1:A4";
+    extra.type = FM_CF_RULE_TYPE_TOP10;
+    extra.bottom = true;
+    extra.rank = "1";
+    auto bottom = apply(extra);
+    check(values()[{0,0}].fill.has_value(), "Bottom values");
+    ReplayVisual(session, 0, bottom);
+    extra.type = FM_CF_RULE_TYPE_CELL_IS;
+    extra.op = FM_COMPARISON_OPERATOR_BETWEEN;
+    extra.first = "0";
+    extra.second = "2";
+    apply(extra);
+    check(values()[{1,0}].fill && !values()[{0,0}].fill, "Between comparison");
+    auto icon = ListVisuals(session, 0, false).at(1);
+    icon.icons = 1;
+    apply(icon);
+    check(values()[{0,0}].icon == "✗ ", "Edit icon set");
+    for (auto type : {FM_CF_RULE_TYPE_COLOR_SCALE, FM_CF_RULE_TYPE_DATA_BAR,
+            FM_CF_RULE_TYPE_DUPLICATE_VALUES, FM_CF_RULE_TYPE_EXPRESSION}) {
+        extra.type = type;
+        extra.first = "=A1<0";
+        apply(extra);
+    }
+    auto all = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
+    check(ListVisuals(all, 0, false).size() == 7, "All conditional types round trip");
+    auto map = EvaluateVisuals(all, 0, view);
+    check(map[{0,0}].bar < 0 && map[{0,0}].icon == "✗ ", "Round-trip bar and icon rendering");
+    std::cout << "Native sparkline and formatting checks passed.\n";
+}
 
 void CheckChartEditor() {
     namespace fm = formulon;
@@ -481,6 +616,7 @@ bool CheckFormulon() {
     std::cout << "Formula locale round trip passed: " << english << " -> " << localized
               << " -> " << result << '\n';
     try {
+        CheckCellVisuals();
         CheckChartEditor();
         CheckDrawingRoundTrip();
         CheckPivotRoundTrip();

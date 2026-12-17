@@ -66,6 +66,16 @@ Accounting, Date, Time, Percentage, Fraction, Scientific, Text, and Custom.
 Custom Excel format codes are preserved on save. TextLT previews common
 number and date patterns and displays the raw value for unsupported patterns.
 
+Select a numeric row or column and choose **Sheet → Insert Sparkline** for a
+Line, Column or Win/Loss plot in one cell. Use **Sheet → Sparkline Properties**
+on its destination to change the source, colors, markers or axis limits.
+
+Choose **Sheet → Conditional Formatting** to add data bars, color scales,
+icons, or rules based on values, formulas, duplicates and rank. The
+[visual formatting guide](docs/graphics.md#cell-visuals) covers previews,
+priority and Excel compatibility. Both features support Undo and Redo.
+Save as XLSX to keep the native Excel objects.
+
 To create an Excel chart, select the data and choose **Sheet → Insert Chart**.
 The [chart editor](docs/graphics.md#creating-and-editing-charts) previews
 Column, Bar, Line, Area, Scatter, Pie and Doughnut charts. Select an existing

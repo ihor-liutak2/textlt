@@ -302,6 +302,7 @@ public:
     void ForgetHistoryEdit(uint64_t sheet, uint64_t edit);
     bool HasUnsavedChanges() const;
     uint64_t ContentRevision() const { return content_revision_; }
+    void InvalidateVisuals() { ++content_revision_; }
     void MarkSaved();
     bool date1904 = false;
     std::vector<PivotLocation> pivots;

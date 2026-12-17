@@ -48,6 +48,7 @@
 #include "sheet/spreadsheet_component.hpp"
 #include "modals/modal_pivot_table.hpp"
 #include "modals/modal_sheet_sort.hpp"
+#include "modals/modal_cell_visuals.hpp"
 #include "modals/modal_chart.hpp"
 #include "modals/modal_sheet_function.hpp"
 #include "sheet/spreadsheet_cell_format.hpp"
@@ -146,6 +147,7 @@ private:
         SpreadsheetConfirmation,
         PivotTable,
         SheetSort,
+        CellVisuals,
         Chart,
         SheetFunction,
         SpreadsheetRename,
@@ -293,6 +295,7 @@ private:
     void RecalculateSpreadsheet();
     void CloseSheetFunction();
     bool HandleSheetFunctionRangePick(ftxui::Event event);
+    void OpenCellVisuals(bool spark, bool properties = false);
     void SortSpreadsheet(std::optional<bool> descending);
     void CloseSpreadsheetSort();
     void ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& document, uint64_t id,
@@ -614,6 +617,7 @@ private:
     SpreadsheetCellFormatModal spreadsheet_cell_format_;
     PivotTableModal pivot_table_modal_;
     SheetSortModal sheet_sort_modal_;
+    VisualModal visual_modal_;
     ChartModal chart_modal_;
     SheetFunctionModal sheet_function_modal_;
     SpreadsheetRenameModal spreadsheet_rename_;
@@ -720,7 +724,7 @@ private:
         std::weak_ptr<DocumentSession> document;
         uint64_t sheet;
         bool date1904;
-        std::variant<AxisSnapshot, SheetSortOrder, CellChange, ChartChange> operation;
+        std::variant<AxisSnapshot, SheetSortOrder, CellChange, ChartChange, VisualChange> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
     struct SpreadsheetHistoryEntry {

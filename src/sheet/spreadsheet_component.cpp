@@ -49,6 +49,8 @@ void SpreadsheetComponent::Bind(std::shared_ptr<DocumentSession> document) {
     selection_drag_.reset();
     fill_drag_.reset();
     fill_handle_ = {0, -1, 0, -1};
+    visuals_.clear();
+    visual_book_ = nullptr;
     document_ = std::move(document);
     viewport_ = {};
     bounds_ = {};

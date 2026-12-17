@@ -1556,6 +1556,68 @@ def run_fill(binary):
         assert all(address not in cells for address in ("B7", "C7", "B8", "C8"))
 
 
+def run_visuals(binary):
+    with tempfile.TemporaryDirectory(prefix="textlt-visuals-") as directory:
+        root = Path(directory)
+        csv_path = root / "visual.csv"
+        csv_path.write_text("123,Target\n456,\n234,\n", encoding="utf-8")
+        home = root / "home"
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
+        with Terminal(binary, root, csv_path, env) as term:
+            choose_file(term, " Import CSV as Sheet... ", "Import CSV as Sheet", csv_path.name)
+            term.wait_for("Sheet 1")
+
+            def command(label):
+                term.click_at(term.position(" Sheet "))
+                term.click_at(term.wait_for(label))
+
+            end = term.position("234")
+            start = (end[0], term.position("Target")[1])
+            dest = term.position("Target")
+            term.drag(end, start)
+            choose_cell_action(term, start, "Format Cell...")
+            term.wait_for("Range A1:A3")
+            term.click(" Number")
+            click_and_close(term, "Apply", "Format Cell")
+            term.drag(end, start)
+            command("Insert Sparkline...")
+            term.wait_for("Destination")
+            term.click("Show zero axis")
+            click_and_close(term, "Apply", "Insert Sparkline")
+            term.click_at(dest)
+            command("Sparkline Properties...")
+            term.wait_for("Destination")
+            term.click("Column")
+            click_and_close(term, "Apply", "Sparkline Properties")
+            term.drag(end, start)
+            command("Conditional Formatting...")
+            term.wait_for("New rule")
+            term.click("Icons")
+            click_and_close(term, "Apply", "Rules Manager")
+            term.wait_for("↑ 456")
+            term.send("\x1a")
+            term.wait_for_screen("icons undone", lambda rows: not any("↑ 456" in row for row in rows))
+            term.send("\x19")
+            term.wait_for("↑ 456")
+            command("Conditional Formatting...")
+            term.click_at(term.wait_for("Icons   A1:A3"))
+            term.click("Symbols")
+            click_and_close(term, "Apply", "Rules Manager")
+            term.wait_for("✓ 456")
+            command("Conditional Formatting...")
+            term.click_at(term.wait_for("Icons   A1:A3"))
+            click_and_close(term, "Delete", "Rules Manager")
+            term.wait_for_screen("icons deleted", lambda rows: not any("✓ 456" in row for row in rows))
+            term.send("\x1a")
+            term.wait_for("✓ 456")
+            save_csv_as_xlsx(term, csv_path.name)
+        with ZipFile(csv_path.with_suffix(".xlsx")) as saved:
+            xml = saved.read("xl/worksheets/sheet1.xml")
+            assert b'sparklineGroup' in xml and b'type="column"' in xml and b'iconSet' in xml, xml
+
+
 def run_sort(binary):
     with tempfile.TemporaryDirectory(prefix="textlt-sheet-sort-") as directory:
         root = Path(directory)
@@ -1752,6 +1814,8 @@ if __name__ == "__main__":
         run_find_and_rename(binary)
     elif sys.argv[2:] == ["formula-copy"]:
         run_formula_copy(binary)
+    elif sys.argv[2:] == ["visuals"]:
+        run_visuals(binary)
     elif sys.argv[2:] == ["sort"]:
         run_sort(binary)
         run_sort_regressions(binary)

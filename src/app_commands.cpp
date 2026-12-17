@@ -291,6 +291,9 @@ void TextltApp::InitializeCommands() {
     add("sheet.sort_ascending", "Sort Ascending", "Sheet", "", [this] { SortSpreadsheet(false); });
     add("sheet.sort_descending", "Sort Descending", "Sheet", "", [this] { SortSpreadsheet(true); });
     add("sheet.custom_sort", "Custom Sort...", "Sheet", "", [this] { SortSpreadsheet(std::nullopt); });
+    add("sheet.sparkline", "Insert Sparkline...", "Sheet", "", [this] { OpenCellVisuals(true); });
+    add("sheet.sparkline_properties", "Sparkline Properties...", "Sheet", "", [this] { OpenCellVisuals(true, true); });
+    add("sheet.conditional_formatting", "Conditional Formatting...", "Sheet", "", [this] { OpenCellVisuals(false); });
     add("sheet.view_settings", "Spreadsheet View Settings", "Options", "",
         [this] { OpenSpreadsheetViewSettings(); });
     add("sheet.format_cell", "Format Cell...", "Spreadsheet", "", [this] { OpenSpreadsheetCellFormat(); });

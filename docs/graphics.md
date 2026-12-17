@@ -13,6 +13,7 @@ Link `textlt_graphics_ftxui` to use the FTXUI renderer as well.
 | `renderer.hpp` | Viewport fitting, rasterization to Canvas and transparent overlay element |
 | `sheet/formulon_graphics.hpp` | Worksheet projection and anchor edits in the application target |
 | `sheet/chart_editor.hpp` | Draft settings, native chart edits and reversible chart snapshots |
+| `sheet/cell_visuals.hpp` | Native sparkline and conditional-format edits, projection and cell rendering |
 | `modals/modal_chart.hpp` | Shared Insert Chart and Chart Properties modal |
 
 ```cpp
@@ -195,3 +196,29 @@ clipping and XLSX round trips. On systems with the PTY tests enabled,
 the terminal test checks selection, movement, resizing and preservation of
 rich text and anchor offsets in the saved XML. The chart test also exercises
 live preview, Cancel, native XLSX output, deletion and Undo/Redo across saves.
+
+## Cell visuals
+
+### Sparklines
+
+1. Select one row or column of numbers, such as B2:G2. Choose **Sheet → Insert Sparkline**.
+2. Check the destination. TextLT suggests the cell immediately to the right of the selection. You can enter another unmerged cell on the current sheet. A source on another sheet can be written as `Sales!B2:G2` or `'West Coast'!B2:G2`.
+3. Choose **Line**, **Column** or **Win/Loss**. The last option displays the sign of each nonzero value. Set the series and negative colors, toggle point markers for a line, or enable the zero axis. Blank axis limits use automatic scaling.
+4. Choose **Apply**. To edit or delete the plot, select its destination and open **Sheet → Sparkline Properties**.
+
+The plot occupies the first terminal line of the cell. Its underlying value remains available in the formula field. The sample preview uses fixed numbers so changing settings leaves the workbook untouched. The grid uses the source's current numeric results. In manual calculation mode, press F9 to refresh formulas. CSV imports may contain text. Use **Format Cell → Number** to convert numeric text before plotting.
+
+### Conditional Formatting Rules Manager
+
+Select the target cells and choose **Sheet → Conditional Formatting**. Select **+ New rule** or select an existing rule in the priority list. Use Tab and the arrow keys, or click the controls. The sample uses A1:A6 with values −5, 4, 12, 4, 8 and 20. Enter colors as six hex digits, optionally prefixed with #.
+
+- **Bars** show relative magnitude. **Scale** interpolates from the low color to the high color. **Icons** offers arrows or symbols at 33% and 67% of the numeric range, with optional reversal.
+- **Value** supports between, outside, equal, unequal, less than, greater than and inclusive comparisons. Enter two operands for between and outside.
+- **Formula** uses the first cell of the range as the reference point. For example, apply `=$B2>100` to A2:D20 to highlight rows where column B exceeds 100.
+- **Top/bottom** highlights the specified number of high or low values, including ties. **Duplicates** marks repeated values.
+
+**Apply** saves a new or edited rule. **Up**, **Down** and **Delete** act immediately on the selected rule and close the manager. Lower priority numbers run first. **Stop if true** prevents lower rules from applying to a matching cell where supported. The grid can combine a fill, a bar and an icon. The first matching rule for each effect wins. Escape cancels a draft. Use Undo and Redo for committed changes.
+
+### Terminal and file limits
+
+Save as XLSX to retain these features. CSV only stores cell values. Terminal plots have four vertical dots and sample long series. Imported groups can display multiple sparklines but the properties dialog edits single-item groups only. Date axes, shared group scaling, external or named sources, complex empty-cell policies, custom icon art and gradient bars have limited or no terminal representation. The manager preserves multi-area targets and supports moving or deleting additional imported rule types. The grid displays differential fills and approximates stock icons. Font, border and number-format changes from conditional styles are retained in the workbook.

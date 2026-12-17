@@ -13,6 +13,7 @@
 #include "ftxui/screen/box.hpp"
 #include "sheet/cell_fill_series.hpp"
 #include "sheet/spreadsheet_session.hpp"
+#include "sheet/cell_visuals.hpp"
 #include "ui_scrollbar.hpp"
 
 namespace textlt {
@@ -22,6 +23,11 @@ struct ChartChange;
 struct Theme;
 
 class SpreadsheetComponent : public ftxui::ComponentBase {
+    const FormulonWorkbook* visual_book_ = nullptr;
+    uint64_t visual_revision_ = 0;
+    size_t visual_sheet_ = 0;
+    CellRange visual_range_{{}, {}};
+    VisualMap visuals_;
 public:
     enum class SelectionState { Off, On, Mixed };
 

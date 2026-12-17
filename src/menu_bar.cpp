@@ -499,6 +499,9 @@ void MenuBarComponent::SetSheetMenuVisible(bool visible) {
         {" Sort Ascending ", "sheet.sort_ascending", false, false, " Sort Ascending "},
         {" Sort Descending ", "sheet.sort_descending", false, false, " Sort Descending "},
         {" Custom Sort... ", "sheet.custom_sort", false, false, " Custom Sort... "},
+        {" Insert Sparkline... ", "sheet.sparkline", false, false, " Insert Sparkline... "},
+        {" Sparkline Properties... ", "sheet.sparkline_properties", false, false, " Sparkline Properties... "},
+        {" Conditional Formatting... ", "sheet.conditional_formatting", false, false, " Conditional Formatting... "},
         {" Export Sheet as CSV... ", "sheet.export_csv", false, false, " Export Sheet as CSV... "},
     }, sheet_menu_visible_, visible);
 }
