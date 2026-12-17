@@ -40,6 +40,8 @@ def run(binary):
             term.click(">[gamma]")
             term.position("↓[gamma]")
             term.click_at(term.position("leaf.txt"), button=2)
+            for action in ("Copy Filename", "Copy Full Path", "Copy Relative Path"):
+                term.position(action)
             term.position("Rename")
             term.send("\r")  # Copy the selected file.
             term.click("leaf.txt")
@@ -48,6 +50,8 @@ def run(binary):
             term.position(">[beta]")
             assert all("leaf.txt" not in row for row in term.rows)
             term.click_at(term.position("↓[gamma]"), button=2)
+            for action in ("Copy Filename", "Copy Full Path", "Copy Relative Path"):
+                term.position(action)
             term.click("Paste")
             assert (project / "gamma" / "leaf.txt").read_text() == "nested file contents"
             term.position(">[beta]")

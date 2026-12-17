@@ -29,7 +29,8 @@ public:
 
     OpenFilesBar(const DocumentWorkspace& workspace, const Theme& theme,
         SessionAction activate, SessionAction close,
-        PathAction copy_path = {}, PathAction browse_directory = {});
+        PathAction copy_path = {}, PathAction browse_directory = {},
+        std::function<std::filesystem::path()> project_root = {});
 
     ftxui::Element OnRender() override;
     bool OnEvent(ftxui::Event event) override;
@@ -61,6 +62,7 @@ private:
     SessionAction close_;
     PathAction copy_path_;
     PathAction browse_directory_;
+    std::function<std::filesystem::path()> project_root_;
     ContextMenuComponent file_list_;
     ContextMenuComponent tab_context_menu_;
     std::shared_ptr<DocumentSession> context_session_;

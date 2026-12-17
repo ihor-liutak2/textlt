@@ -4,6 +4,7 @@
 #include "connect_content.hpp"
 
 #include "path_utils.hpp"
+#include "clipboard_path.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -54,6 +55,19 @@ public:
 
 } // namespace
 
+void TextltApp::CopyItemPath(const std::filesystem::path& path) {
+    if (path.empty()) {
+        active_action_ = "Could not resolve path";
+        NotifyError("Could not resolve path.");
+    } else if (clipboard_controller_.WriteText(Utf8FromPath(path))) {
+        active_action_ = "Copied path: " + Utf8FromPath(path);
+        NotifySuccess("Path copied.");
+    } else {
+        active_action_ = "Could not copy path to the system clipboard";
+        NotifyError("Could not copy path.");
+    }
+}
+
 TextltApp::TextltApp()
     : config_manager_("config.json"),
       editor_config_(config_manager_.Load()),
@@ -93,14 +107,7 @@ TextltApp::TextltApp()
                   active_action_ = "No Project item selected to copy";
                   NotifyWarning("Select a path to copy.");
               } else {
-                  const std::string path_text = FileManager::PathToUtf8(path);
-                  if (clipboard_controller_.WriteText(path_text)) {
-                      active_action_ = "Copied path: " + path_text;
-                      NotifySuccess("Path copied.");
-                  } else {
-                      active_action_ = "Could not copy path to the system clipboard";
-                      NotifyError("Could not copy path.");
-                  }
+                  CopyItemPath(FullClipboardPath(path));
               }
               screen_.PostEvent(ftxui::Event::Custom);
           },
@@ -179,17 +186,15 @@ TextltApp::TextltApp()
                    case SidebarPanel::ContextCommand::Rename:
                        OpenRenameSidebarItem(path);
                        return;
-                   case SidebarPanel::ContextCommand::CopyPath: {
-                       const std::string path_text = FileManager::PathToUtf8(path);
-                       if (clipboard_controller_.WriteText(path_text)) {
-                           active_action_ = "Copied path: " + path_text;
-                           NotifySuccess("Path copied.");
-                       } else {
-                           active_action_ = "Could not copy path to the system clipboard";
-                           NotifyError("Could not copy path.");
-                       }
+                   case SidebarPanel::ContextCommand::CopyFilename:
+                       CopyItemPath(path.filename());
                        break;
-                   }
+                   case SidebarPanel::ContextCommand::CopyPath:
+                       CopyItemPath(FullClipboardPath(path));
+                       break;
+                   case SidebarPanel::ContextCommand::CopyRelativePath:
+                       CopyItemPath(RelativeClipboardPath(path, sidebar->ProjectRoot()));
+                       break;
                    case SidebarPanel::ContextCommand::Delete:
                        RequestDeleteSidebarItem(path);
                        return;
@@ -249,21 +254,13 @@ TextltApp::TextltApp()
            },
            [this](size_t index) { RequestCloseOpenSession(index); },
            [this](const std::filesystem::path& path) {
-               std::error_code error;
-               const auto absolute_path = std::filesystem::absolute(path, error);
-               const auto& path_to_copy = error ? path : absolute_path;
-               if (clipboard_controller_.WriteText(Utf8FromPath(path_to_copy))) {
-                   active_action_ = "Copied file path to clipboard";
-                   NotifySuccess("Path copied.");
-               } else {
-                   active_action_ = "Could not copy file path to the system clipboard";
-                   NotifyError("Could not copy path.");
-               }
+               CopyItemPath(path);
                screen_.PostEvent(ftxui::Event::Custom);
            },
            [this](const std::filesystem::path& path) {
                OpenFilesModal(FilesModalMode::Open, path.parent_path());
-           }),
+           },
+           [this] { return std::static_pointer_cast<SidebarPanel>(sidebar_panel_)->ProjectRoot(); }),
       help_dialog_(&current_theme_),
       keyboard_shortcuts_modal_(
           &current_theme_,

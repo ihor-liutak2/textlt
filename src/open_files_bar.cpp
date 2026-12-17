@@ -11,6 +11,7 @@
 #include "ftxui/dom/node.hpp"
 #include "ftxui/screen/string.hpp"
 #include "path_utils.hpp"
+#include "clipboard_path.hpp"
 #include "ui_horizontal_scroll.hpp"
 
 namespace textlt {
@@ -215,9 +216,11 @@ private:
 };
 
 OpenFilesBar::OpenFilesBar(const DocumentWorkspace& workspace, const Theme& theme,
-    SessionAction activate, SessionAction close, PathAction copy_path, PathAction browse_directory)
+    SessionAction activate, SessionAction close, PathAction copy_path, PathAction browse_directory,
+    std::function<std::filesystem::path()> project_root)
     : workspace_(workspace), theme_(theme), activate_(std::move(activate)), close_(std::move(close)),
       copy_path_(std::move(copy_path)), browse_directory_(std::move(browse_directory)),
+      project_root_(std::move(project_root)),
       file_list_(theme, [this](const std::string& index) {
           activate_(std::stoull(index));
       }),
@@ -291,7 +294,9 @@ void OpenFilesBar::OpenTabContextMenu(size_t index, int x, int y) {
     context_session_ = std::move(session);
     file_list_.Close();
     tab_context_menu_.Open(x, y, {
-        {"copy_path", "Copy Path", has_path && static_cast<bool>(copy_path_)},
+        {"copy_filename", "Copy Filename", has_path && copy_path_},
+        {"copy_path", "Copy Full Path", has_path && copy_path_},
+        {"copy_relative", "Copy Relative Path", has_path && copy_path_ && project_root_},
         {"browse_directory", "Browse Containing Folder",
             has_path && static_cast<bool>(browse_directory_)},
     });
@@ -302,7 +307,11 @@ void OpenFilesBar::ExecuteTabContextCommand(const std::string& command) {
     if (!session || session->IsMemoryOnly() || session->temporary) return;
 
     if (command == "copy_path" && copy_path_) {
-        copy_path_(session->path);
+        copy_path_(FullClipboardPath(session->path));
+    } else if (command == "copy_filename" && copy_path_) {
+        copy_path_(session->path.filename());
+    } else if (command == "copy_relative" && copy_path_ && project_root_) {
+        copy_path_(RelativeClipboardPath(session->path, project_root_()));
     } else if (command == "browse_directory" && browse_directory_) {
         browse_directory_(session->path);
     }

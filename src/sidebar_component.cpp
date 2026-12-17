@@ -486,7 +486,8 @@ void SidebarPanel::OpenItemContextMenu(int entry_index, int mouse_x, int mouse_y
     } else {
         item_context_commands_ = {
             ContextCommand::Copy, ContextCommand::Cut, ContextCommand::Paste,
-            ContextCommand::Rename, ContextCommand::CopyPath,
+            ContextCommand::Rename, ContextCommand::CopyFilename,
+            ContextCommand::CopyPath, ContextCommand::CopyRelativePath,
             ContextCommand::Delete};
         if (entry_kinds_[static_cast<size_t>(entry_index)] == EntryKind::File)
             item_context_commands_.push_back(ContextCommand::SendTo);
@@ -510,7 +511,9 @@ void SidebarPanel::DrawItemContextMenu(
             case ContextCommand::Cut: return "Cut";
             case ContextCommand::Paste: return "Paste";
             case ContextCommand::Rename: return "Rename";
-            case ContextCommand::CopyPath: return "Copy Path";
+            case ContextCommand::CopyFilename: return "Copy Filename";
+            case ContextCommand::CopyPath: return "Copy Full Path";
+            case ContextCommand::CopyRelativePath: return "Copy Relative Path";
             case ContextCommand::Delete: return "Delete";
             case ContextCommand::RemoveFavorite: return "Remove";
             case ContextCommand::MoveFavoriteUp: return "Move Up";
@@ -520,7 +523,7 @@ void SidebarPanel::DrawItemContextMenu(
         }
         return "";
     };
-    const int menu_width = 16;
+    const int menu_width = 22;
     const int menu_height = static_cast<int>(item_context_commands_.size()) + 2;
     const int sidebar_width = sidebar_box.x_max - sidebar_box.x_min + 1;
     const int sidebar_height = sidebar_box.y_max - sidebar_box.y_min + 1;

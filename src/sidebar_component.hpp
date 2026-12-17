@@ -60,7 +60,7 @@ public:
     };
     using ActionCommandCallback = std::function<void(ActionCommand)>;
     enum class ContextCommand {
-        Copy, Cut, Paste, Rename, CopyPath, Delete, SendTo, RemoveFavorite,
+        Copy, Cut, Paste, Rename, CopyPath, CopyFilename, CopyRelativePath, Delete, SendTo, RemoveFavorite,
         MoveFavoriteUp, MoveFavoriteDown, AddFavorite,
     };
     using ContextCommandCallback = std::function<void(
@@ -195,7 +195,7 @@ private:
     int item_context_anchor_x_ = 0;
     int item_context_anchor_y_ = 0;
     std::vector<ContextCommand> item_context_commands_;
-    std::array<ftxui::Box, 9> item_context_item_boxes_{};
+    std::array<ftxui::Box, 10> item_context_item_boxes_{};
     ftxui::Box item_context_box_;
     int selected_entry_ = 0;
     size_t list_scroll_offset_ = 0;

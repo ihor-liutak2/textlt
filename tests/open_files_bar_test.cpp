@@ -33,7 +33,8 @@ struct Fixture {
         [this](size_t index) { activated = index; },
         [this](size_t index) { closed = index; },
         [this](const std::filesystem::path& path) { copied_path = path; },
-        [this](const std::filesystem::path& path) { browsed_path = path; }};
+        [this](const std::filesystem::path& path) { browsed_path = path; },
+        [] { return std::filesystem::current_path() / "folder"; }};
 
     void Add(const std::string& path) {
         auto document = std::make_shared<DocumentSession>();
@@ -165,21 +166,29 @@ void TestFormattingAndTheme() {
 
 void TestTabContextMenu() {
     Fixture f;
-    f.Add("folder/report.txt");
+    const auto path = PathFromUtf8("folder/sub/report.txt");
+    f.Add(Utf8FromPath(path));
+    f.Add("other.txt");
     f.Draw(73);
 
-    Check(f.RightClick(3, 1) && f.bar.HasOpenContextMenu(),
-        "Right-clicking a tab should open its context menu");
-    Check(f.bar.OnEvent(Event::Return) &&
-        f.copied_path == PathFromUtf8("folder/report.txt") &&
-        !f.bar.HasOpenContextMenu(),
-        "Copy Path should invoke the callback for the clicked tab");
+    auto choose = [&](int row) {
+        Check(f.RightClick(3, 1) && f.bar.HasOpenContextMenu(),
+            "Right-clicking a tab should open its context menu");
+        for (int i = 0; i < row; ++i)
+            Check(f.bar.OnEvent(Event::ArrowDown), "Menu should handle navigation");
+        Check(f.bar.OnEvent(Event::Return) && !f.bar.HasOpenContextMenu(),
+            "Choosing a tab command should dismiss the menu");
+    };
 
-    Check(f.RightClick(3, 1) && f.bar.HasOpenContextMenu(),
-        "The tab context menu should be available again");
-    Check(f.bar.OnEvent(Event::ArrowDown) && f.bar.OnEvent(Event::Return) &&
-        f.browsed_path == PathFromUtf8("folder/report.txt"),
-        "Browse Containing Folder should invoke the callback for the clicked tab");
+    choose(0);
+    Check(f.copied_path == "report.txt", "Copy Filename should include the extension");
+    choose(1);
+    Check(f.copied_path == std::filesystem::absolute(path), "Copy Full Path should be absolute");
+    choose(2);
+    Check(f.copied_path == PathFromUtf8("sub/report.txt"),
+        "Copy Relative Path should use the project root");
+    choose(3);
+    Check(f.browsed_path == path, "Browse Containing Folder should use the clicked tab");
 }
 
 } // namespace
