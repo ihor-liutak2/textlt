@@ -12,7 +12,16 @@ from spreadsheet_pty_test import (
 def open_function(term):
     term.click(" Sheet ")
     term.click(" Insert Function... ")
-    term.position("Recently Used")
+    term.wait_for("Recently Used")
+
+
+def select_function(term, name):
+    term.wait_for("Recently Used")
+    term.send(name.lower())
+    term.wait_for("All Functions")
+    term.wait_for(f" {name} ")
+    term.send("\r")
+    term.wait_for(" Insert ")
 
 
 def run(binary):
@@ -46,7 +55,7 @@ def run(binary):
             button_x, bar_row = term.position("f(x)")
             assert "=" in term.rows[bar_row - 1][button_x + 3:], term.rows
             term.click_at((button_x, bar_row))
-            term.position("Recently Used")
+            term.wait_for("Recently Used")
             term.send("sum")
             term.position("All Functions")
             term.position("Adds numbers and ranges.")
@@ -74,14 +83,15 @@ def run(binary):
 
             term.send("=2*()" + ESC + "[D")
             term.click("f(x)")
-            term.send("round\r")
-            term.position("Digits")
+            select_function(term, "ROUND")
+            term.wait_for("Digits")
             term.send("1.25\t\t1")
             click_and_close(term, " Cancel ", "Insert Function")
             term.position("=2*()")
 
             term.click("f(x)")
-            term.send("abs\r1,2")
+            select_function(term, "ABS")
+            term.send("1,2")
             term.click(" Insert ")
             term.position("Enter one expression for Number.")
             term.send(ESC)
@@ -89,7 +99,8 @@ def run(binary):
             term.position("=2*()")
 
             term.click("f(x)")
-            term.send("abs\rABS(1,2)")
+            select_function(term, "ABS")
+            term.send("ABS(1,2)")
             term.click(" Insert ")
             term.position("Check the number of arguments in the formula.")
             term.send(ESC)
@@ -97,7 +108,7 @@ def run(binary):
             term.position("=2*()")
 
             term.click("f(x)")
-            term.send("abs\r")
+            select_function(term, "ABS")
             term.send("-5")
             click_and_close(term, " Insert ", "Insert Function")
             term.position("=2*(ABS(-5))")
@@ -124,7 +135,8 @@ def run(binary):
             term.position("=SUM(A1:A2)")
             term.send((ESC + "[B") * 2)
             open_function(term)
-            term.send("max\r9")
+            select_function(term, "MAX")
+            term.send("9")
             term.position("Returns the largest number.")
             click_and_close(term, " Insert ", "Insert Function")
             term.send("\r")

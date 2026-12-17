@@ -483,6 +483,22 @@ void EvaluateTables(const SpreadsheetSession& session, size_t sheet, CellRange v
     }
 }
 
+// GCC 11 Release miscompiled the conditional array selection with a
+// std::min<int> subscript. Select the glyph using the native bucket directly.
+const char* IconGlyph(int32_t set, uint8_t index) {
+    if (set == FM_ICON_SET_NAME_NO_ICONS) return "";
+    if (set >= FM_ICON_SET_NAME_FOUR_ARROWS) {
+        static constexpr const char* levels[] = {"▁ ", "▃ ", "▄ ", "▆ ", "█ "};
+        return levels[index < 4 ? index : 4];
+    }
+    const bool symbols = set == FM_ICON_SET_NAME_THREE_SYMBOLS;
+    switch (index) {
+    case 0: return symbols ? "✗ " : "↓ ";
+    case 1: return symbols ? "! " : "→ ";
+    default: return symbols ? "✓ " : "↑ ";
+    }
+}
+
 void EvaluateRules(const fm_workbook* book, size_t sheet, CellRange visible, VisualMap& out) {
     if (book->workbook().sheet(sheet).conditional_formats().empty()) return;
     fm_cell_rect_t rect{uint32_t(visible.First().row), uint32_t(visible.First().column),
@@ -519,12 +535,7 @@ void EvaluateRules(const fm_workbook* book, size_t sheet, CellRange visible, Vis
                 v.bar_color = m.bar_fill.argb & 0xffffff;
             }
             if (m.kind == FM_CF_MATCH_KIND_ICON_SET && v.icon.empty()) {
-                static const char* arrows[] = {"↓ ", "→ ", "↑ "};
-                static const char* symbols[] = {"✗ ", "! ", "✓ "};
-                static const char* levels[] = {"▁ ", "▃ ", "▄ ", "▆ ", "█ "};
-                if (m.icon_set == FM_ICON_SET_NAME_NO_ICONS) continue;
-                if (m.icon_set >= FM_ICON_SET_NAME_FOUR_ARROWS) v.icon = levels[std::min<int>(4, m.icon_index)];
-                else v.icon = (m.icon_set == FM_ICON_SET_NAME_THREE_SYMBOLS ? symbols : arrows)[std::min<int>(2, m.icon_index)];
+                v.icon = IconGlyph(m.icon_set, m.icon_index);
             }
         }
     }

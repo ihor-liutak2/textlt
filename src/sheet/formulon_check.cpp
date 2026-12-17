@@ -13,7 +13,9 @@
 #include <c_api/formulon_c.h>
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <utility>
@@ -24,8 +26,12 @@
 namespace textlt {
 namespace {
 
+void Check(bool ok, const char* message) {
+    std::cout << (ok ? "[PASS] " : "[FAIL] ") << message << std::endl;
+    if (!ok) throw std::runtime_error(message);
+}
+
 void CheckTables() {
-    const auto check = [](bool value, const char* error) { if (!value) throw std::runtime_error(error); };
     SpreadsheetSession session;
     auto& view = session.At(0);
     view.SetCell({3, 1}, "Expense");
@@ -51,45 +57,45 @@ void CheckTables() {
     properties.totals = true;
     properties.formula = "=[@Estimated]-[@Actual]";
     auto insert = ApplyTableEdit(session, 0, properties);
-    check(session.At(0).filter_buttons.count(header), "Missing F4 filter");
+    Check(session.At(0).filter_buttons.count(header), "F4 filter button present");
     session.SwapNativeSnapshot(insert.snapshot);
-    check(session.At(0).filter_buttons.empty(), "Undo insert table");
+    Check(session.At(0).filter_buttons.empty(), "Undo insert table");
     session.SwapNativeSnapshot(insert.snapshot);
     const auto popup = [&](size_t col) { return ReadTableEdit(session, 0, range, {3, col}, true); };
     auto filter = popup(5);
-    check(filter.range.Last() == CellAddress{23, 5} && filter.values.count("40"), "Incorrect totals boundary or formula");
-    check(EvaluateVisuals(session, 0, range).at(header).fill.has_value(), "Missing built-in table style");
+    Check(filter.range.Last() == CellAddress{23, 5} && filter.values.count("40"), "Filter excludes totals and includes calculated values");
+    Check(EvaluateVisuals(session, 0, range).at(header).fill.has_value(), "Built-in table style");
     filter.action = TableAction::Descending;
     auto sort = ApplyTableEdit(session, 0, filter);
-    check(session.At(0).TextAt({4, 1}) == "Rent" && session.At(0).TextAt({4, 5}) == "40" &&
-        session.At(0).TextAt({24, 1}) == "Total", "Sort moved incomplete rows");
+    Check(session.At(0).TextAt({4, 1}) == "Rent" && session.At(0).TextAt({4, 5}) == "40" &&
+        session.At(0).TextAt({24, 1}) == "Total", "Sort moves complete rows");
     session.SwapNativeSnapshot(sort.snapshot);
-    check(session.At(0).TextAt({4, 1}) == "Utilities", "Undo table sort");
+    Check(session.At(0).TextAt({4, 1}) == "Utilities", "Undo table sort");
     auto names = popup(1);
     names.values[""] = false;
     ApplyTableEdit(session, 0, names);
-    check(session.At(0).hidden_rows.size() == 18, "Filter blanks");
+    Check(session.At(0).hidden_rows.size() == 18, "Filter blanks");
     filter.action = TableAction::Compare;
     filter.comparison = 4;
     filter.operand = "15";
     ApplyTableEdit(session, 0, filter);
-    check(session.At(0).hidden_rows.size() == 19 && session.At(0).hidden_rows.count(4), "Compound filter");
+    Check(session.At(0).hidden_rows.size() == 19 && session.At(0).hidden_rows.count(4), "Compound filter");
     filter.action = TableAction::Clear;
     ApplyTableEdit(session, 0, filter);
-    check(session.At(0).hidden_rows.size() == 18, "Clear one filter");
+    Check(session.At(0).hidden_rows.size() == 18, "Clear one filter");
     auto date = popup(4);
     date.action = TableAction::Compare;
     date.comparison = 2;
     date.operand = "2023-03-16";
     ApplyTableEdit(session, 0, date);
-    check(session.At(0).hidden_rows.count(4) && !session.At(0).hidden_rows.count(5), "Date filter");
+    Check(session.At(0).hidden_rows.count(4) && !session.At(0).hidden_rows.count(5), "Date filter");
     date.action = TableAction::Clear;
     ApplyTableEdit(session, 0, date);
     names.action = TableAction::Compare;
     names.comparison = 6;
     names.operand = "ent";
     ApplyTableEdit(session, 0, names);
-    check(session.At(0).hidden_rows.size() == 19 && !session.At(0).hidden_rows.count(5), "Text filter");
+    Check(session.At(0).hidden_rows.size() == 19 && !session.At(0).hidden_rows.count(5), "Text filter");
     properties = ReadTableEdit(session, 0, range, header, false);
     properties.name = "Costs";
     fm_dxf_t dxf{};
@@ -109,9 +115,9 @@ void CheckTables() {
     ApplyTableEdit(session, 0, properties);
     auto reloaded = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
     const auto saved = ReadTableEdit(reloaded, 0, range, header, false);
-    check(saved.name == "Costs" && saved.style == properties.style && !saved.formula.empty() &&
-        saved.totals && reloaded.At(0).filter_buttons.at({3, 1}), "Lost native table metadata");
-    check(EvaluateVisuals(reloaded, 0, range).at(header).fill == 0x94ab75, "Custom table header fill");
+    Check(saved.name == "Costs" && saved.style == properties.style && !saved.formula.empty() &&
+        saved.totals && reloaded.At(0).filter_buttons.at({3, 1}), "Native table metadata preserved");
+    Check(EvaluateVisuals(reloaded, 0, range).at(header).fill == 0x94ab75, "Custom table header fill");
     fm_auto_filter_t native{sizeof(native)};
     native.range = {3, 1, 23, 5};
     fm_filter_column_t hidden{};
@@ -121,24 +127,82 @@ void CheckTables() {
     native.column_count = 1;
     RequireFormulon(fm_sheet_set_table_auto_filter(reloaded.Native().Get(), 0, 0, &native), "Hide dropdown");
     reloaded.ReadNative();
-    check(!reloaded.At(0).filter_buttons.count(header), "Hidden button is clickable");
+    Check(!reloaded.At(0).filter_buttons.count(header), "Hidden button excluded from hit testing");
     auto resize = saved;
     resize.totals = false;
     ApplyTableEdit(reloaded, 0, resize);
     resize = ReadTableEdit(reloaded, 0, range, header, false);
-    check(!resize.totals && resize.range.Last().row == 23, "Remove totals row");
+    Check(!resize.totals && resize.range.Last().row == 23, "Remove totals row");
     resize.range = CellRange({3, 1}, {25, 5});
     ApplyTableEdit(reloaded, 0, resize);
-    check(ReadTableEdit(reloaded, 0, range, header, false).range.Last().row == 25, "Resize table");
+    Check(ReadTableEdit(reloaded, 0, range, header, false).range.Last().row == 25, "Resize table");
     resize.headers = false;
     ApplyTableEdit(reloaded, 0, resize);
-    check(reloaded.At(0).filter_buttons.empty(), "Headerless table has dropdowns");
+    Check(reloaded.At(0).filter_buttons.empty(), "Headerless table hides dropdowns");
+}
+
+// Trace the C API separately from the grid projection. A missing native match,
+// a wrong bucket and a rendering error should be distinguishable in CI.
+void LogVisualRule(const SpreadsheetSession& session, const VisualMap& projected) {
+    auto* book = session.Native().Get();
+    size_t rules = 0;
+    RequireFormulon(fm_sheet_get_cf_rule_count(book, 0, &rules), "Count diagnostic rules");
+    for (size_t index = 0; index < rules; ++index) {
+        fm_cf_rule_t rule{sizeof(rule)};
+        RequireFormulon(fm_sheet_get_cf_rule_at(book, 0, index, &rule), "Inspect conditional formatting rule");
+        std::cout << "[CF] rule=" << index << " type=" << rule.type << " priority=" << rule.priority
+                  << " stop=" << rule.stop_if_true << " ranges=" << rule.range_count
+                  << " formula=" << std::quoted(rule.formula1 ? rule.formula1 : "") << '\n';
+        if (rule.has_icon_set) {
+            std::cout << "[CF] icon_set=" << rule.icon_set << " reverse=" << rule.icon_set_reverse
+                      << " percent=" << rule.icon_set_percent << " thresholds=" << rule.icon_set_threshold_count << '\n';
+            const auto log_threshold = [](const char* name, const fm_cfvo_t& threshold) {
+                std::cout << "[CF] " << name << " type=" << threshold.type << " gte=" << threshold.gte
+                          << " value=" << std::quoted(threshold.value ? threshold.value : "") << '\n';
+            };
+            if (rule.has_icon_set_floor) log_threshold("floor", rule.icon_set_floor);
+            for (uint32_t i = 0; i < rule.icon_set_threshold_count; ++i)
+                log_threshold("cutoff", rule.icon_set_thresholds[i]);
+        }
+    }
+    for (size_t row = 0; row < 4; ++row) {
+        const CellAddress address{row, 0};
+        const auto& cell = session.At(0).CellAt(address);
+        std::cout << "[CF] " << PivotAddress(address) << " value=" << std::quoted(cell.text)
+                  << " formula=" << std::quoted(cell.formula);
+        if (const auto it = projected.find(address); it != projected.end()) {
+            const auto& v = it->second;
+            std::cout << " icon=" << std::quoted(v.icon) << " bytes=" << v.icon.size()
+                      << " bar=" << v.bar << " axis=" << v.axis << " fill=";
+            if (v.fill) std::cout << '#' << std::hex << *v.fill << std::dec;
+            else std::cout << "none";
+        } else std::cout << " no projected visual";
+        std::cout << '\n';
+    }
+    fm_cell_rect_t range{0, 0, 3, 2};
+    fm_cf_results_t* raw = nullptr;
+    RequireFormulon(fm_sheet_evaluate_cf_range(book, 0, &range, nullptr, &raw), "Evaluate diagnostic range A1:C4");
+    std::unique_ptr<fm_cf_results_t, decltype(&fm_cf_results_destroy)> results(raw, fm_cf_results_destroy);
+    size_t count = 0;
+    RequireFormulon(fm_cf_results_get_cell_count(raw, &count), "Count CF results");
+    std::cout << "[CF native] A1:C4 matched_cells=" << count << '\n';
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t row = 0, col = 0;
+        size_t matches = 0;
+        RequireFormulon(fm_cf_results_get_cell_at(raw, i, &row, &col, &matches), "Read CF result");
+        for (size_t j = 0; j < matches; ++j) {
+            fm_cf_match_info_t m{sizeof(m)};
+            RequireFormulon(fm_cf_results_get_match_at(raw, i, j, &m), "Read CF match");
+            std::cout << "[CF native] " << PivotAddress({row, col}) << " match=" << j << " kind=" << m.kind;
+            if (m.kind == FM_CF_MATCH_KIND_ICON_SET)
+                std::cout << " icon_set=" << m.icon_set << " icon_index=" << int(m.icon_index);
+            std::cout << '\n';
+        }
+    }
+    std::cout.flush();
 }
 
 void CheckCellVisuals() {
-    const auto check = [](bool ok, const char* message) {
-        if (!ok) throw std::runtime_error(message);
-    };
     SpreadsheetSession session;
     auto& sheet = session.At(0);
     sheet.SetCell({0,0}, "-2");
@@ -149,6 +213,10 @@ void CheckCellVisuals() {
     const CellRange view{{0,0},{3,2}};
     auto values = [&] { return EvaluateVisuals(session, 0, view); };
     const auto apply = [&](VisualSpec spec, VisualAction action = VisualAction::Apply) {
+        std::cout << "[visual] action=" << int(action) << " spark=" << spec.spark
+                  << " type=" << spec.type << " range=" << spec.range << " destination=" << spec.destination
+                  << " op=" << spec.op << " first=" << std::quoted(spec.first) << " second=" << std::quoted(spec.second)
+                  << " rank=" << spec.rank << " reverse=" << spec.reverse << " stop=" << spec.stop << std::endl;
         VisualChange edit{spec, action, {}};
         ReplayVisual(session, 0, edit);
         return edit;
@@ -162,10 +230,10 @@ void CheckCellVisuals() {
         apply(spark);
         auto map = values();
         const auto& plot = map.at({size_t(i),1}).plot.value();
-        check(plot.type == i && plot.values.back() == 12 && plot.axis, "Sparkline source or type");
+        Check(plot.type == i && plot.values.back() == 12 && plot.axis, "Sparkline source or type");
         auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(10), ftxui::Dimension::Fixed(1));
         ftxui::Render(screen, DrawSpark(plot, 10));
-        check(screen.ToString().find_first_not_of(' ') != std::string::npos, "Empty sparkline rendering");
+        Check(screen.ToString().find_first_not_of(' ') != std::string::npos, "Sparkline renders visible content");
     }
     auto first = ListVisuals(session, 0, true).at(0);
     first.minimum = "-10";
@@ -173,11 +241,11 @@ void CheckCellVisuals() {
     first.rgb = "349875";
     first.destination = "C1";
     auto edit = apply(first);
-    check(values().at({0,2}).plot->series == 0x349875, "Sparkline edit");
+    Check(values().at({0,2}).plot->series == 0x349875, "Sparkline edit");
     ReplayVisual(session, 0, edit);
-    check(values().count({0,1}), "Undo sparkline edit");
+    Check(values().count({0,1}), "Undo sparkline edit");
     ReplayVisual(session, 0, edit);
-    check(values().count({0,2}), "Redo sparkline edit");
+    Check(values().count({0,2}), "Redo sparkline edit");
     VisualSpec rule;
     rule.range = "A1:A4";
     rule.first = "5";
@@ -187,13 +255,24 @@ void CheckCellVisuals() {
         rule.first = type == 0 ? "=A1>5" : "5";
         auto add = apply(rule);
         auto map = values();
-        if (type == 3) check(map[{3,0}].bar > 0 && map[{0,0}].bar < 0, "Signed data bars");
-        else if (type == 4) check(map[{3,0}].icon == "↑ " && map[{0,0}].icon == "↓ ", "Icon buckets");
-        else if (type == 2) check(map[{3,0}].fill != map[{0,0}].fill, "Color scale");
-        else if (type == 16) check(map[{1,0}].fill && !map[{3,0}].fill, "Duplicate rule");
-        else check(map[{3,0}].fill && !map[{1,0}].fill, "Comparison, formula or rank rule");
+        LogVisualRule(session, map);
+        if (type == 3) Check(map[{3,0}].bar > 0 && map[{0,0}].bar < 0, "Signed data bars");
+        else if (type == FM_CF_RULE_TYPE_ICON_SET) {
+            constexpr const char* expected[] = {"↓ ", "→ ", "→ ", "↑ "};
+            for (size_t row = 0; row < std::size(expected); ++row) {
+                const auto& actual = map[{row, 0}].icon;
+                std::cout << "[icon] A" << row + 1 << " expected=" << std::quoted(expected[row])
+                          << " actual=" << std::quoted(actual) << std::endl;
+                if (actual != expected[row])
+                    throw std::runtime_error("Icon buckets at A" + std::to_string(row + 1) +
+                        ": expected '" + expected[row] + "', got '" + actual + "'");
+            }
+        }
+        else if (type == 2) Check(map[{3,0}].fill != map[{0,0}].fill, "Color scale");
+        else if (type == 16) Check(map[{1,0}].fill && !map[{3,0}].fill, "Duplicate rule");
+        else Check(map[{3,0}].fill && !map[{1,0}].fill, "Comparison, formula or rank rule");
         ReplayVisual(session, 0, add);
-        check(ListVisuals(session, 0, false).empty(), "Undo formatting creation");
+        Check(ListVisuals(session, 0, false).empty(), "Undo formatting creation");
     }
     rule.type = 1;
     rule.stop = true;
@@ -201,23 +280,23 @@ void CheckCellVisuals() {
     rule.stop = false;
     rule.type = 4;
     apply(rule);
-    check(values()[{3,0}].icon.empty(), "Stop if true");
+    Check(values()[{3,0}].icon.empty(), "Stop if true");
     auto move = apply(ListVisuals(session, 0, false).back(), VisualAction::Raise);
-    check(!values()[{3,0}].icon.empty(), "Priority move");
+    Check(!values()[{3,0}].icon.empty(), "Priority move");
     ReplayVisual(session, 0, move);
     auto comparison = ListVisuals(session, 0, false).front();
     comparison.first = "3";
     apply(comparison);
-    check(values()[{1,0}].fill.has_value(), "Edited value rule");
+    Check(values()[{1,0}].fill.has_value(), "Edited value rule");
     session.At(0).SetCell({1,0}, "1");
     session.Synchronize();
     session.Recalculate();
-    check(values().at({0,2}).plot->values.back() == 3 && !values()[{3,0}].fill, "Recalculated visuals");
+    Check(values().at({0,2}).plot->values.back() == 3 && !values()[{3,0}].fill, "Recalculated visuals");
     auto loaded = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
-    check(ListVisuals(loaded, 0, true).size() == 3 && ListVisuals(loaded, 0, false).size() == 2 &&
+    Check(ListVisuals(loaded, 0, true).size() == 3 && ListVisuals(loaded, 0, false).size() == 2 &&
         EvaluateVisuals(loaded, 0, view).at({0,2}).plot->series == 0x349875, "Visual XLSX round trip");
     const auto imported = ListVisuals(loaded, 0, true).at(0);
-    check(imported.minimum == "-10" && imported.maximum == "30", "Custom sparkline axes");
+    Check(imported.minimum == "-10" && imported.maximum == "30", "Custom sparkline axes");
     // A property outside the editor must survive an edit and a second save.
     auto* native = loaded.Native().Get();
     fm_sparkline_group_t group{};
@@ -233,29 +312,31 @@ void CheckCellVisuals() {
     ReplayVisual(loaded, 0, update);
     auto saved = SpreadsheetSession::LoadXlsx(loaded.SaveXlsx());
     RequireFormulon(fm_sheet_get_sparkline_group_at(saved.Native().Get(), 0, 0, &group), "Read high marker");
-    check(group.high && !group.markers, "Preserve unsupported sparkline properties");
+    Check(group.high && !group.markers, "Preserve unsupported sparkline properties");
     auto remove = apply(ListVisuals(session, 0, false).front(), VisualAction::Remove);
-    check(ListVisuals(session, 0, false).size() == 1, "Delete formatting rule");
+    Check(ListVisuals(session, 0, false).size() == 1, "Delete formatting rule");
     ReplayVisual(session, 0, remove);
-    check(ListVisuals(session, 0, false).size() == 2, "Undo formatting deletion");
+    Check(ListVisuals(session, 0, false).size() == 2, "Undo formatting deletion");
     VisualSpec extra;
     extra.range = "A1:A4";
     extra.type = FM_CF_RULE_TYPE_TOP10;
     extra.bottom = true;
     extra.rank = "1";
     auto bottom = apply(extra);
-    check(values()[{0,0}].fill.has_value(), "Bottom values");
+    Check(values()[{0,0}].fill.has_value(), "Bottom values");
     ReplayVisual(session, 0, bottom);
     extra.type = FM_CF_RULE_TYPE_CELL_IS;
     extra.op = FM_COMPARISON_OPERATOR_BETWEEN;
     extra.first = "0";
     extra.second = "2";
     apply(extra);
-    check(values()[{1,0}].fill && !values()[{0,0}].fill, "Between comparison");
+    Check(values()[{1,0}].fill && !values()[{0,0}].fill, "Between comparison");
     auto icon = ListVisuals(session, 0, false).at(1);
     icon.icons = 1;
     apply(icon);
-    check(values()[{0,0}].icon == "✗ ", "Edit icon set");
+    auto symbols = values();
+    LogVisualRule(session, symbols);
+    Check(symbols[{0,0}].icon == "✗ ", "Edit icon set");
     for (auto type : {FM_CF_RULE_TYPE_COLOR_SCALE, FM_CF_RULE_TYPE_DATA_BAR,
             FM_CF_RULE_TYPE_DUPLICATE_VALUES, FM_CF_RULE_TYPE_EXPRESSION}) {
         extra.type = type;
@@ -263,9 +344,10 @@ void CheckCellVisuals() {
         apply(extra);
     }
     auto all = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
-    check(ListVisuals(all, 0, false).size() == 7, "All conditional types round trip");
+    Check(ListVisuals(all, 0, false).size() == 7, "All conditional types round trip");
     auto map = EvaluateVisuals(all, 0, view);
-    check(map[{0,0}].bar < 0 && map[{0,0}].icon == "✗ ", "Round-trip bar and icon rendering");
+    LogVisualRule(all, map);
+    Check(map[{0,0}].bar < 0 && map[{0,0}].icon == "✗ ", "Round-trip bar and icon rendering");
     std::cout << "Native sparkline and formatting checks passed.\n";
 }
 
@@ -689,6 +771,16 @@ void CheckPivotRoundTrip() {
 } // namespace
 
 bool CheckFormulon() {
+#if defined(__clang__)
+    std::cout << "[build] Clang " << __clang_version__;
+#elif defined(__GNUC__)
+    std::cout << "[build] GCC " << __VERSION__;
+#elif defined(_MSC_VER)
+    std::cout << "[build] MSVC " << _MSC_VER;
+#endif
+    std::cout << " C++=" << __cplusplus << " pointer_bits=" << sizeof(void*) * 8
+              << " cf_rule_bytes=" << sizeof(fm_cf_rule_t) << " cf_match_bytes=" << sizeof(fm_cf_match_info_t)
+              << std::endl;
     constexpr auto german_profile = "mac-365-de_DE";
     constexpr auto english_profile = "mac-365-en_US";
     constexpr std::string_view english = "=SUM(1.5,TRUE)";
@@ -727,19 +819,29 @@ bool CheckFormulon() {
 
     std::cout << "Formula locale round trip passed: " << english << " -> " << localized
               << " -> " << result << '\n';
-    try {
-        CheckTables();
-        CheckCellVisuals();
-        CheckChartEditor();
-        CheckDrawingRoundTrip();
-        CheckPivotRoundTrip();
-        CheckTextltPivotProjection();
-        CheckWorkbookCalculationAndFormat();
-        CheckVisibleRowHeight();
-        CheckCircularCalculation();
-    } catch (const std::exception& error) {
-        std::cerr << "Formulon check failed: " << error.what() << '\n';
-        return false;
+    const struct { const char* name; void (*run)(); } checks[] = {
+        {"CheckTables", CheckTables},
+        {"CheckCellVisuals", CheckCellVisuals},
+        {"CheckChartEditor", CheckChartEditor},
+        {"CheckDrawingRoundTrip", CheckDrawingRoundTrip},
+        {"CheckPivotRoundTrip", CheckPivotRoundTrip},
+        {"CheckTextltPivotProjection", CheckTextltPivotProjection},
+        {"CheckWorkbookCalculationAndFormat", CheckWorkbookCalculationAndFormat},
+        {"CheckVisibleRowHeight", CheckVisibleRowHeight},
+        {"CheckCircularCalculation", CheckCircularCalculation},
+    };
+    for (const auto& stage : checks) {
+        std::cout << "[RUN] " << stage.name << std::endl;
+        const auto start = std::chrono::steady_clock::now();
+        try {
+            stage.run();
+        } catch (const std::exception& error) {
+            std::cerr << "Formulon check failed: " << stage.name << ": " << error.what() << '\n';
+            return false;
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        std::cout << "[OK] " << stage.name << " elapsed_us="
+                  << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() << std::endl;
     }
     std::cout << "Pivot creation, XLSX round trip, and source refresh passed.\n";
     return true;
