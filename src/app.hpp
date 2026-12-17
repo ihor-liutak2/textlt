@@ -48,6 +48,7 @@
 #include "sheet/spreadsheet_component.hpp"
 #include "modals/modal_pivot_table.hpp"
 #include "modals/modal_sheet_sort.hpp"
+#include "modals/modal_sheet_table.hpp"
 #include "modals/modal_cell_visuals.hpp"
 #include "modals/modal_chart.hpp"
 #include "modals/modal_sheet_function.hpp"
@@ -147,6 +148,7 @@ private:
         SpreadsheetConfirmation,
         PivotTable,
         SheetSort,
+        SheetTable,
         CellVisuals,
         Chart,
         SheetFunction,
@@ -618,6 +620,8 @@ private:
     SpreadsheetCellFormatModal spreadsheet_cell_format_;
     PivotTableModal pivot_table_modal_;
     SheetSortModal sheet_sort_modal_;
+    SheetTableModal sheet_table_modal_;
+    void OpenSheetTable(bool filter);
     VisualModal visual_modal_;
     ChartModal chart_modal_;
     SheetFunctionModal sheet_function_modal_;
@@ -725,7 +729,7 @@ private:
         std::weak_ptr<DocumentSession> document;
         uint64_t sheet;
         bool date1904;
-        std::variant<AxisSnapshot, SheetSortOrder, CellChange, ChartChange, VisualChange> operation;
+        std::variant<AxisSnapshot, SheetSortOrder, CellChange, ChartChange, VisualChange, TableChange> operation;
     };
     using AxisTransaction = std::vector<AxisChange>;
     struct SpreadsheetHistoryEntry {

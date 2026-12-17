@@ -126,6 +126,31 @@ void WriteLockedRanges(FormulonEditBatch& batch, size_t index, const Sheet& shee
     RequireFormulon(fm_workbook_set_defined_name(batch.Begin(), &name), "Write TextLT locked ranges");
 }
 
+void ReadFilterButtons(const fm_workbook_t* book, size_t index, Sheet& sheet) {
+    size_t count = 0;
+    RequireFormulon(fm_sheet_get_table_count(book, index, &count), "Count tables");
+    for (size_t i = 0; i <= count; ++i) {
+        fm_auto_filter_t filter{sizeof(filter)};
+        int32_t present = 0;
+        if (i < count) {
+            fm_table_info_t table{sizeof(table)};
+            if (fm_sheet_get_table_at(book, index, i, &table) || !table.header_row_count) continue;
+        }
+        const auto status = i == count ? fm_sheet_get_auto_filter(book, index, &present, &filter)
+            : fm_sheet_get_table_auto_filter(book, index, i, &present, &filter);
+        // Leave unsupported XML untouched and omit controls for it.
+        if (status || !present || filter.range.last_col >= Sheet::kMaxColumns) continue;
+        for (size_t col = filter.range.first_col; col <= filter.range.last_col; ++col)
+            sheet.filter_buttons[{filter.range.first_row, col}] = false;
+        for (size_t j = 0; j < filter.column_count; ++j) {
+            const auto& column = filter.columns[j];
+            CellAddress pos{filter.range.first_row, filter.range.first_col + column.column_offset};
+            if (column.hidden_button || !column.show_button) sheet.filter_buttons.erase(pos);
+            else if (pos.column <= filter.range.last_col) sheet.filter_buttons[pos] = column.kind != FM_FILTER_KIND_NONE;
+        }
+    }
+}
+
 void ReadGeometry(const fm_workbook_t* book, size_t index, Sheet& sheet) {
     fm_sheet_format_defaults_t defaults{};
     defaults.struct_size = sizeof(defaults);
@@ -139,6 +164,7 @@ void ReadGeometry(const fm_workbook_t* book, size_t index, Sheet& sheet) {
         fm_row_layout_info_t row{};
         row.struct_size = sizeof(row);
         RequireFormulon(fm_sheet_get_row_layout_at(book, index, i, &row), "Read row height");
+        if (row.hidden) sheet.hidden_rows.insert(row.row);
         if (row.has_height_pt) sheet.row_heights.SetFileSize(row.row, row.height_pt);
     }
     RequireFormulon(fm_sheet_get_column_layout_count(book, index, &count), "Count column sizes");
@@ -522,6 +548,7 @@ void SpreadsheetSession::ReadNative(bool* results_changed) {
         RequireFormulon(fm_sheet_get_kind(book, index, &kind), "Read worksheet type");
         if (kind == FM_SHEET_KIND_WORKSHEET) {
             ReadGeometry(book, index, sheet);
+            ReadFilterButtons(book, index, sheet);
             const bool dirty = sheet.dirty;
             ReadLockedRanges(book, index, sheet);
             sheet.dirty = dirty;

@@ -554,6 +554,7 @@ bool SpreadsheetSession::DeleteSheet(size_t index) {
 }
 
 void SpreadsheetSession::MarkUntrackedEdit(std::optional<uint64_t> sheet) {
+    ++untracked_revision_;
     if (!sheet) {
         workbook_changed_outside_history_ = true;
     } else if (const auto index = FindSheet(*sheet)) {

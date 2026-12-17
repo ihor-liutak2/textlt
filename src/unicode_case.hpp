@@ -101,4 +101,17 @@ inline bool AppendUpper(std::string& output, std::uint32_t codepoint) {
     return AppendCaseMapping(output, codepoint, kUpperRanges, kUpperSpecialCases);
 }
 
+inline std::string FoldText(std::string_view text) {
+    std::string folded;
+    for (std::size_t offset = 0; offset < text.size();) {
+        std::uint32_t point;
+        std::size_t length;
+        if (!DecodeUtf8At(text, offset, point, length) || !AppendLower(folded, point)) {
+            folded.append(text.substr(offset, length));
+        }
+        offset += length;
+    }
+    return folded;
+}
+
 } // namespace textlt::unicode

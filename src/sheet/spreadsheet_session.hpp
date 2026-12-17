@@ -212,7 +212,7 @@ public:
     SheetCells CellsIn(const CellRange& range) const;
     uint64_t AxisRevision() const { return axis_revision_; }
     std::optional<SheetSortOrder> GetSortOrder(const CellRange& data, const SheetSortOptions& options, bool date1904) const;
-    bool ApplySortOrder(const SheetSortOrder& order, bool undo);
+    bool ApplySortOrder(const SheetSortOrder& order, bool undo, std::string_view table = {});
     void ReplaceCells(const CellRange& range, const SheetCells& cells);
     void ReplaceAxisCells(SheetAxisRange range, const SheetCells& cells);
     void ShiftAxis(SheetAxisRange range, SheetAxisEdit edit);
@@ -234,6 +234,9 @@ public:
     std::string name = kDefaultName;
     CellAddress cursor;
     // File dimensions are measured in Excel points for rows and character units for columns.
+    std::set<size_t> hidden_rows;
+    // Header address -> whether this dropdown has criteria.
+    std::map<CellAddress, bool> filter_buttons;
     SheetAxisSizes row_heights{15, 1, kMaxRowHeight, 15};
     SheetAxisSizes column_widths{15, kMinColumnWidth, kMaxColumnWidth};
     bool has_default_column_width = true;
@@ -297,6 +300,8 @@ public:
     void MoveSheet(size_t from, size_t to);
     bool RenameSheet(uint64_t sheet, std::string name, const std::vector<std::string*>& saved_formulas = {});
     bool DeleteSheet(size_t index);
+    uint64_t UntrackedRevision() const { return untracked_revision_; }
+    void SwapNativeSnapshot(std::vector<uint8_t>& snapshot, bool capture = true);
     void MarkUntrackedEdit(std::optional<uint64_t> sheet = {});
     void ToggleHistoryEdit(uint64_t sheet, uint64_t edit);
     void ForgetHistoryEdit(uint64_t sheet, uint64_t edit);
@@ -326,6 +331,7 @@ private:
         bool untracked = false;
     };
     std::map<uint64_t, SheetSaveState> sheet_save_state_;
+    uint64_t untracked_revision_ = 0;
     bool workbook_changed_outside_history_ = false;
     std::shared_ptr<FormulonWorkbook> native_;
     bool manual_calculation_ = false;

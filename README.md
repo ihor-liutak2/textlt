@@ -66,6 +66,33 @@ Accounting, Date, Time, Percentage, Fraction, Scientific, Text, and Custom.
 Custom Excel format codes are preserved on save. TextLT previews common
 number and date patterns and displays the raw value for unsupported patterns.
 
+### Excel tables and filters
+
+Select a rectangle and choose **Sheet → Insert Table / Table Properties**.
+Inside an existing table, the same command edits its name, range, style,
+header, totals and banding. Use an Excel style name such as
+`TableStyleMedium2` or the name of a custom style in the workbook. The grid
+approximates built-in colors and uses the workbook's custom region fills.
+The insertion range includes the totals row when enabled. Changing the
+selected column's formula, for example `=[@Price]*[@Qty]`, fills its data
+cells. Clearing the formula field removes the calculated-column rule and
+keeps existing cells.
+
+Click **▼** on a header or select it and press **Alt+Down**. **◆** indicates
+an active filter. Search the displayed values, toggle **(Select All)** or
+individual entries, then choose **OK**. With a search active, OK keeps only
+checked matches. Use Tab, arrows and Space to select entries. Scroll with
+the wheel, click the track or drag the thumb. Press Esc to cancel.
+
+**Number Filters**, **Date Filters** and **Text Filters** open comparisons.
+Enter dates as `YYYY-MM-DD`. Text comparisons support Excel wildcards.
+Choose **Clear Filter** to remove the current column's criteria. Sorting
+and clearing take effect immediately. Table sorts move complete data rows
+and leave headers and totals in place. Use Ctrl+Z and Ctrl+Y to undo and
+redo. Save as XLSX to retain tables, structured references and filters.
+
+### Sparklines and conditional formatting
+
 Select a numeric row or column and choose **Sheet → Insert Sparkline** for a
 Line, Column or Win/Loss plot in one cell. Use **Sheet → Sparkline Properties**
 on its destination to change the source, colors, markers or axis limits.
@@ -75,6 +102,8 @@ icons, or rules based on values, formulas, duplicates and rank. The
 [visual formatting guide](docs/graphics.md#cell-visuals) covers previews,
 priority and Excel compatibility. Both features support Undo and Redo.
 Save as XLSX to keep the native Excel objects.
+
+### Charts
 
 To create an Excel chart, select the data and choose **Sheet → Insert Chart**.
 The [chart editor](docs/graphics.md#creating-and-editing-charts) previews

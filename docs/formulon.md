@@ -40,6 +40,37 @@ Run `ctest --test-dir build -C Release --output-on-failure`. The native
 `textlt_formulon_check` covers calculation and pivot behavior on all platforms.
 The Unix spreadsheet PTY tests also inspect saved OOXML and exercise editing.
 
+## Structured tables and AutoFilter
+
+The native workbook owns table definitions, calculated columns, styles,
+filter criteria and row visibility. The grid projects header buttons and
+hidden row layouts. Unsupported filter XML is left in the workbook. Hidden
+buttons and tables without a visible header do not offer a dropdown.
+The filter editor uses the typed worksheet and table APIs. Collect display
+strings before requesting the filter because the handle owns its scratch
+arrays. Replace only the chosen column and reapply the filter. Formulon
+recomputes visibility across the filter body, including manually hidden
+rows. For newly created tables with totals, check the filter end row
+because Formulon 0.21 can initially use the entire insertion rectangle.
+
+Use the existing stable sort order. Bind formula-bar references such as
+`[@Actual]` to the owning table before shifting relative A1 references.
+Undo swaps a compressed workbook snapshot to restore native metadata and
+cross-sheet formula changes together. A later edit outside spreadsheet
+history invalidates that snapshot. Snapshot size scales with workbook size.
+The terminal previews theme-based built-in fills and custom differential
+fills. Conditional formatting overrides table fills. Excel retains the
+original style definition, including formatting the terminal cannot show.
+
+The native check builds an OperatingExpenses table at B4:F25. The Unix
+terminal test covers insertion and sorting. To exercise the original
+workbook, run the following from the repository root. The test edits a
+temporary copy and inspects the resulting OOXML.
+
+```sh
+python3 -B tests/spreadsheet_table_pty_test.py build/textlt "/path/to/Monthly company budget1.xlsx"
+```
+
 ## Future Host Functions
 
 These are proposals. No callbacks are registered by TextLT.

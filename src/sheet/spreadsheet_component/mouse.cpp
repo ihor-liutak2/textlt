@@ -20,6 +20,15 @@ int SpreadsheetComponent::RowGutterWidth() const {
     return options_.show_row_headers ? kRowLabelWidth : 1;
 }
 
+Box SpreadsheetComponent::SelectedCellBox() const {
+    for (const auto& column : grid_columns_) {
+        if (column.index != viewport_.selected.column) continue;
+        for (const auto& row : grid_rows_)
+            if (row.index == viewport_.selected.row) return {column.first, column.last, row.first, row.last};
+    }
+    return {0, -1, 0, -1};
+}
+
 int SpreadsheetComponent::RowResizeEdge(const GridSpan& row) const {
     return row.last + static_cast<int>((!compact_grid_ || options_.horizontal_gridlines) &&
         row.last < grid_box_.y_max);
@@ -142,6 +151,17 @@ bool SpreadsheetComponent::HandleMouse(Event event) {
             selection_drag_ = CaptureMouse(event);
         }
         return true;
+    }
+    if (open_filter && !formula_range_pick_) {
+        for (const auto& column : grid_columns_) {
+            if (!column.complete || column.last - column.first < 2 || mouse.x != column.last - 1) continue;
+            for (const auto& row : grid_rows_) {
+                if (mouse.y == row.first && CurrentSheet().filter_buttons.count({row.index, column.index})) {
+                    if (SelectGridPosition(mouse.x, mouse.y, false)) open_filter();
+                    return true;
+                }
+            }
+        }
     }
     if (fill_handle_.Contain(mouse.x, mouse.y) && BeginFillDrag(event)) return true;
 

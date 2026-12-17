@@ -1,4 +1,5 @@
 #include "sheet/spreadsheet_session.hpp"
+#include "parser/structured_ref_spelling.h"
 
 #include <algorithm>
 #include <numeric>
@@ -22,24 +23,11 @@ struct SortValue {
     auto Order() const { return std::tie(kind, number, text); }
 };
 
-std::string FoldText(std::string_view text) {
-    std::string folded;
-    for (size_t offset = 0; offset < text.size();) {
-        uint32_t point;
-        size_t length;
-        if (!unicode::DecodeUtf8At(text, offset, point, length) || !unicode::AppendLower(folded, point)) {
-            folded.append(text.substr(offset, length));
-        }
-        offset += length;
-    }
-    return folded;
-}
-
 SortValue SortValueFor(const Cell& cell, bool case_sensitive, bool date1904) {
     if (const auto number = CellNumericValue(cell, date1904)) return {ValueKind::Number, *number, {}};
     if (cell.kind == Cell::Kind::Boolean) return {ValueKind::Boolean, cell.text == "TRUE" ? 1.0 : 0.0, {}};
     if (cell.kind == Cell::Kind::Error) return {ValueKind::Error, 0, {}};
-    return {ValueKind::Text, 0, case_sensitive ? cell.text : FoldText(cell.text)};
+    return {ValueKind::Text, 0, case_sensitive ? cell.text : unicode::FoldText(cell.text)};
 }
 
 } // namespace
@@ -95,7 +83,7 @@ std::optional<SheetSortOrder> Sheet::GetSortOrder(const CellRange& data, const S
     return SheetSortOrder{data, options.records, axis_revision_, std::move(order)};
 }
 
-bool Sheet::ApplySortOrder(const SheetSortOrder& order, bool undo) {
+bool Sheet::ApplySortOrder(const SheetSortOrder& order, bool undo, std::string_view table) {
     if (order.axis_revision != axis_revision_) return false;
     const SheetAxisRange records{order.records, 0};
     const size_t first = records.Position(order.range.First());
@@ -109,7 +97,17 @@ bool Sheet::ApplySortOrder(const SheetSortOrder& order, bool undo) {
         const auto& [address, cell] = *it;
         if (order.range.Contains(address)) {
             const size_t destination = first + destinations[records.Position(address) - first];
-            sorted.emplace(records.Offset(address, destination), cell);
+            const auto target = records.Offset(address, destination);
+            auto moved = cell;
+            if (!cell.formula.empty()) {
+                if (table.empty()) moved.formula = ShiftCopiedFormula(cell.formula, address, target);
+                else {
+                    using namespace formulon::parser;
+                    const auto bound = bind_structured_refs(cell.formula, table, {});
+                    moved.formula = display_structured_refs(ShiftCopiedFormula(bound, address, target), table);
+                }
+            }
+            sorted.emplace(target, std::move(moved));
         }
     }
     ReplaceCells(order.range, sorted);

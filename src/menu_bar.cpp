@@ -496,6 +496,8 @@ void MenuBarComponent::SetSheetMenuVisible(bool visible) {
         {" Select Next Chart ", "sheet.next_chart", false, false, " Select Next Chart "},
         {" Chart Properties... ", "sheet.chart_properties", false, false, " Chart Properties... "},
         {" ───────────────────────── ", "", true},
+        {" Insert Table / Table Properties... ", "sheet.table", false, false, " Insert Table / Table Properties... "},
+        {" AutoFilter... ", "sheet.filter", false, false, " AutoFilter... "},
         {" Sort Ascending ", "sheet.sort_ascending", false, false, " Sort Ascending "},
         {" Sort Descending ", "sheet.sort_descending", false, false, " Sort Descending "},
         {" Custom Sort... ", "sheet.custom_sort", false, false, " Custom Sort... "},

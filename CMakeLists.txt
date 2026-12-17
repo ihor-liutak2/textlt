@@ -381,6 +381,8 @@ add_executable(textlt
   src/sheet/spreadsheet_formula_copy.cpp
   src/sheet/spreadsheet_axes.cpp
   src/sheet/spreadsheet_sort.cpp
+  src/sheet/spreadsheet_table.cpp
+  src/modals/modal_sheet_table.cpp
   src/app_spreadsheet_axes.cpp
   src/sheet/cell_fill_series.cpp
   src/sheet/cell_number_format.cpp
@@ -1196,6 +1198,10 @@ if(UNIX)
     add_test(NAME textlt_spreadsheet_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt>)
+    add_test(NAME textlt_spreadsheet_table_pty_test
+      COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_table_pty_test.py $<TARGET_FILE:textlt>)
+    set_tests_properties(textlt_spreadsheet_table_pty_test PROPERTIES TIMEOUT 45)
     add_test(NAME textlt_spreadsheet_chart_pty_test
       COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/spreadsheet_pty_test.py $<TARGET_FILE:textlt> chart)

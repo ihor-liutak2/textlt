@@ -1,3 +1,4 @@
+#include "sheet/spreadsheet_table.hpp"
 #include "sheet/cell_visuals.hpp"
 #include "formulon_check.hpp"
 #include "formulon_graphics.hpp"
@@ -22,6 +23,117 @@
 
 namespace textlt {
 namespace {
+
+void CheckTables() {
+    const auto check = [](bool value, const char* error) { if (!value) throw std::runtime_error(error); };
+    SpreadsheetSession session;
+    auto& view = session.At(0);
+    view.SetCell({3, 1}, "Expense");
+    view.SetCell({3, 2}, "Estimated");
+    view.SetCell({3, 3}, "Actual");
+    view.SetCell({3, 4}, "Date");
+    view.SetCell({3, 5}, "DIFFERENCE");
+    view.SetCell({4, 1}, "Utilities");
+    view.SetCell({4, 2}, "30");
+    view.SetCell({4, 3}, "20");
+    view.SetCell({4, 4}, "45001");
+    view.SetCell({5, 1}, "Rent");
+    view.SetCell({5, 2}, "90");
+    view.SetCell({5, 3}, "50");
+    view.SetCell({5, 4}, "45000");
+    view.SetCell({24, 1}, "Total");
+    session.Synchronize();
+    const CellAddress header{3, 5};
+    const CellRange range({3, 1}, {24, 5});
+    auto properties = ReadTableEdit(session, 0, range, header, false);
+    properties.name = "OperatingExpenses";
+    properties.style = "TableStyleMedium2";
+    properties.totals = true;
+    properties.formula = "=[@Estimated]-[@Actual]";
+    auto insert = ApplyTableEdit(session, 0, properties);
+    check(session.At(0).filter_buttons.count(header), "Missing F4 filter");
+    session.SwapNativeSnapshot(insert.snapshot);
+    check(session.At(0).filter_buttons.empty(), "Undo insert table");
+    session.SwapNativeSnapshot(insert.snapshot);
+    const auto popup = [&](size_t col) { return ReadTableEdit(session, 0, range, {3, col}, true); };
+    auto filter = popup(5);
+    check(filter.range.Last() == CellAddress{23, 5} && filter.values.count("40"), "Incorrect totals boundary or formula");
+    check(EvaluateVisuals(session, 0, range).at(header).fill.has_value(), "Missing built-in table style");
+    filter.action = TableAction::Descending;
+    auto sort = ApplyTableEdit(session, 0, filter);
+    check(session.At(0).TextAt({4, 1}) == "Rent" && session.At(0).TextAt({4, 5}) == "40" &&
+        session.At(0).TextAt({24, 1}) == "Total", "Sort moved incomplete rows");
+    session.SwapNativeSnapshot(sort.snapshot);
+    check(session.At(0).TextAt({4, 1}) == "Utilities", "Undo table sort");
+    auto names = popup(1);
+    names.values[""] = false;
+    ApplyTableEdit(session, 0, names);
+    check(session.At(0).hidden_rows.size() == 18, "Filter blanks");
+    filter.action = TableAction::Compare;
+    filter.comparison = 4;
+    filter.operand = "15";
+    ApplyTableEdit(session, 0, filter);
+    check(session.At(0).hidden_rows.size() == 19 && session.At(0).hidden_rows.count(4), "Compound filter");
+    filter.action = TableAction::Clear;
+    ApplyTableEdit(session, 0, filter);
+    check(session.At(0).hidden_rows.size() == 18, "Clear one filter");
+    auto date = popup(4);
+    date.action = TableAction::Compare;
+    date.comparison = 2;
+    date.operand = "2023-03-16";
+    ApplyTableEdit(session, 0, date);
+    check(session.At(0).hidden_rows.count(4) && !session.At(0).hidden_rows.count(5), "Date filter");
+    date.action = TableAction::Clear;
+    ApplyTableEdit(session, 0, date);
+    names.action = TableAction::Compare;
+    names.comparison = 6;
+    names.operand = "ent";
+    ApplyTableEdit(session, 0, names);
+    check(session.At(0).hidden_rows.size() == 19 && !session.At(0).hidden_rows.count(5), "Text filter");
+    properties = ReadTableEdit(session, 0, range, header, false);
+    properties.name = "Costs";
+    fm_dxf_t dxf{};
+    dxf.has_fill = 1;
+    dxf.fill.pattern = FM_FILL_PATTERN_SOLID;
+    dxf.fill.background.kind = FM_COLOR_KIND_RGB;
+    dxf.fill.background.argb = 0xff94ab75;
+    fm_table_style_element_t element{FM_TABLE_STYLE_ELEMENT_TYPE_HEADER_ROW, 1, 1, 0};
+    RequireFormulon(fm_workbook_add_dxf(session.Native().Get(), &dxf, &element.dxf_index), "Add header fill");
+    fm_table_style_t style{sizeof(style)};
+    style.name = "Monthly Budget";
+    style.table = FM_TRISTATE_TRUE;
+    style.elements = &element;
+    style.element_count = 1;
+    RequireFormulon(fm_workbook_set_table_style(session.Native().Get(), &style), "Add custom table style");
+    properties.style = style.name;
+    ApplyTableEdit(session, 0, properties);
+    auto reloaded = SpreadsheetSession::LoadXlsx(session.SaveXlsx());
+    const auto saved = ReadTableEdit(reloaded, 0, range, header, false);
+    check(saved.name == "Costs" && saved.style == properties.style && !saved.formula.empty() &&
+        saved.totals && reloaded.At(0).filter_buttons.at({3, 1}), "Lost native table metadata");
+    check(EvaluateVisuals(reloaded, 0, range).at(header).fill == 0x94ab75, "Custom table header fill");
+    fm_auto_filter_t native{sizeof(native)};
+    native.range = {3, 1, 23, 5};
+    fm_filter_column_t hidden{};
+    hidden.column_offset = 4;
+    hidden.hidden_button = 1;
+    native.columns = &hidden;
+    native.column_count = 1;
+    RequireFormulon(fm_sheet_set_table_auto_filter(reloaded.Native().Get(), 0, 0, &native), "Hide dropdown");
+    reloaded.ReadNative();
+    check(!reloaded.At(0).filter_buttons.count(header), "Hidden button is clickable");
+    auto resize = saved;
+    resize.totals = false;
+    ApplyTableEdit(reloaded, 0, resize);
+    resize = ReadTableEdit(reloaded, 0, range, header, false);
+    check(!resize.totals && resize.range.Last().row == 23, "Remove totals row");
+    resize.range = CellRange({3, 1}, {25, 5});
+    ApplyTableEdit(reloaded, 0, resize);
+    check(ReadTableEdit(reloaded, 0, range, header, false).range.Last().row == 25, "Resize table");
+    resize.headers = false;
+    ApplyTableEdit(reloaded, 0, resize);
+    check(reloaded.At(0).filter_buttons.empty(), "Headerless table has dropdowns");
+}
 
 void CheckCellVisuals() {
     const auto check = [](bool ok, const char* message) {
@@ -616,6 +728,7 @@ bool CheckFormulon() {
     std::cout << "Formula locale round trip passed: " << english << " -> " << localized
               << " -> " << result << '\n';
     try {
+        CheckTables();
         CheckCellVisuals();
         CheckChartEditor();
         CheckDrawingRoundTrip();

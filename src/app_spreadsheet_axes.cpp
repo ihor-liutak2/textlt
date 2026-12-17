@@ -490,6 +490,30 @@ void TextltApp::OpenCellVisuals(bool spark, bool properties) {
     }
 }
 
+void TextltApp::OpenSheetTable(bool filter) {
+    const auto pane = ActiveSpreadsheet();
+    if (!pane) return;
+    CloseDropdown();
+    const auto document = pane->BoundDocument();
+    if (document->read_only) return NotifyWarning("This workbook is read-only.");
+    if (!CommitSpreadsheetEdits(document.get())) return;
+    const auto id = pane->ActiveSheetId();
+    auto& book = *document->spreadsheet;
+    try {
+        book.Synchronize();
+        auto edit = ReadTableEdit(book, book.FindSheet(id).value(), pane->SelectedRange(), pane->SelectedAddress(), filter);
+        SetActiveLayer(UiLayer::SheetTable);
+        sheet_table_modal_.Open(pane->SelectedCellBox(), std::move(edit), [this, document, id](const TableEdit& request) {
+            auto& session = *document->spreadsheet;
+            auto change = ApplyTableEdit(session, session.FindSheet(id).value(), request);
+            RememberSpreadsheetEdit({{document, id, session.date1904, std::move(change)}});
+            screen_.PostEvent(ftxui::Event::Custom);
+        });
+    } catch (const std::exception& error) {
+        NotifyWarning(error.what());
+    }
+}
+
 void TextltApp::SortSpreadsheet(std::optional<bool> descending) {
     const auto pane = ActiveSpreadsheet();
     if (!pane) return;
@@ -503,13 +527,17 @@ void TextltApp::SortSpreadsheet(std::optional<bool> descending) {
         NotifyWarning("Select the cells you want to sort in the worksheet grid.");
         return;
     }
-    const auto range = pane->SelectedRange();
-    if (range.IsSingleCell()) {
-        NotifyWarning("Select the full range of cells you want to sort.");
-        return;
-    }
+    auto range = pane->SelectedRange();
     if (!CommitSpreadsheetEdits(document.get())) return;
     const uint64_t id = pane->ActiveSheetId();
+    try {
+        auto& book = *document->spreadsheet;
+        if (const auto target = TableSortTarget(book, book.FindSheet(id).value(), range))
+            range = target->range;
+        else if (range.IsSingleCell()) return NotifyWarning("Select the full range of cells you want to sort.");
+    } catch (const std::exception& error) {
+        return NotifyWarning(error.what());
+    }
     const SheetSortKey key{pane->SelectedAddress().column, descending.value_or(false)};
     if (!descending.has_value()) {
         SetActiveLayer(UiLayer::SheetSort);
@@ -537,6 +565,16 @@ void TextltApp::ApplySpreadsheetSort(const std::shared_ptr<DocumentSession>& doc
     auto& book = *document->spreadsheet;
     const auto index = book.FindSheet(id);
     if (!index) throw std::runtime_error("The selected worksheet is unavailable.");
+    if (auto target = TableSortTarget(book, *index, range)) {
+        if (options.records != SheetAxis::Row || options.keys.empty())
+            throw std::invalid_argument("Choose a column to sort complete table rows.");
+        target->sort = options;
+        target->column = options.keys.front().field;
+        auto change = ApplyTableEdit(book, *index, *target);
+        RememberSpreadsheetEdit({{document, id, book.date1904, std::move(change)}});
+        screen_.PostEvent(ftxui::Event::Custom);
+        return;
+    }
     const SheetAxisRange records{options.records, 0};
     const size_t start = records.Position(range.First()) + options.has_headers;
     if (start >= records.Position(range.Last())) {
@@ -638,6 +676,11 @@ bool TextltApp::ApplyAxisTransaction(AxisTransaction& transaction, bool undo) {
         auto& book = *document->spreadsheet;
         const auto index = book.FindSheet(change.sheet);
         if (!index || book.date1904 != change.date1904) return false;
+        if (auto* table = std::get_if<TableChange>(&change.operation)) {
+            if (transaction.size() != 1 || table->revision != book.UntrackedRevision()) return false;
+            book.SwapNativeSnapshot(table->snapshot);
+            return true;
+        }
         if (auto* visual = std::get_if<VisualChange>(&change.operation)) {
             if (transaction.size() != 1) return false;
             ReplayVisual(book, *index, *visual);

@@ -61,7 +61,15 @@ void SpreadsheetComponent::MoveSelection(int rows, int columns, bool extend) {
         if (rows != 0) address.row = rows < 0 ? merged->First().row : merged->Last().row;
         if (columns != 0) address.column = columns < 0 ? merged->First().column : merged->Last().column;
     }
+    const auto previous_row = address.row;
     address.row = std::min(Shift(address.row, rows), Sheet::kMaxRows - 1);
+    while (rows && CurrentSheet().hidden_rows.count(address.row)) {
+        if (rows < 0 ? address.row == 0 : address.row == Sheet::kMaxRows - 1) {
+            address.row = previous_row;
+            break;
+        }
+        address.row = Shift(address.row, rows < 0 ? -1 : 1);
+    }
     address.column = std::min(Shift(address.column, columns), Sheet::kMaxColumns - 1);
     if (!extend) viewport_.anchor = address;
     viewport_.follow_selection = true;

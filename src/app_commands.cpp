@@ -288,6 +288,8 @@ void TextltApp::InitializeCommands() {
     add("sheet.export_csv", "Export Sheet as CSV...", "Sheet", "", [this] { OpenSheetCsvExport(); });
     add("sheet.recalculate", "Recalculate Workbook", "Sheet", "F9", [this] { RecalculateSpreadsheet(); });
     add("sheet.refresh_pivot", "Refresh Pivot Table", "Sheet", "", [this] { RefreshPivotTable(); });
+    add("sheet.table", "Insert Table / Table Properties...", "Sheet", "", [this] { OpenSheetTable(false); });
+    add("sheet.filter", "AutoFilter...", "Sheet", "Alt+Down", [this] { OpenSheetTable(true); });
     add("sheet.sort_ascending", "Sort Ascending", "Sheet", "", [this] { SortSpreadsheet(false); });
     add("sheet.sort_descending", "Sort Descending", "Sheet", "", [this] { SortSpreadsheet(true); });
     add("sheet.custom_sort", "Custom Sort...", "Sheet", "", [this] { SortSpreadsheet(std::nullopt); });
@@ -411,6 +413,7 @@ bool TextltApp::RunMenuShortcut(ftxui::Event event) {
     if (command_id.empty()) {
         return false;
     }
+    if (command_id == "sheet.filter" && (workspace_mode_ != WorkspaceMode::Documents || !ActiveSpreadsheet())) return false;
     if (command_id == "sheet.recalculate") {
         const auto sheet = ActiveSpreadsheet();
         if (workspace_mode_ != WorkspaceMode::Documents || !sheet ||

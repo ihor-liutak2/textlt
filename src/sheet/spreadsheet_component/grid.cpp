@@ -91,6 +91,7 @@ private:
 
         std::map<size_t, int> row_heights;
         const auto row_height = [&](size_t row) {
+            if (sheet.hidden_rows.count(row)) return 0;
             auto [entry, inserted] = row_heights.try_emplace(row);
             if (inserted) entry->second = component.RowHeight(row);
             return entry->second;
@@ -194,6 +195,21 @@ private:
                     with_icon = visual->icon + std::string(value);
                     value = with_icon;
                 }
+                // Fill every line of a tall cell without repeating its sparkline or bar.
+                CellVisual continuation;
+                if (visual) continuation.fill = visual->fill;
+                const auto* background = continuation.fill ? &continuation : nullptr;
+                const auto button = sheet.filter_buttons.find(address);
+                if (button != sheet.filter_buttons.end() && column.complete && width >= 3) {
+                    auto label = VisibleLabel(std::string(value), 0, text_width);
+                    label.append(std::max(0, text_width - string_width(label)), ' ');
+                    label += button->second ? "◆" : "▼";
+                    AddCell(column.first, row.first, width, label, false, selected,
+                        true, right, active_in_range, border, stale, visual);
+                    for (int y = row.first + 1; y <= row.last; ++y)
+                        AddCell(column.first, y, width, "", false, selected, true, right, active_in_range, border, false, background);
+                    continue;
+                }
                 if (!cell.layout.wrap && row_height(row.index) == 1) {
                     auto label = DisplayText(value, text_width);
                     if (!formula && component.compact_grid_ && cell.kind == Cell::Kind::Number) {
@@ -208,7 +224,7 @@ private:
                 for (int y = row.first; y <= row.last; ++y) {
                     const auto line = static_cast<size_t>(y - row.first);
                     AddCell(column.first, y, width, line < lines.size() ? lines[line] : "", false, selected,
-                        column.complete, right, active_in_range, border, stale, line == 0 ? visual : nullptr);
+                        column.complete, right, active_in_range, border, stale, line == 0 ? visual : background);
                 }
             }
             if (resize_edge > row.last) AddRule(grid, resize_edge, gutter_width, row.index);
@@ -274,7 +290,8 @@ private:
     static size_t FitStart(size_t first, size_t last, int space, const SizeAt& size_at, int gap) {
         space -= size_at(last);
         while (last > first) {
-            const int previous = size_at(last - 1) + gap;
+            const int height = size_at(last - 1);
+            const int previous = height ? height + gap : 0;
             if (previous > space) break;
             space -= previous;
             --last;
@@ -291,6 +308,7 @@ private:
             FitStart(0, limit - 1, space, size_at, gap));
         for (size_t index = first; index < limit && space > 0; ++index) {
             const int size = size_at(index);
+            if (!size) continue;
             spans.push_back({index, start, start + std::min(size, space) - 1, size <= space});
             start += size + gap;
             space -= size + gap;

@@ -391,6 +391,98 @@ void ReplayVisual(SpreadsheetSession& session, size_t sheet, VisualChange& chang
 }
 
 namespace {
+// Resolve fills only for the viewport. Conditional formatting takes priority.
+// The region numbers are Formulon's ordered table elements through lastTotalCell.
+struct TableFills {
+    std::array<std::optional<uint32_t>, 13> fill{};
+    std::array<size_t, 13> width{};
+
+    void Read(const fm_workbook* book, std::string name) {
+        width.fill(1);
+        int32_t present = 0;
+        fm_table_style_t custom{sizeof(custom)};
+        if (fm_workbook_get_table_style(book, name.c_str(), &present, &custom)) return;
+        if (present) {
+            std::vector<fm_table_style_element_t> elements;
+            for (size_t i = 0; i < custom.element_count; ++i) elements.push_back(custom.elements[i]);
+            for (const auto& element : elements) {
+                const size_t type = element.type;
+                if (type >= fill.size()) continue;
+                width[type] = std::max<size_t>(element.size, 1);
+                fm_dxf_t dxf{};
+                if (element.has_dxf_index && !fm_workbook_get_dxf_at(book, element.dxf_index, &dxf) &&
+                    dxf.has_fill && Fill(dxf).kind) fill[type] = Resolve(book, Fill(dxf), 0);
+            }
+            return;
+        }
+        // Built-ins have no DXFs. Approximate Excel's theme accent families in terminal colors.
+        for (std::string_view family : {"TableStyleLight", "TableStyleMedium", "TableStyleDark"}) {
+            if (name.compare(0, family.size(), family) != 0) continue;
+            unsigned number = 0;
+            if (std::from_chars(name.data() + family.size(), name.data() + name.size(), number).ec != std::errc{} ||
+                !number) return;
+            const auto accent = (number - 1) % 7;
+            fm_color_t theme{};
+            theme.kind = FM_COLOR_KIND_THEME;
+            theme.theme = accent ? 3 + accent : 1;
+            const auto shade = [&](double tint) {
+                theme.tint = tint;
+                return Resolve(book, theme, 0x35669b);
+            };
+            const bool dark = family == "TableStyleDark";
+            fill[1] = shade(dark ? -0.5 : family == "TableStyleLight" ? 0.65 : 0);
+            fill[2] = shade(dark ? -0.4 : 0.55);
+            fill[3] = fill[4] = shade(dark ? -0.3 : 0.6);
+            fill[5] = fill[7] = shade(dark ? -0.15 : 0.82);
+            if (dark) fill[0] = shade(-0.35);
+            return;
+        }
+    }
+
+    size_t Stripe(size_t first, size_t position) const {
+        return first + (position % (width[first] + width[first + 1]) >= width[first]);
+    }
+};
+
+void EvaluateTables(const SpreadsheetSession& session, size_t sheet, CellRange visible, VisualMap& out) {
+    const auto* book = session.Native().Get();
+    size_t count = 0;
+    if (fm_sheet_get_table_count(book, sheet, &count)) return;
+    for (size_t i = 0; i < count; ++i) {
+        fm_table_info_t table{sizeof(table)};
+        if (fm_sheet_get_table_at(book, sheet, i, &table) || !table.style_name) continue;
+        const auto r = table.range;
+        const auto area = visible.Intersection({{r.first_row, r.first_col}, {r.last_row, r.last_col}});
+        if (!area) continue;
+        TableFills style;
+        style.Read(book, table.style_name);
+        const auto& hidden = session.At(sheet).hidden_rows;
+        const auto first_data = r.first_row + table.header_row_count;
+        const auto start = std::max<size_t>(area->First().row, first_data);
+        size_t stripe = start - first_data - std::distance(hidden.lower_bound(first_data), hidden.lower_bound(start));
+        for (size_t row = area->First().row; row <= area->Last().row; ++row) {
+            if (hidden.count(row)) continue;
+            const bool header = table.header_row_count && row == r.first_row;
+            const bool total = table.totals_row_count && row == r.last_row;
+            for (size_t col = area->First().column; col <= area->Last().column; ++col) {
+                auto fill = style.fill[0];
+                const auto layer = [&](size_t type) { if (style.fill[type]) fill = style.fill[type]; };
+                if (table.show_column_stripes) layer(style.Stripe(7, col - r.first_col));
+                if (table.show_row_stripes && !header && !total) layer(style.Stripe(5, stripe));
+                if (table.show_first_column && col == r.first_col) layer(3);
+                if (table.show_last_column && col == r.last_col) layer(4);
+                if (header || total) {
+                    layer(header ? 1 : 2);
+                    if (col == r.first_col) layer(header ? 9 : 11);
+                    if (col == r.last_col) layer(header ? 10 : 12);
+                }
+                if (fill && !out[{row, col}].fill) out[{row, col}].fill = fill;
+            }
+            if (!header) ++stripe;
+        }
+    }
+}
+
 void EvaluateRules(const fm_workbook* book, size_t sheet, CellRange visible, VisualMap& out) {
     if (book->workbook().sheet(sheet).conditional_formats().empty()) return;
     fm_cell_rect_t rect{uint32_t(visible.First().row), uint32_t(visible.First().column),
@@ -495,6 +587,7 @@ VisualMap EvaluateVisuals(const SpreadsheetSession& session, size_t sheet, CellR
     VisualMap out;
     if (session.LoadedWorkbook()) {
         EvaluateRules(session.Native().Get(), sheet, visible, out);
+        EvaluateTables(session, sheet, visible, out);
         EvaluateSparks(session, sheet, visible, out);
     }
     return out;

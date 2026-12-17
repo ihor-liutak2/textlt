@@ -71,6 +71,7 @@ public:
     uint32_t DrawingId() const { return drawing_id_; }
     void SelectDrawing(uint32_t id) { drawing_id_ = id; }
     std::function<void(ChartChange)> record_chart;
+    std::function<void()> open_filter;
     std::function<void()> edit_chart;
     std::shared_ptr<DocumentSession> BoundDocument() const { return document_; }
     uint64_t ActiveSheetId() const { return active_sheet_id_; }
@@ -106,6 +107,7 @@ public:
     SpreadsheetViewOptions DefaultViewOptions() const;
     void SetViewOptions(SpreadsheetViewOptions options) { options_ = options; }
     std::string AddressLabel() const;
+    ftxui::Box SelectedCellBox() const;
     const ftxui::Box& Bounds() const { return bounds_; }
     bool HasMouseDrag() const { return scrollbar_drag_ || resize_drag_ || selection_drag_ || fill_drag_; }
 

@@ -342,6 +342,7 @@ ftxui::Element TextltApp::Render() {
         layers.push_back(chart_modal_.View()->Render() | clear_under | center);
     }
     if (visual_modal_.IsOpen()) layers.push_back(visual_modal_.View()->Render() | clear_under | center);
+    if (sheet_table_modal_.IsOpen()) layers.push_back(sheet_table_modal_.Render());
     if (sheet_sort_modal_.IsOpen()) {
         layers.push_back(sheet_sort_modal_.View()->Render() | clear_under | center);
     }
@@ -472,6 +473,7 @@ bool TextltApp::ActiveModalIsOpen() const {
         case UiLayer::ViewLayout: return view_layout_modal_.IsOpen();
         case UiLayer::PivotTable: return pivot_table_modal_.IsOpen();
         case UiLayer::Chart: return chart_modal_.IsOpen();
+        case UiLayer::SheetTable: return sheet_table_modal_.IsOpen();
         case UiLayer::SheetSort: return sheet_sort_modal_.IsOpen();
         case UiLayer::CellVisuals: return visual_modal_.IsOpen();
         case UiLayer::SheetFunction: return sheet_function_modal_.IsOpen();
