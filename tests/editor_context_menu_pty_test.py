@@ -46,6 +46,7 @@ class Terminal:
     def __init__(self, binary, root, path, environment, *, trace=False):
         self.rows = []
         self.pending_output = b""
+        self.raw_frame = b""
         self.frame_number = 0
         self.trace = trace
         self.started = time.monotonic()
@@ -109,6 +110,7 @@ class Terminal:
                 if len(rows) < HEIGHT:
                     self.log(f"flush had {len(rows)} rows; screen unchanged")
                     continue
+                self.raw_frame = flush
                 self.rows = rows[-HEIGHT:]
                 self.frame_number += 1
                 if self.trace:

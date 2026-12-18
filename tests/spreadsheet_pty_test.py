@@ -1657,8 +1657,17 @@ def run_sort(binary):
                 term.click_at(term.position(" Sheet "))
                 term.click_at(term.wait_for(label))
 
-            def records():
-                return sorted((term.position(label)[1], label) for label in ("Two", "Ten", "Three", "Blank"))
+            def wait_for_records(order, amount):
+                def matches(rows):
+                    records = [row for row in rows if re.search(r"\b(Two|Ten|Three|Blank)\b", row)]
+                    return len(records) == len(order) and all(
+                        label in row for label, row in zip(order, records)
+                    ) and amount in records[order.index("Ten")]
+
+                term.wait_for_screen(f"records {order} with Ten at {amount}", matches)
+
+            original = ["Two", "Ten", "Three", "Blank"]
+            ascending = ["Ten", "Three", "Two", "Blank"]
 
             b = term.position("Amount")[0]
             b2, b5 = (b, a2[1]), (b, c5[1])
@@ -1671,21 +1680,21 @@ def run_sort(binary):
             term.drag(c5, a2)
             term.position("A2:C5")
             command("Sort Ascending")
-            assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
+            wait_for_records(ascending, "10.00")
             term.click_at((b, term.position("Ten")[1]))
             term.send("11\r")
+            wait_for_records(ascending, "11.00")
             term.send("\x1a")
-            assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
-            assert "10.00" in term.rows[term.position("Ten")[1] - 1], term.rows
+            wait_for_records(ascending, "10.00")
             term.send("\x1a")
-            assert [label for _, label in records()] == ["Two", "Ten", "Three", "Blank"], term.rows
+            wait_for_records(original, "10.00")
             term.send("\x19")
-            assert [label for _, label in records()] == ["Ten", "Three", "Two", "Blank"], term.rows
+            wait_for_records(ascending, "10.00")
             term.send("\x19")
-            assert "11.00" in term.rows[term.position("Ten")[1] - 1], term.rows
+            wait_for_records(ascending, "11.00")
             term.drag(c5, a2)
             command("Sort Descending")
-            assert [label for _, label in records()] == ["Two", "Ten", "Three", "Blank"], term.rows
+            wait_for_records(original, "11.00")
 
             term.drag(c5, a1)
             command("Custom Sort...")
@@ -1694,7 +1703,7 @@ def run_sort(binary):
             term.click("Add Level")
             term.send("B")
             click_and_close(term, "  Sort  ", "Custom Sort")
-            assert [label for _, label in records()] == ["Three", "Ten", "Two", "Blank"], term.rows
+            wait_for_records(["Three", "Ten", "Two", "Blank"], "11.00")
 
             command("Custom Sort...")
             term.wait_for("Range A1:C5")

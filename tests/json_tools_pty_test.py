@@ -12,6 +12,15 @@ import termios
 import editor_context_menu_pty_test as pty
 
 
+def click_highlighted(terminal, label, expected):
+    terminal.click(label)
+    terminal.wait_for_screen(
+        f"{label!r} highlighted with {expected!r}",
+        lambda rows: expected in terminal.raw_frame,
+    )
+    return terminal.raw_frame
+
+
 def open_tools(terminal):
     terminal.click("Options")
     terminal.click_at(terminal.wait_for("JSON Tools"))
@@ -73,8 +82,7 @@ def check_full_flow(terminal):
     terminal.wait_for(original)
     run_command(terminal, "Format")
     terminal.wait_for('"z": [')
-    frame = terminal.click("Search")
-    assert b"\x1b[48;2;224;144;25m  Search  " in frame
+    frame = click_highlighted(terminal, "Search", b"\x1b[48;2;224;144;25m  Search  ")
     assert any(b"Find Key" in row.split(b"Original", 1)[0] and
                b"\x1b[48;2;43;37;32m \x1b[" in row.split(b"Original", 1)[0].split(b"Find Key", 1)[1]
                for row in frame.splitlines() if b"Original" in row), terminal.rows
@@ -104,10 +112,8 @@ def check_full_flow(terminal):
     terminal.send("\x01")
     open_tools(terminal)
     assert_source_row(terminal)
-    frame = terminal.click("Entire Document")
-    assert b"\x1b[48;2;224;144;25m Entire Document " in frame
-    frame = terminal.click("Selected Text")
-    assert b"\x1b[48;2;224;144;25m Selected Text " in frame
+    click_highlighted(terminal, "Entire Document", b"\x1b[48;2;224;144;25m Entire Document ")
+    click_highlighted(terminal, "Selected Text", b"\x1b[48;2;224;144;25m Selected Text ")
     run_command(terminal, "Minify")
     terminal.wait_for('{"z":[1,2],"a":false}')
     terminal.click("Open in New Tab")
@@ -132,8 +138,7 @@ def check_compact_layout(terminal):
         ("Statistics", "JSON Statistics", "Choose a report, then Run."),
         ("Document", "Format", "Choose a command, then Run."),
     ):
-        frame = terminal.click(tab)
-        assert b"\x1b[48;2;3;102;214m  " + tab.encode() + b"  " in frame
+        frame = click_highlighted(terminal, tab, b"\x1b[48;2;3;102;214m  " + tab.encode() + b"  ")
         assert any(b"\x1b[48;2;246;248;250m \x1b[" in row.split(b"Original", 1)[0]
                    for row in frame.splitlines() if b"Original" in row), terminal.rows
         assert assert_run_button(terminal, command) == run_point, terminal.rows
