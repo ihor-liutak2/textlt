@@ -115,8 +115,8 @@ ftxui::Element TextltApp::Render() {
         sidebar_resize_.reset();
         sidebar_last_click_ = {};
     } else {
-        // Keep four columns for the gap and at least 40 for editing when possible.
-        sidebar_width_limit_ = std::clamp(Terminal::Size().dimx - 44,
+        // Keep one column for scrolling, four for the gap and at least 40 for editing when possible.
+        sidebar_width_limit_ = std::clamp(Terminal::Size().dimx - 45,
                                           EditorConfig::kMinSidebarWidth,
                                           EditorConfig::kMaxSidebarWidth);
     }
@@ -161,7 +161,7 @@ ftxui::Element TextltApp::Render() {
           })
         : show_sidebar
         ? hbox({
-              sidebar_panel_->Render() | yflex | size(WIDTH, EQUAL, sidebar_width),
+              sidebar_panel_->Render() | yflex | size(WIDTH, EQUAL, sidebar_width + 1),
               text(" "),
               separatorCharacter("┊") | color(sidebar_resize_ ? current_theme_.modal_accent
                                                   : MainWindowSeparatorColor(current_theme_))

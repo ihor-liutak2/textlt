@@ -834,7 +834,7 @@ def run_edit_conflict(binary):
             assert source.read_bytes() == original
 
             term.send("!")
-            term.position("draft!")
+            term.wait_for("draft!")
             term.send("\r")
             term.position("draft!")
 
@@ -854,8 +854,13 @@ def run_edit_conflict(binary):
             assert all("before closing?" not in row for row in term.rows), term.rows
 
             term.send(ESC)
-            assert all("draft!" not in row for row in term.rows), term.rows
+            term.wait_for_screen(
+                "Escape discards the draft and restores the committed A1 value",
+                lambda rows: any("A1 │ winner" in row for row in rows)
+                and all("draft!" not in row for row in rows),
+            )
             term.send("\x13")
+            term.wait_for("conflict.xlsx | XLSX")
             assert read_xlsx(source)["Input"]["A1"] == ("inlineStr", "winner")
             term.send("updated")
             term.send(f"{ESC}[1;3C")
@@ -864,6 +869,7 @@ def run_edit_conflict(binary):
             term.send(f"{ESC}[1;3D")
             term.send("\r")
             term.send("\x13")
+            term.wait_for("conflict.xlsx | XLSX")
             cells = read_xlsx(source)["Input"]
             assert cells["A1"] == ("inlineStr", "updated")
             assert cells["A2"] == ("inlineStr", "another")

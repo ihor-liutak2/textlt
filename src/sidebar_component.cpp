@@ -66,6 +66,11 @@ public:
 
     void SetBox(ftxui::Box box) override {
         Node::SetBox(box);
+        sidebar_.vertical_scrollbar_box_ = {1, 0, 1, 0};
+        if (!sidebar_.IsActionsMode() && BoxWidth(box) > 1) {
+            sidebar_.vertical_scrollbar_box_ = {box.x_max, box.x_max, box.y_min, box.y_max - 1};
+            --box.x_max;
+        }
         sidebar_.scrollbar_box_ = {box.x_min, box.x_max, box.y_max, box.y_max};
         sidebar_.menu_box_ = box;
         if (sidebar_.mode_ != SidebarMode::Actions)
@@ -95,13 +100,33 @@ public:
             return;
         }
 
+        using namespace ftxui;
+        const auto& track_box = sidebar_.vertical_scrollbar_box_;
+        if (!track_box.IsEmpty()) {
+            const ScrollbarMetrics vertical(track_box.y_max - track_box.y_min + 1,
+                                            sidebar_.entry_labels_.size(), sidebar_.list_scroll_offset_);
+            if (vertical.max_offset > 0) {
+                Elements cells;
+                for (int i = 0; i < vertical.length; ++i) {
+                    const bool thumb = i >= vertical.thumb_start && i < vertical.thumb_start + vertical.thumb_length;
+                    cells.push_back(text(thumb ? "┃" : "│") |
+                                    color(thumb ? theme_.modal_accent : SidebarBorderColor(theme_)));
+                }
+                auto bar = vbox(std::move(cells));
+                bar->ComputeRequirement();
+                bar->SetBox(track_box);
+                children_.push_back(std::move(bar));
+            } else if (sidebar_.dragging_vertical_) {
+                sidebar_.scrollbar_drag_.reset();
+            }
+        }
+
         const ScrollbarMetrics scrollbar(width, sidebar_.widest_label_, sidebar_.label_scroll_offset_);
         if (scrollbar.max_offset == 0) {
-            sidebar_.scrollbar_drag_.reset();
+            if (!sidebar_.dragging_vertical_) sidebar_.scrollbar_drag_.reset();
             return;
         }
 
-        using namespace ftxui;
         const auto track = [this](int length) {
             std::string line;
             for (int column = 0; column < length; ++column) {
@@ -119,7 +144,7 @@ public:
 private:
     void AddRow(ftxui::Element row, int y) {
         row->ComputeRequirement();
-        row->SetBox({box_.x_min, box_.x_max, y, y});
+        row->SetBox({box_.x_min, sidebar_.menu_box_.x_max, y, y});
         children_.push_back(std::move(row));
     }
 
@@ -233,6 +258,7 @@ void SidebarPanel::ClearHitboxes() {
     panel_box_ = empty;
     menu_box_ = empty;
     scrollbar_box_ = empty;
+    vertical_scrollbar_box_ = empty;
     scrollbar_drag_.reset();
     project_tab_box_ = empty;
     favorites_tab_box_ = empty;
@@ -867,12 +893,8 @@ bool SidebarPanel::HandleScrollbarMouse(const ftxui::Event& event, const ftxui::
         return true;
     }
 
-    const ScrollbarMetrics scrollbar(BoxWidth(scrollbar_box_), widest_label_, label_scroll_offset_);
-    if (scrollbar.length == 0 || scrollbar.max_offset == 0) {
-        return false;
-    }
-
-    if (panel_box_.Contain(mouse.x, mouse.y)) {
+    const ScrollbarMetrics horizontal(BoxWidth(scrollbar_box_), widest_label_, label_scroll_offset_);
+    if (horizontal.max_offset > 0 && panel_box_.Contain(mouse.x, mouse.y)) {
         if (mouse.button == Mouse::WheelLeft || (mouse.shift && mouse.button == Mouse::WheelUp)) {
             ScrollLabels(-3);
             return true;
@@ -883,30 +905,38 @@ bool SidebarPanel::HandleScrollbarMouse(const ftxui::Event& event, const ftxui::
         }
     }
 
-    if (scrollbar.Travel() == 0) {
+    const bool vertical = scrollbar_drag_ ? dragging_vertical_ : vertical_scrollbar_box_.Contain(mouse.x, mouse.y);
+    const auto& track = vertical ? vertical_scrollbar_box_ : scrollbar_box_;
+    const auto scrollbar = vertical
+        ? ScrollbarMetrics(track.y_max - track.y_min + 1, entry_labels_.size(), list_scroll_offset_)
+        : horizontal;
+    if (scrollbar.max_offset == 0 || scrollbar.Travel() <= 0) {
         return false;
     }
-    const int column = mouse.x - scrollbar_box_.x_min;
+    const int position = vertical ? mouse.y - track.y_min : mouse.x - track.x_min;
     if (mouse.motion == Mouse::Pressed && mouse.button == Mouse::Left &&
-        scrollbar_box_.Contain(mouse.x, mouse.y)) {
+        track.Contain(mouse.x, mouse.y)) {
         scrollbar_drag_ = CaptureMouse(event);
         if (!scrollbar_drag_) {
             return false;
         }
-        const int relative_to_thumb = column - scrollbar.thumb_start;
+        dragging_vertical_ = vertical;
+        const int relative_to_thumb = position - scrollbar.thumb_start;
         if (relative_to_thumb >= 0 && relative_to_thumb < scrollbar.thumb_length) {
-            scrollbar_grab_column_ = relative_to_thumb;
+            scrollbar_grab_offset_ = relative_to_thumb;
             return true;
         }
-        scrollbar_grab_column_ = scrollbar.thumb_length / 2;
+        scrollbar_grab_offset_ = scrollbar.thumb_length / 2;
     } else if (!scrollbar_drag_ || mouse.motion != Mouse::Moved) {
         return false;
     }
 
     const int travel = scrollbar.Travel();
-    const int thumb_start = std::clamp(column - scrollbar_grab_column_, 0, travel);
+    const int thumb_start = std::clamp(position - scrollbar_grab_offset_, 0, travel);
     if (thumb_start != scrollbar.thumb_start) {
-        label_scroll_offset_ = scrollbar.OffsetForThumb(thumb_start);
+        const int offset = scrollbar.OffsetForThumb(thumb_start);
+        if (vertical) ScrollEntries(offset - static_cast<int>(list_scroll_offset_));
+        else label_scroll_offset_ = offset;
     }
     return true;
 }

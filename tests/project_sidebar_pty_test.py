@@ -27,10 +27,10 @@ def run(binary):
 
         with Terminal(binary, project, [], env) as term:
             x, y = term.position(">[alpha]")
-            assert term.rows[y - 1][29] == "┊", term.rows[y - 1]
-            term.drag((30, y), (65, y))
-            assert term.rows[y - 1][49] == "┊", term.rows[y - 1]
-            assert json.loads(config.read_text())["sidebar_width"] == 48
+            assert term.rows[y - 1][30] == "┊", term.rows[y - 1]
+            term.drag((31, y), (65, y))
+            assert term.rows[y - 1][55] == "┊", term.rows[y - 1]
+            assert json.loads(config.read_text())["sidebar_width"] == 53
             term.click(">[alpha]")
             assert term.position(">[beta]") == (x + 2, y + 1)
             term.click(">[beta]")
@@ -62,17 +62,17 @@ def run(binary):
 
         with Terminal(binary, project, [], env) as term:
             _, y = term.position(">[alpha]")
-            assert term.rows[y - 1][49] == "┊", term.rows[y - 1]
+            assert term.rows[y - 1][55] == "┊", term.rows[y - 1]
             resize(term, 80)
             assert term.rows[y - 1][37] == "┊", term.rows[y - 1]
             resize(term, WIDTH)
-            assert term.rows[y - 1][49] == "┊", term.rows[y - 1]
-            point = (50, y)
+            assert term.rows[y - 1][55] == "┊", term.rows[y - 1]
+            point = (56, y)
             term.send((mouse(0, point) + mouse(0, point, "m")) * 2)
-            assert term.rows[y - 1][29] == "┊", term.rows[y - 1]
+            assert term.rows[y - 1][30] == "┊", term.rows[y - 1]
             assert json.loads(config.read_text())["sidebar_width"] == 28
-            term.drag((30, y), (10, y))
-            assert term.rows[y - 1][29] == "┊", term.rows[y - 1]
+            term.drag((31, y), (10, y))
+            assert term.rows[y - 1][30] == "┊", term.rows[y - 1]
             point = term.position(">[alpha]")
             term.send((mouse(0, point) + mouse(0, point, "m")) * 2)
             term.position("↓[alpha]")
@@ -80,6 +80,21 @@ def run(binary):
             point = term.position("leaf.txt")
             term.send((mouse(0, point) + mouse(0, point, "m")) * 2)
             term.wait_for("nested file contents")
+
+        for index in range(60):
+            (project / f"file-{index:02}.txt").touch()
+        with Terminal(binary, project, [], env) as term:
+            _, top = term.wait_for(">[alpha]")
+            scrollbar = 29
+            assert term.rows[top - 1][scrollbar - 1] == "┃"
+            bottom = max(y for y, row in enumerate(term.rows, 1) if row[scrollbar - 1] == "│")
+            term.drag((scrollbar, top), (scrollbar, bottom))
+            term.wait_for("file-59.txt")
+            assert term.rows[bottom - 1][scrollbar - 1] == "┃"
+            term.click_at((scrollbar, top))
+            term.wait_for(">[alpha]")
+            term.send(mouse(65, (scrollbar, top)))
+            term.wait_for_screen("wheel scrolls file list", lambda rows: all(">[alpha]" not in row for row in rows))
 
 
 if __name__ == "__main__":

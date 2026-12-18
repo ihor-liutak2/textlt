@@ -38,7 +38,7 @@ in a native C++17 app for Linux, Windows, and macOS.</p>
 - **Smart Code Commenting:** Context-aware line/block comment toggling via `Ctrl + /` that dynamically inserts language-specific prefixes (`//`, `#`, `--`) aligned cleanly before the first non-whitespace character.
 - **Native Viewport Scroller & Scrollbar:** Custom right-aligned vertical TUI Scrollbar indicating precise location markers. Viewport bounds are dynamically calculated, reserving space for status indicators and input panel obstructions.
 - **Project tree** — In Text view, click a folder or press Enter to expand `>[name]` or collapse `↓[name]`. Backspace selects the parent folder. Double-click a file or press Enter to open it. Right-click an item for file operations.
-- **Sidebar width** — Drag the vertical line beside the sidebar to choose 28–48 terminal columns. Double-click the line to reset it to 28. TextLT remembers the width as `sidebar_width` in `config.json` and temporarily limits it in narrow terminals.
+- **Sidebar width** — Drag the vertical line beside the sidebar to choose 28–53 terminal columns for files. A separate one-column vertical scrollbar appears when the list overflows. Drag its thumb or click the track to scroll. Double-click the line to reset it to 28. TextLT remembers the width as `sidebar_width` in `config.json` and temporarily limits it in narrow terminals.
 - **Find & Replace Sidebar:** Search the current document, note, or Actions page (`Ctrl+F`), or open replacement controls (`Ctrl+R`). Review the exact match count before applying Replace All.
 - **Modern Layout Foundations:** Soft Tabs framework supporting configurable space injections (`2` or `4`), dynamic line jumping (`Ctrl+G`), and transaction-safe atomic Undo/Redo historical snapshots.
 

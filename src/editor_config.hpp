@@ -23,7 +23,7 @@ struct EditorConfig {
 
     bool show_line_numbers = true;
     static constexpr int kMinSidebarWidth = 28;
-    static constexpr int kMaxSidebarWidth = 48;
+    static constexpr int kMaxSidebarWidth = 53;
     int sidebar_width = kMinSidebarWidth;
     bool show_file_explorer = true;
     bool show_notes_sidebar = true;
