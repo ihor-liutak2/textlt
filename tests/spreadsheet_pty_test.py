@@ -9,6 +9,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from editor_context_menu_pty_test import ANSI, ESC, Terminal, click_and_close, mouse, wait_for_dialog_close
+from open_files_bar_pty_test import resize
 
 
 SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -709,9 +710,11 @@ def run_graphics(binary):
                    XDG_DATA_HOME=str(home / "data"), XDG_CACHE_HOME=str(home / "cache"),
                    XDG_STATE_HOME=str(home / "state"), TERM="xterm-256color", COLORTERM="truecolor")
         with Terminal(binary, root, source, env) as term:
+            # Leave room for the drawing anchored in column F and the sheet scrollbar.
+            resize(term, 144)
             workbook_status(term, source, dirty=False)
             term.click("Q  ┊")
-            label = term.wait_for("Sale")
+            label = term.wait_for("Sales")
             term.click_at(label, button=8)  # Alt + left
             term.wait_for("■")
             term.send(ESC + "[D")
@@ -1544,6 +1547,12 @@ def run_fill(binary):
             choose_cell_action(term, point("C", 8), "Merge Cells")
             fill(("A", 8), ("C", 8))
             term.wait_for("C8 (merged)")
+            # Stacked notifications can cover B9 and the fill handle at the right edge of A9.
+            term.wait_for_screen(
+                "fill warnings to clear",
+                lambda rows: all("Fill Series is blocked" not in row for row in rows),
+                timeout=10,
+            )
 
             choose_cell_action(term, point("B", 9), "Use Cell as Fill Alphabet")
             fill(("A", 9), ("A", 10))
