@@ -1,6 +1,7 @@
 # Only inputs used by the CMake build and install.
 **
 !CMakeLists.txt
+!CMakePresets.json
 !LICENSE
 !cmake/
 !connect/

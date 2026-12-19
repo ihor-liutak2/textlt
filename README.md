@@ -759,16 +759,28 @@ configure. Subsequent builds reuse that copy. For an offline build, install
 `libboost-dev` or point `FETCHCONTENT_SOURCE_DIR_TEXTLT_BOOST` at an extracted
 Boost release. Use `-DTEXTLT_FETCH_BOOST=OFF` to require an installed copy.
 
-Clone and build:
+For the standard Linux build, install `gcc-15` and `g++-15`. On older
+distributions such as Ubuntu 22.04, install `gcc-11` and `g++-11` and use
+the legacy commands below. Both configurations use C++17.
+
+Clone and build with GCC 15:
 
 ```bash
 git clone https://github.com/ihor-liutak2/textlt.git
 cd textlt
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --preset linux-gcc15
 cmake --build build -j"$(nproc)"
 ```
 
-Run from the build directory:
+For the legacy Linux release, use a separate build directory:
+
+```bash
+cmake --preset linux-gcc11
+cmake --build build-linux -j"$(nproc)"
+./build-linux/textlt path/to/file.cpp
+```
+
+Run the GCC 15 build:
 
 ```bash
 ./build/textlt path/to/file.cpp

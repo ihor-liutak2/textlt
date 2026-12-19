@@ -9,7 +9,7 @@ ARG TEXTLT_VERSION
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential ca-certificates cmake curl git libarchive-dev \
+        build-essential gcc-15 g++-15 ca-certificates cmake curl git libarchive-dev \
         libboost-dev libssl-dev ninja-build patch \
     && rm -rf /var/lib/apt/lists/*
 
@@ -32,8 +32,8 @@ RUN project_version="$(./scripts/textlt-docker-version.sh)" \
     && if [ -n "$TEXTLT_VERSION" ] && [ "$TEXTLT_VERSION" != "$project_version" ]; then \
         echo "TEXTLT_VERSION=$TEXTLT_VERSION does not match CMake version $project_version" >&2; exit 1; \
     fi \
-    && cmake -S . -B /build -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+    && cmake --preset linux-gcc15 -B /build -G Ninja \
+        -DCMAKE_INSTALL_PREFIX=/usr/local \
         -DTEXTLT_FETCH_BOOST=OFF \
     && cmake --build /build --target textlt textlt-piper-server --parallel "$BUILD_JOBS" \
     && DESTDIR=/stage cmake --install /build --strip \
