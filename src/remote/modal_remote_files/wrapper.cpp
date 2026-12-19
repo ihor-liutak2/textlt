@@ -5,7 +5,8 @@ RemoteFilesModal::RemoteFilesModal(
     StartDirectoryProvider start_directory_provider,
     OpenLocalFileCallback open_local_file,
     CopyTextCallback copy_text,
-    NotificationCallback notify)
+    NotificationCallback notify,
+    RequestRedrawCallback request_redraw)
     : theme_(theme) {
     content_ = std::make_shared<RemoteFilesModalContent>(
         theme_,
@@ -14,7 +15,8 @@ RemoteFilesModal::RemoteFilesModal(
         std::move(start_directory_provider),
         std::move(open_local_file),
         std::move(copy_text),
-        std::move(notify));
+        std::move(notify),
+        std::move(request_redraw));
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
     modal_->SetBodyFrameScrolling(false);
     modal_->SetFooterVisible(false);
@@ -39,6 +41,9 @@ void RemoteFilesModal::OpenForConnection(
 }
 
 void RemoteFilesModal::Close() {
+    if (content_ && content_->IsDirectoryTransferRunning()) {
+        return;
+    }
     open_ = false;
     content_->Close();
 }

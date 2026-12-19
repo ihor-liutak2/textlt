@@ -29,7 +29,10 @@ void RemoteFilesModalContent::CopyToRemoteConfirmed(
     std::string error;
     bool success = false;
     if (entry.type == RemoteEntryType::Directory) {
-        success = remote_provider_->UploadDirectory(entry.path, remote_target, error);
+        StartDirectoryTransfer(
+            true, entry.path, remote_target, entry.name,
+            PanelSide::Remote, remote_panel_.path);
+        return;
     } else if (entry.type == RemoteEntryType::File || entry.type == RemoteEntryType::Symlink) {
         success = remote_provider_->Upload(entry.path, remote_target, error);
     } else {
@@ -83,7 +86,10 @@ void RemoteFilesModalContent::CopyToLocalConfirmed(
     std::string error;
     bool success = false;
     if (entry.type == RemoteEntryType::Directory) {
-        success = remote_provider_->DownloadDirectory(entry.path, local_target, error);
+        StartDirectoryTransfer(
+            false, entry.path, local_target, entry.name,
+            PanelSide::Local, local_panel_.path);
+        return;
     } else if (entry.type == RemoteEntryType::File || entry.type == RemoteEntryType::Symlink) {
         success = remote_provider_->Download(entry.path, local_target, error);
     } else {
@@ -97,6 +103,102 @@ void RemoteFilesModalContent::CopyToLocalConfirmed(
     }
     LoadPanel(PanelSide::Local, local_panel_.path);
     SetStatus((entry.type == RemoteEntryType::Directory ? "Downloaded folder: " : "Downloaded: ") + entry.name);
+}
+
+void RemoteFilesModalContent::StartDirectoryTransfer(
+    bool uploading,
+    std::string source_path,
+    std::string target_path,
+    std::string entry_name,
+    PanelSide refresh_side,
+    std::string refresh_path) {
+    if (IsDirectoryTransferRunning()) {
+        return;
+    }
+    if (!remote_provider_) {
+        SetStatus("Remote provider is not available.", true);
+        return;
+    }
+    if (directory_transfer_thread_.joinable()) {
+        directory_transfer_thread_.join();
+    }
+
+    IRemoteProvider* const provider = remote_provider_.get();
+    directory_transfer_started_ = std::chrono::steady_clock::now();
+    directory_transfer_uploading_ = uploading;
+    directory_transfer_running_ = true;
+    {
+        std::lock_guard<std::mutex> lock(directory_transfer_mutex_);
+        directory_transfer_completed_ = false;
+        directory_transfer_result_ = {};
+    }
+
+    try {
+        directory_transfer_thread_ = std::thread(
+            [this, provider, uploading, source_path = std::move(source_path),
+             target_path = std::move(target_path), entry_name = std::move(entry_name),
+             refresh_side, refresh_path = std::move(refresh_path)]() mutable {
+                DirectoryTransferResult result;
+                result.uploading = uploading;
+                result.entry_name = std::move(entry_name);
+                result.refresh_side = refresh_side;
+                result.refresh_path = std::move(refresh_path);
+                try {
+                    result.success = uploading
+                        ? provider->UploadDirectory(source_path, target_path, result.error)
+                        : provider->DownloadDirectory(source_path, target_path, result.error);
+                } catch (const std::exception& error) {
+                    result.error = error.what();
+                } catch (...) {
+                    result.error = "Unknown folder transfer error.";
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(directory_transfer_mutex_);
+                    directory_transfer_result_ = std::move(result);
+                    directory_transfer_completed_ = true;
+                }
+                if (request_redraw_) {
+                    try {
+                        request_redraw_();
+                    } catch (...) {
+                        // A redraw request must not terminate the transfer worker.
+                    }
+                }
+            });
+    } catch (const std::exception& error) {
+        directory_transfer_running_ = false;
+        SetStatus("Could not start folder transfer.", true, error.what());
+    }
+}
+
+void RemoteFilesModalContent::ApplyDirectoryTransferCompletion() {
+    DirectoryTransferResult result;
+    {
+        std::lock_guard<std::mutex> lock(directory_transfer_mutex_);
+        if (!directory_transfer_completed_) {
+            return;
+        }
+        result = std::move(directory_transfer_result_);
+        directory_transfer_completed_ = false;
+    }
+
+    if (directory_transfer_thread_.joinable()) {
+        directory_transfer_thread_.join();
+    }
+    directory_transfer_running_ = false;
+
+    if (!result.success) {
+        SetStatus(
+            result.uploading ? "Folder upload failed." : "Folder download failed.",
+            true,
+            std::move(result.error));
+        return;
+    }
+    LoadPanel(result.refresh_side, result.refresh_path);
+    SetStatus(
+        (result.uploading ? "Uploaded folder: " : "Downloaded folder: ") +
+        result.entry_name);
 }
 
 void RemoteFilesModalContent::StartOverwriteConfirmation(

@@ -136,6 +136,10 @@ bool RemoteFilesModalContent::HandlePanelEvent(
 }
 
 bool RemoteFilesModalContent::HandleGlobalContentEvent(ftxui::Event event) {
+    ApplyDirectoryTransferCompletion();
+    if (IsDirectoryTransferRunning()) {
+        return true;
+    }
     if (pending_operation_ != PendingOperation::None) {
         if (event == ftxui::Event::Escape) {
             CancelPendingOperation();
@@ -172,7 +176,9 @@ bool RemoteFilesModalContent::HandleGlobalContentEvent(ftxui::Event event) {
 }
 
 bool RemoteFilesModalContent::HasExclusiveInput() const {
-    return pending_operation_ != PendingOperation::None || more_menu_->IsOpen();
+    return IsDirectoryTransferRunning() ||
+        pending_operation_ != PendingOperation::None ||
+        more_menu_->IsOpen();
 }
 
 void RemoteFilesModalContent::OpenMoreMenu() {

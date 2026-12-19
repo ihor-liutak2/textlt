@@ -1,20 +1,24 @@
 #include "remote/modal_remote_files.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <iomanip>
 #include <iterator>
+#include <mutex>
 #include <locale>
 #include <optional>
 #include <stdexcept>
 #include <regex>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <utility>
 
+#include "ftxui/component/animation.hpp"
 #include "ftxui/component/component_options.hpp"
 #include "ftxui/component/mouse.hpp"
 #include "ftxui/dom/elements.hpp"

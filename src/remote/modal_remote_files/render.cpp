@@ -84,6 +84,7 @@ private:
 
 ftxui::Element RemoteFilesModalContent::Render() {
     using namespace ftxui;
+    ApplyDirectoryTransferCompletion();
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     const std::string connection_label = CurrentConnectionLabel(connections_, selected_connection_);
 
@@ -116,11 +117,32 @@ ftxui::Element RemoteFilesModalContent::Render() {
     if (pending_operation_ != PendingOperation::None) {
         return CenterFileOperationPopup(std::move(body), RenderOperationPopup());
     }
+    if (IsDirectoryTransferRunning()) {
+        return dbox({std::move(body), RenderDirectoryTransferOverlay()});
+    }
     if (more_menu_->IsOpen()) {
         const auto [width, height] = GetModalSizePreference();
         return dbox({std::move(body), more_menu_->RenderIn({width - 2, height - 2})});
     }
     return body;
+}
+
+ftxui::Element RemoteFilesModalContent::RenderDirectoryTransferOverlay() const {
+    using namespace ftxui;
+    const Theme& theme = theme_ ? *theme_ : FallbackTheme();
+    animation::RequestAnimationFrame();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - directory_transfer_started_).count();
+    const int frame = static_cast<int>(elapsed / 100);
+    const std::string label = directory_transfer_uploading_
+        ? "Uploading folder..." : "Downloading folder...";
+    return vbox({
+        hbox({
+            spinner(0, frame) | bold | color(theme.modal_accent),
+            text("  " + label) | bold | color(theme.modal_text_color),
+        }),
+        text("The transfer is still running.") | dim | color(theme.modal_text_color),
+    }) | border | bgcolor(theme.modal_background) | center;
 }
 
 ftxui::Element RemoteFilesModalContent::RenderPathRow(PanelSide side) {

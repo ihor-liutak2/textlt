@@ -55,6 +55,9 @@ bool RemoteFilesModalContent::EnsureRemoteProvider() {
 }
 
 void RemoteFilesModalContent::ConnectRemote() {
+    if (IsDirectoryTransferRunning()) {
+        return;
+    }
     if (connections_.empty()) {
         remote_provider_.reset();
         Warn("Set an active profile in Remote Connections.");
@@ -93,7 +96,7 @@ void RemoteFilesModalContent::ConnectRemote() {
 }
 
 void RemoteFilesModalContent::DisconnectRemote() {
-    if (!remote_provider_) return;
+    if (IsDirectoryTransferRunning() || !remote_provider_) return;
     CancelPendingOperation();
     remote_provider_.reset();
     remote_panel_.entries.clear();
@@ -105,6 +108,9 @@ void RemoteFilesModalContent::DisconnectRemote() {
 }
 
 bool RemoteFilesModalContent::LoadPanel(PanelSide side, const std::string& path) {
+    if (IsDirectoryTransferRunning()) {
+        return false;
+    }
     PanelState& panel = Panel(side);
     IRemoteProvider* provider = Provider(side);
     if (!provider) {

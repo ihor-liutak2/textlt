@@ -3,10 +3,13 @@
 #include "editor/clipboard_controller.hpp"
 
 #include <chrono>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ftxui/component/component.hpp"
@@ -37,6 +40,7 @@ public:
     using OpenLocalFileCallback = std::function<bool(const std::filesystem::path&, std::string&)>;
     using CopyTextCallback = ClipboardController::WriteCallback;
     using NotificationCallback = std::function<void(NotificationType, std::string)>;
+    using RequestRedrawCallback = std::function<void()>;
 
     RemoteFilesModalContent(
         const Theme* theme,
@@ -45,7 +49,9 @@ public:
         StartDirectoryProvider start_directory_provider,
         OpenLocalFileCallback open_local_file,
         CopyTextCallback copy_text,
-        NotificationCallback notify);
+        NotificationCallback notify,
+        RequestRedrawCallback request_redraw = {});
+    ~RemoteFilesModalContent() override;
 
     ftxui::Element Render() override;
     ftxui::Component GetMainComponent() override { return container_; }
@@ -58,6 +64,9 @@ public:
 
     void Open(std::string preferred_connection_id = {}, bool connect_immediately = false);
     void Close();
+    bool IsDirectoryTransferRunning() const {
+        return directory_transfer_running_.load();
+    }
 
 private:
     enum class PanelSide {
@@ -138,6 +147,15 @@ private:
     void CopyToLocal();
     void CopyToRemoteConfirmed(const RemoteEntry& entry, const std::string& remote_target);
     void CopyToLocalConfirmed(const RemoteEntry& entry, const std::string& local_target);
+    void StartDirectoryTransfer(
+        bool uploading,
+        std::string source_path,
+        std::string target_path,
+        std::string entry_name,
+        PanelSide refresh_side,
+        std::string refresh_path);
+    void ApplyDirectoryTransferCompletion();
+    ftxui::Element RenderDirectoryTransferOverlay() const;
     void StartOverwriteConfirmation(PendingOperation operation, const RemoteEntry& entry, const std::string& target_path, const RemoteEntry& remote_entry);
     void CopyActiveToOtherPanel();
     void OpenSelectedFile();
@@ -185,6 +203,7 @@ private:
     OpenLocalFileCallback open_local_file_;
     CopyTextCallback copy_text_;
     NotificationCallback notify_;
+    RequestRedrawCallback request_redraw_;
 
     RemoteLocalProvider local_provider_;
     std::unique_ptr<IRemoteProvider> remote_provider_;
@@ -220,6 +239,23 @@ private:
 
     std::string error_details_;
 
+    struct DirectoryTransferResult {
+        bool uploading = false;
+        bool success = false;
+        std::string entry_name;
+        std::string refresh_path;
+        PanelSide refresh_side = PanelSide::Local;
+        std::string error;
+    };
+
+    std::thread directory_transfer_thread_;
+    std::mutex directory_transfer_mutex_;
+    DirectoryTransferResult directory_transfer_result_;
+    bool directory_transfer_completed_ = false;
+    std::atomic<bool> directory_transfer_running_{false};
+    bool directory_transfer_uploading_ = false;
+    std::chrono::steady_clock::time_point directory_transfer_started_{};
+
     ftxui::Component refresh_button_;
     ftxui::Component connection_button_;
     ftxui::Component copy_to_remote_button_;
@@ -251,6 +287,7 @@ public:
     using OpenLocalFileCallback = RemoteFilesModalContent::OpenLocalFileCallback;
     using CopyTextCallback = RemoteFilesModalContent::CopyTextCallback;
     using NotificationCallback = RemoteFilesModalContent::NotificationCallback;
+    using RequestRedrawCallback = RemoteFilesModalContent::RequestRedrawCallback;
 
     RemoteFilesModal(
         const Theme* theme,
@@ -259,7 +296,8 @@ public:
         StartDirectoryProvider start_directory_provider,
         OpenLocalFileCallback open_local_file,
         CopyTextCallback copy_text,
-        NotificationCallback notify = {});
+        NotificationCallback notify = {},
+        RequestRedrawCallback request_redraw = {});
 
     ftxui::Component View() const;
     void Open();

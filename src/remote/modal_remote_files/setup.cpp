@@ -5,7 +5,8 @@ RemoteFilesModalContent::RemoteFilesModalContent(
     StartDirectoryProvider start_directory_provider,
     OpenLocalFileCallback open_local_file,
     CopyTextCallback copy_text,
-    NotificationCallback notify)
+    NotificationCallback notify,
+    RequestRedrawCallback request_redraw)
     : theme_(theme),
       config_store_(config_store),
       file_manager_(file_manager),
@@ -13,6 +14,7 @@ RemoteFilesModalContent::RemoteFilesModalContent(
       open_local_file_(std::move(open_local_file)),
       copy_text_(std::move(copy_text)),
       notify_(std::move(notify)),
+      request_redraw_(std::move(request_redraw)),
       local_provider_(file_manager) {
     local_panel_.title = "Local";
     remote_panel_.title = "Remote";
@@ -133,6 +135,12 @@ RemoteFilesModalContent::RemoteFilesModalContent(
         [this](ftxui::Event event) { return HandleGlobalContentEvent(std::move(event)); });
 }
 
+RemoteFilesModalContent::~RemoteFilesModalContent() {
+    if (directory_transfer_thread_.joinable()) {
+        directory_transfer_thread_.join();
+    }
+}
+
 void RemoteFilesModalContent::MakeTextButton(
     ftxui::Component& button,
     std::string label,
@@ -179,6 +187,9 @@ ftxui::Component RemoteFilesModalContent::MakePathInput(PanelSide side) {
 void RemoteFilesModalContent::Open(
     std::string preferred_connection_id,
     bool connect_immediately) {
+    if (IsDirectoryTransferRunning()) {
+        return;
+    }
     CancelPendingOperation();
     preferred_connection_id_ = std::move(preferred_connection_id);
     ReloadConnections();
@@ -209,6 +220,9 @@ void RemoteFilesModalContent::Open(
 }
 
 void RemoteFilesModalContent::Close() {
+    if (IsDirectoryTransferRunning()) {
+        return;
+    }
     CancelPendingOperation();
     more_menu_->Close();
     local_panel_.scrollbar_drag.reset();

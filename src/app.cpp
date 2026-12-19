@@ -394,7 +394,8 @@ TextltApp::TextltApp()
                   case NotificationType::Warning: NotifyWarning(std::move(message)); break;
                   case NotificationType::Error: NotifyError(std::move(message)); break;
               }
-          }),
+          },
+          [this] { screen_.PostEvent(ftxui::Event::Custom); }),
       git_modal_(
           &current_theme_,
           &git_manager_,
