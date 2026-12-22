@@ -1,3 +1,4 @@
+#include "ui_scrollbar.hpp"
 #include "editor/clipboard_controller.hpp"
 
 #include "modal_files.hpp"

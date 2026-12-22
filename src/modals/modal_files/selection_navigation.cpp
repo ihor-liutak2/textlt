@@ -221,10 +221,10 @@ void FilesModalContent::EnsureSelectionVisible() {
     if (selected_entry_ < scroll_offset_) {
         scroll_offset_ = selected_entry_;
     }
-    if (selected_entry_ >= scroll_offset_ + kVisibleEntryRows) {
-        scroll_offset_ = selected_entry_ - kVisibleEntryRows + 1;
+    if (selected_entry_ >= scroll_offset_ + visible_entry_rows_) {
+        scroll_offset_ = selected_entry_ - visible_entry_rows_ + 1;
     }
-    const int max_offset = std::max(0, static_cast<int>(entries_.size()) - kVisibleEntryRows);
+    const int max_offset = std::max(0, static_cast<int>(entries_.size()) - visible_entry_rows_);
     scroll_offset_ = std::clamp(scroll_offset_, 0, max_offset);
 }
 

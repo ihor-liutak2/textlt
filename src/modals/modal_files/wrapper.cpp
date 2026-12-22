@@ -22,13 +22,39 @@ FilesModal::FilesModal(
         std::move(on_files_changed));
 
     modal_ = std::make_shared<ModalWindow>(content_, theme_, [this] { Close(); });
+    modal_->SetMaximizeEnabled(true);
     modal_->SetBodyFrameScrolling(false);
     modal_->SetFooterSeparatorVisible(false);
+    view_ = ftxui::Renderer(modal_, [this] {
+        content_->split_view_ = modal_->IsMaximized();
+        if (content_->split_view_ && content_->other_panel_.directory.empty()) {
+            auto& panel = content_->other_panel_;
+            panel.directory = content_->current_directory_;
+            panel.entries = content_->entries_;
+            panel.tabs.push_back({panel.directory, {}, {}});
+            panel.sort = content_->sort_column_;
+            panel.ascending = content_->sort_ascending_;
+        }
+        const int normal_height = content_->IsSaveLikeMode() ? 37 : 34;
+        const int terminal_height = ftxui::Terminal::Size().dimy;
+        const int height = modal_->IsMaximized() ? terminal_height : std::min(normal_height, terminal_height);
+        content_->visible_entry_rows_ = std::max(1, kVisibleEntryRows + height - normal_height);
+        const int last_offset = std::max(0, static_cast<int>(content_->entries_.size()) -
+                                            content_->visible_entry_rows_);
+        content_->scroll_offset_ = std::min(content_->scroll_offset_, last_offset);
+        return modal_->Render();
+    });
+    // Handle list gestures before focus or header buttons route events to a child.
+    view_ = ftxui::CatchEvent(view_, [this](ftxui::Event event) {
+        if (content_->HasOpenContextMenu()) return content_->HandleEvent(event);
+        return event.is_mouse() && !content_->HasPendingOperation() &&
+               content_->HandleBrowserMouse(event);
+    });
     RebuildFooterButtons();
 }
 
 ftxui::Component FilesModal::View() const {
-    return modal_;
+    return view_;
 }
 
 void FilesModal::Open(
@@ -114,6 +140,9 @@ void FilesModal::RebuildFooterButtons() {
             ButtonRole::Navigation, operations_available},
         {"Copy Path", [this] { content_->CopySelectedPathText(); },
             ButtonRole::Navigation, operations_available},
+        {"Open in new tab", [this] {
+            content_->LoadDirectory(content_->current_directory_, static_cast<int>(content_->tabs_.size()));
+        }, ButtonRole::Navigation, operations_available},
     };
     const size_t directory_action_count = buttons.size();
 

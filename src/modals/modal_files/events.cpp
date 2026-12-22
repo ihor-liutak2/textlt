@@ -80,11 +80,11 @@ bool FilesModalContent::HandleEvent(ftxui::Event event) {
         return true;
     }
     if (event == ftxui::Event::PageDown) {
-        MoveSelection(kVisibleEntryRows);
+        MoveSelection(visible_entry_rows_);
         return true;
     }
     if (event == ftxui::Event::PageUp) {
-        MoveSelection(-kVisibleEntryRows);
+        MoveSelection(-visible_entry_rows_);
         return true;
     }
     if (event.input() == " ") {
@@ -116,15 +116,6 @@ bool FilesModalContent::HandleEntryMouseEvent(ftxui::Event event) {
     }
 
     const ftxui::Mouse& mouse = event.mouse();
-    if (mouse.button == ftxui::Mouse::WheelDown) {
-        MoveSelection(3);
-        return true;
-    }
-    if (mouse.button == ftxui::Mouse::WheelUp) {
-        MoveSelection(-3);
-        return true;
-    }
-
     if (mouse.button == ftxui::Mouse::Right &&
         mouse.motion == ftxui::Mouse::Pressed) {
         for (size_t visible_index = 0; visible_index < entry_boxes_.size(); ++visible_index) {
@@ -212,7 +203,15 @@ void FilesModalContent::OpenEntryContextMenu(
         {"cut", "Cut", can_modify},
         {"paste", "Paste", file_manager_ && file_manager_->CanPaste()},
     };
+    if (split_view_) {
+        const std::string direction = right_active_ ? " left" : " right";
+        const bool can_transfer = can_modify && !SameDirectory(current_directory_, other_panel_.directory);
+        items.push_back({{}, ""});
+        items.push_back({"copy_across", "Copy" + direction, can_transfer});
+        items.push_back({"move_across", "Move" + direction, can_transfer});
+    }
     if (context_target_is_directory_) {
+        items.insert(items.begin(), {"open_new_tab", "Open in new tab"});
         items.push_back({{}, ""});
         items.push_back({"add_favorite", "Add to Favorite"});
     }
@@ -229,6 +228,24 @@ void FilesModalContent::OpenEntryContextMenu(
 }
 
 void FilesModalContent::ExecuteContextMenuCommand(const std::string& command) {
+    if (command.rfind("tab_", 0) == 0) {
+        auto path = tabs_.at(menu_tab_).path;
+        if (command == "tab_close") CloseTab(menu_tab_);
+        else if (command == "tab_left" || command == "tab_right") {
+            const int other = menu_tab_ + (command == "tab_left" ? -1 : 1);
+            if (other >= 0 && other < static_cast<int>(tabs_.size()))
+            {
+                std::swap(tabs_[other], tabs_[menu_tab_]);
+                if (active_tab_ == other) active_tab_ = menu_tab_;
+                else if (active_tab_ == menu_tab_) active_tab_ = other;
+            }
+            reveal_tab_ = true;
+        } else if (on_copy_path_) {
+            if (command == "tab_name" && !path.filename().empty()) path = path.filename();
+            if (!on_copy_path_(FileManager::PathToUtf8(path))) SetStatus("Copy failed.", true);
+        }
+        return;
+    }
     const std::filesystem::path target = context_target_path_;
     const bool target_is_directory = context_target_is_directory_;
     operation_layer_index_ = 0;
@@ -236,7 +253,17 @@ void FilesModalContent::ExecuteContextMenuCommand(const std::string& command) {
         entry_list_component_->TakeFocus();
     }
 
-    if (command == "copy_path") {
+    if (split_view_ && (command == "copy_across" || command == "move_across")) {
+        const bool move = command == "move_across";
+        StartConfirmOperation(move ? PendingFileOperation::MoveAcross : PendingFileOperation::CopyAcross,
+            std::string(move ? "Move " : "Copy ") + FileManager::PathToUtf8(target.filename()) +
+            " to " + FileManager::PathToUtf8(other_panel_.directory) + "?");
+        pending_operation_paths_ = {target, other_panel_.directory};
+        return;
+    }
+    if (command == "open_new_tab" && target_is_directory) {
+        LoadDirectory(target, static_cast<int>(tabs_.size()));
+    } else if (command == "copy_path") {
         const std::string path_text = FileManager::BuildPathText({target});
         if (path_text.empty()) {
             SetStatus("Nothing to copy.", true);
@@ -315,4 +342,117 @@ bool FilesModalContent::IsShiftArrowUpEvent(const ftxui::Event& event) const {
 bool FilesModalContent::IsShiftArrowDownEvent(const ftxui::Event& event) const {
     const std::string input = event.input();
     return input == "\x1B[1;2B" || input == "\x1B[1;6B";
+}
+
+void FilesModalContent::CloseTab(int index) {
+    if (index == active_tab_) {
+        if (tabs_.size() == 1) {
+            LoadDirectory(FileManager::UserHomeDirectory());
+            return;
+        }
+        const int next = index == 0 ? 1 : index - 1;
+        LoadDirectory(tabs_[next].path, next);
+        if (active_tab_ != next) return;
+    }
+    if (index < active_tab_) --active_tab_;
+    tabs_.erase(tabs_.begin() + index);
+    reveal_tab_ = true;
+}
+
+bool FilesModalContent::HandleBrowserMouse(ftxui::Event event) {
+    using namespace ftxui;
+    const auto mouse = event.mouse();
+    if (split_view_ && scrollbar_grab_row_ < 0 &&
+        other_panel_.list.Contain(mouse.x, mouse.y) &&
+        (mouse.motion == Mouse::Pressed || mouse.button == Mouse::WheelDown || mouse.button == Mouse::WheelUp)) {
+        ActivateOtherPanel();
+    }
+    if (split_view_ && list_box_.Contain(mouse.x, mouse.y) &&
+        HandleEntryMouseEvent(event)) {
+        if (!HasOpenContextMenu()) entry_list_component_->TakeFocus();
+        return true;
+    }
+    const int limit = static_cast<int>(entries_.size()) - visible_entry_rows_;
+    const ScrollbarMetrics bar(visible_entry_rows_, static_cast<int>(entries_.size()), scroll_offset_);
+    if (scrollbar_grab_row_ >= 0 && mouse.motion == Mouse::Released) {
+        scrollbar_grab_row_ = -1;
+        return true;
+    }
+    const int row = mouse.y - scrollbar_.y_min;
+    if (limit > 0 && mouse.motion == Mouse::Pressed && mouse.button == Mouse::Left &&
+        scrollbar_.Contain(mouse.x, mouse.y)) {
+        const int within = row - bar.thumb_start;
+        if (within >= 0 && within < bar.thumb_length) {
+            scrollbar_grab_row_ = within;
+            return true;
+        }
+        scrollbar_grab_row_ = bar.thumb_length / 2;
+    } else if (scrollbar_grab_row_ < 0 || mouse.motion != Mouse::Moved) {
+        if (list_box_.Contain(mouse.x, mouse.y) && limit > 0 &&
+            (mouse.button == Mouse::WheelDown || mouse.button == Mouse::WheelUp)) {
+            scroll_offset_ = std::clamp(scroll_offset_ + (mouse.button == Mouse::WheelDown ? 3 : -3), 0, limit);
+            return true;
+        }
+        return HandleTabMouse(event);
+    }
+    scroll_offset_ = bar.OffsetForThumb(std::clamp(row - scrollbar_grab_row_, 0, bar.Travel()));
+    return true;
+}
+
+bool FilesModalContent::HandleTabMouse(ftxui::Event event) {
+    using namespace ftxui;
+    const auto mouse = event.mouse();
+    if (mouse.motion != Mouse::Pressed || (mouse.button != Mouse::Left && mouse.button != Mouse::Right))
+        return false;
+    const int count = static_cast<int>(tabs_.size());
+    if (count > visible_tabs_ && mouse.button == Mouse::Left) {
+        if (previous_tabs_.Contain(mouse.x, mouse.y)) {
+            first_tab_ = std::max(0, first_tab_ - 1);
+            return true;
+        }
+        if (next_tabs_.Contain(mouse.x, mouse.y)) {
+            first_tab_ = std::min(count - visible_tabs_, first_tab_ + 1);
+            return true;
+        }
+    }
+    for (int i = first_tab_; i < std::min(count, first_tab_ + visible_tabs_); ++i) {
+        const auto& tab = tabs_[i];
+        bool close = tab.close.Contain(mouse.x, mouse.y);
+        if (!close && !tab.label.Contain(mouse.x, mouse.y)) continue;
+        if (mouse.button == Mouse::Right) {
+            menu_tab_ = i;
+            context_menu_->Open(mouse.x - content_box_.x_min, mouse.y - content_box_.y_min,
+                {{"tab_close", "Close"}, {"tab_name", "Copy name"}, {"tab_path", "Copy full path"},
+                 {"tab_left", "Move left", i > 0}, {"tab_right", "Move right", i + 1 < count}});
+            operation_layer_index_ = 2;
+            context_menu_->TakeFocus();
+        } else if (close) CloseTab(i);
+        else LoadDirectory(tab.path, i);
+        return true;
+    }
+    return false;
+}
+
+void FilesModalContent::ActivateOtherPanel() {
+    auto& panel = other_panel_;
+    std::swap(panel.directory, current_directory_);
+    std::swap(panel.entries, entries_);
+    std::swap(panel.tabs, tabs_);
+    std::swap(panel.marks, selected_indices_);
+    std::swap(panel.boxes, entry_boxes_);
+    std::swap(panel.list, list_box_);
+    std::swap(panel.scrollbar, scrollbar_);
+    std::swap(panel.selected, selected_entry_);
+    std::swap(panel.offset, scroll_offset_);
+    std::swap(panel.anchor, selection_anchor_);
+    std::swap(panel.active_tab, active_tab_);
+    std::swap(panel.first_tab, first_tab_);
+    std::swap(panel.sort, sort_column_);
+    std::swap(panel.ascending, sort_ascending_);
+    right_active_ = !right_active_;
+    path_input_value_ = FileManager::PathToUtf8(current_directory_);
+    path_input_cursor_ = static_cast<int>(path_input_value_.size());
+    *path_input_selection_ = {};
+    last_clicked_entry_ = -1;
+    reveal_tab_ = true;
 }

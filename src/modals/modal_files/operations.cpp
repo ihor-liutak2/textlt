@@ -306,6 +306,26 @@ void FilesModalContent::ConfirmPendingOperation() {
             if (on_files_changed_) on_files_changed_();
             break;
         }
+        case PendingFileOperation::CopyAcross:
+        case PendingFileOperation::MoveAcross: {
+            const bool move = pending_operation_ == PendingFileOperation::MoveAcross;
+            const auto& source = pending_operation_paths_.at(0);
+            const auto& destination = pending_operation_paths_.at(1);
+            // Stage this transfer separately so it preserves the file clipboard.
+            FileManager transfer;
+            std::vector<std::filesystem::path> transferred;
+            const bool staged = move ? transfer.CutItems({source}, error)
+                                     : transfer.CopyItems({source}, error);
+            const bool success = staged && transfer.PasteItems(destination, transferred, error);
+            CancelPendingOperation();
+            ActivateOtherPanel();
+            Refresh();
+            ActivateOtherPanel();
+            Refresh();
+            SetStatus(success ? (move ? "Item moved." : "Item copied.") : error, !success);
+            if (success && on_files_changed_) on_files_changed_();
+            break;
+        }
         case PendingFileOperation::PasteItems: {
             std::vector<std::filesystem::path> pasted_paths;
             const std::filesystem::path destination = pending_operation_paths_.empty()
@@ -357,6 +377,10 @@ std::string FilesModalContent::PendingOperationActionLabel() const {
             return "Delete";
         case PendingFileOperation::RenameItem:
             return "Rename";
+        case PendingFileOperation::CopyAcross:
+            return "Copy";
+        case PendingFileOperation::MoveAcross:
+            return "Move";
         case PendingFileOperation::PasteItems:
             return "Paste";
         case PendingFileOperation::ReplaceCsvExport:

@@ -170,25 +170,32 @@ ftxui::Element FilesModalContent::RenderConfirmOverlay() {
 }
 
 ftxui::Element FilesModalContent::RenderEntryList() {
+    return RenderPanelEntries(entries_, selected_entry_, scroll_offset_, selected_indices_,
+                              entry_boxes_, list_box_, scrollbar_);
+}
+
+ftxui::Element FilesModalContent::RenderPanelEntries(const std::vector<FileEntry>& entries,
+    int selected, int offset, const std::set<int>& marks, std::vector<ftxui::Box>& boxes,
+    ftxui::Box& bounds, ftxui::Box& scrollbar) {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
-    entry_boxes_.assign(0, {});
+    boxes.assign(0, {});
 
     Elements rows;
 
-    if (entries_.empty()) {
+    if (entries.empty()) {
         rows.push_back(text("  No files or directories.") | color(theme.modal_text_color));
     } else {
-        EnsureSelectionVisible();
+
         const int end = std::min(
-            static_cast<int>(entries_.size()),
-            scroll_offset_ + kVisibleEntryRows);
-        entry_boxes_.assign(static_cast<size_t>(end - scroll_offset_), {});
-        for (int index = scroll_offset_; index < end; ++index) {
-            const FileEntry& entry = entries_[static_cast<size_t>(index)];
-            const size_t visible_index = static_cast<size_t>(index - scroll_offset_);
-            const bool cursor_here = index == selected_entry_;
-            const bool marked = IsEntryMarkedSelected(index);
+            static_cast<int>(entries.size()),
+            offset + visible_entry_rows_);
+        boxes.assign(static_cast<size_t>(end - offset), {});
+        for (int index = offset; index < end; ++index) {
+            const FileEntry& entry = entries[static_cast<size_t>(index)];
+            const size_t visible_index = static_cast<size_t>(index - offset);
+            const bool cursor_here = index == selected;
+            const bool marked = marks.count(index);
             std::string marker = "  ";
             if (cursor_here && marked) {
                 marker = ">*";
@@ -206,8 +213,12 @@ ftxui::Element FilesModalContent::RenderEntryList() {
                 text(FormatSize(entry)) | size(WIDTH, EQUAL, kEntrySizeWidth),
                 text(TrimForDisplay(FormatModifiedTime(entry), kEntryDateWidth)) |
                     size(WIDTH, EQUAL, kEntryDateWidth),
-            }) | reflect(entry_boxes_[visible_index]);
+            }) | reflect(boxes[visible_index]);
 
+            if (split_view_) {
+                row = hbox({text(marker + FileTypeLabel(entry.type) + " "),
+                    text(FormatEntryName(entry, kEntryNameWidth)) | xflex}) | reflect(boxes[visible_index]);
+            }
             if (cursor_here) {
                 row = row |
                     bgcolor(theme.modal_selected_item_bg) |
@@ -225,12 +236,22 @@ ftxui::Element FilesModalContent::RenderEntryList() {
         }
     }
 
-    while (static_cast<int>(rows.size()) < kVisibleEntryRows) {
+    while (static_cast<int>(rows.size()) < visible_entry_rows_) {
         rows.push_back(text(""));
     }
 
-    return vbox(std::move(rows)) |
-        size(HEIGHT, EQUAL, kVisibleEntryRows) |
+    Element list = vbox(std::move(rows)) | xflex;
+    const int count = static_cast<int>(entries.size());
+    if (count > visible_entry_rows_) {
+        Elements track;
+        const int thumb = std::max(1, visible_entry_rows_ * visible_entry_rows_ / count);
+        const int top = offset * (visible_entry_rows_ - thumb) / (count - visible_entry_rows_);
+        for (int i = 0; i < visible_entry_rows_; ++i)
+            track.push_back(text(i >= top && i < top + thumb ? "█" : "│"));
+        list = hbox({list, vbox(std::move(track)) | color(theme.modal_accent) | reflect(scrollbar)});
+    }
+    return list | reflect(bounds) |
+        size(HEIGHT, EQUAL, visible_entry_rows_) |
         frame;
 }
 
@@ -283,17 +304,34 @@ ftxui::Element FilesModalContent::Render() {
     using namespace ftxui;
     const Theme& theme = theme_ ? *theme_ : FallbackTheme();
     Elements rows = {
-        RenderHeaderRow(),
+        RenderHeaderRow() | size(HEIGHT, GREATER_THAN, 2),
         text(""),
-        text(""),
-        separator() | color(theme.modal_border),
+        RenderTabs(),
         RenderPathInput(),
     };
     if (IsSaveLikeMode()) {
         rows.push_back(RenderFileNameInput());
     }
     rows.push_back(text(""));
-    rows.push_back(file_list_component_->Render());
+    if (split_view_) {
+        rows.push_back(sort_header_component_->Render());
+        auto& other = other_panel_;
+        other.offset = std::clamp(other.offset, 0, std::max(0, static_cast<int>(other.entries.size()) - visible_entry_rows_));
+        const int width = std::max(1, (Terminal::Size().dimx - 3) / 2);
+        auto active = vbox({
+            text(FileManager::PathToUtf8(current_directory_)) | bold | color(theme.modal_accent),
+            RenderEntryList(),
+        }) | size(WIDTH, EQUAL, width);
+        auto inactive = vbox({
+            text(FileManager::PathToUtf8(other.directory)) | dim,
+            RenderPanelEntries(other.entries, other.selected, other.offset, other.marks,
+                               other.boxes, other.list, other.scrollbar),
+        }) | size(WIDTH, EQUAL, width) | reflect(other_panel_box_);
+        rows.push_back(right_active_ ? hbox({inactive, separator(), active})
+                                     : hbox({active, separator(), inactive}));
+    } else {
+        rows.push_back(file_list_component_->Render());
+    }
     rows.push_back(RenderSelectionSummary());
     rows.push_back(separator() | color(theme.modal_border));
     rows.push_back(RenderStatusSummary());
@@ -307,10 +345,10 @@ ftxui::Element FilesModalContent::Render() {
         reflect(content_box_);
     if (context_menu_ && context_menu_->IsOpen()) {
         const ModalSizePreference preference = GetModalSizePreference();
-        const int viewport_width = preference.width > 0
+        const int viewport_width = !split_view_ && preference.width > 0
             ? preference.width - 2
             : std::max(1, content_box_.x_max - content_box_.x_min + 1);
-        const int viewport_height = preference.height > 0
+        const int viewport_height = !split_view_ && preference.height > 0
             ? preference.height - 3
             : std::max(1, content_box_.y_max - content_box_.y_min + 1);
         return dbox({
@@ -445,4 +483,35 @@ std::string FilesModalContent::TrimForDisplay(const std::string& text, size_t ma
 std::string FilesModalContent::SuggestedFileNameFromPath(
     const std::filesystem::path& path) const {
     return FileManager::PathToUtf8(path.filename());
+}
+
+ftxui::Element FilesModalContent::RenderTabs() {
+    using namespace ftxui;
+    const int width = std::max(20, content_box_.x_max - content_box_.x_min + 1);
+    const int count = static_cast<int>(tabs_.size());
+    visible_tabs_ = std::max(1, width / 18);
+    bool overflow = count > visible_tabs_;
+    if (overflow) visible_tabs_ = std::max(1, (width - 6) / 18);
+    first_tab_ = std::clamp(first_tab_, 0, std::max(0, count - visible_tabs_));
+    if (reveal_tab_) {
+        for (int i = 0; i < count; ++i)
+            if (i == active_tab_)
+                first_tab_ = std::clamp(first_tab_, std::max(0, i - visible_tabs_ + 1), i);
+        reveal_tab_ = false;
+    }
+    Elements row;
+    if (overflow) {
+        row.push_back(text(" < ") | reflect(previous_tabs_));
+        row.push_back(text(" > ") | reflect(next_tabs_));
+    }
+    for (int i = first_tab_; i < std::min(count, first_tab_ + visible_tabs_); ++i) {
+        auto& tab = tabs_[i];
+        auto name = tab.path.filename();
+        auto label = text(FileManager::PathToUtf8(name.empty() ? tab.path : name))
+            | size(WIDTH, EQUAL, 15) | reflect(tab.label);
+        auto item = hbox({label, text("│×") | reflect(tab.close), text(" ")});
+        if (i == active_tab_) item |= inverted;
+        row.push_back(item);
+    }
+    return hbox(std::move(row));
 }

@@ -108,6 +108,8 @@ private:
         DeleteItems,
         RenameItem,
         PasteItems,
+        CopyAcross,
+        MoveAcross,
         ReplaceCsvExport,
     };
     enum class FileSortColumn {
@@ -132,7 +134,7 @@ private:
     std::array<std::filesystem::path, 4> BuiltInDirectories() const;
     void RefreshFavorites();
     void RemoveFavoriteDirectory(const std::filesystem::path& directory);
-    void LoadDirectory(const std::filesystem::path& directory);
+    void LoadDirectory(const std::filesystem::path& directory, int tab_index = -1);
     void LoadPathFromInput();
     void LoadShortcutDirectory(const std::filesystem::path& directory);
     void AddCurrentDirectoryToFavorites();
@@ -226,7 +228,40 @@ private:
     std::vector<ftxui::Box> entry_boxes_;
     std::vector<ftxui::Box> favorite_boxes_;
     std::vector<ftxui::Box> favorite_remove_boxes_;
+    struct FolderTab {
+        std::filesystem::path path;
+        ftxui::Box label, close;
+    };
+    struct BrowserPanel {
+        std::filesystem::path directory;
+        std::vector<FileEntry> entries;
+        std::vector<FolderTab> tabs;
+        std::set<int> marks;
+        std::vector<ftxui::Box> boxes;
+        ftxui::Box list, scrollbar;
+        int selected = 0, offset = 0, anchor = -1, active_tab = 0, first_tab = 0;
+        FileSortColumn sort = FileSortColumn::Name;
+        bool ascending = true;
+    };
+    BrowserPanel other_panel_;
+    bool split_view_ = false, right_active_ = false;
+    ftxui::Box other_panel_box_;
+    void ActivateOtherPanel();
+    ftxui::Element RenderPanelEntries(const std::vector<FileEntry>& entries, int selected,
+        int offset, const std::set<int>& marks, std::vector<ftxui::Box>& boxes,
+        ftxui::Box& bounds, ftxui::Box& scrollbar);
+    std::vector<FolderTab> tabs_;
+    int active_tab_ = 0;
+    int first_tab_ = 0, visible_tabs_ = 1, menu_tab_ = 0;
+    ftxui::Box previous_tabs_, next_tabs_, list_box_, scrollbar_;
+    int scrollbar_grab_row_ = -1;
+    bool reveal_tab_ = true;
+    ftxui::Element RenderTabs();
+    bool HandleBrowserMouse(ftxui::Event event);
+    bool HandleTabMouse(ftxui::Event event);
+    void CloseTab(int index);
     int selected_entry_ = 0;
+    int visible_entry_rows_ = 16;
     int scroll_offset_ = 0;
     std::set<int> selected_indices_;
     int selection_anchor_ = -1;
@@ -323,6 +358,7 @@ private:
 
     std::shared_ptr<FilesModalContent> content_;
     std::shared_ptr<ModalWindow> modal_;
+    ftxui::Component view_;
 };
 
 } // namespace textlt

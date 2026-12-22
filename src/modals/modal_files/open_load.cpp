@@ -2,6 +2,11 @@ void FilesModalContent::Open(
     FilesModalMode mode,
     const std::filesystem::path& start_path,
     std::string suggested_file_name) {
+    other_panel_ = {};
+    right_active_ = false;
+    tabs_.clear();
+    active_tab_ = 0;
+    first_tab_ = 0;
     mode_ = mode;
     sort_column_ = FileSortColumn::Name;
     sort_ascending_ = true;
@@ -52,6 +57,7 @@ void FilesModalContent::Open(
 }
 
 void FilesModalContent::Close() {
+    scrollbar_grab_row_ = -1;
     mode_ = FilesModalMode::None;
     entries_.clear();
     favorite_boxes_.clear();
@@ -103,7 +109,7 @@ void FilesModalContent::RefreshFavorites() {
     }
 }
 
-void FilesModalContent::LoadDirectory(const std::filesystem::path& directory) {
+void FilesModalContent::LoadDirectory(const std::filesystem::path& directory, int tab_index) {
     if (!file_manager_) {
         SetStatus("File manager is not available.", true);
         return;
@@ -132,6 +138,13 @@ void FilesModalContent::LoadDirectory(const std::filesystem::path& directory) {
         }
 
         current_directory_ = target.lexically_normal();
+        active_tab_ = tab_index < 0 ? active_tab_ : tab_index;
+        if (active_tab_ == static_cast<int>(tabs_.size()))
+            tabs_.push_back({current_directory_, {}, {}});
+        else
+            tabs_[active_tab_].path = current_directory_;
+        reveal_tab_ = true;
+        last_clicked_entry_ = -1;
         entries_.clear();
         ClearSelectionMarks();
 
