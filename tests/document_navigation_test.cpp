@@ -10,18 +10,18 @@ using textlt::DocumentSession;
 using textlt::EditorCursorState;
 
 int main() {
-    const std::string one = u8"один";
-    const std::string two = u8"два";
-    const std::string three = u8"три";
+    const std::string one = "один";
+    const std::string two = "два";
+    const std::string three = "три";
     const std::string line = one + " " + two + " " + three;
 
-    assert(textlt::utils::Utf8DisplayWidth(u8"українська") == 10);
-    assert(textlt::utils::Utf8ByteIndexAtDisplayColumn(u8"українська мова", 0, 10) ==
-           std::string(u8"українська").size());
-    const auto wrapped = textlt::utils::BuildUtf8WrapSegments(u8"один два три", 5);
+    assert(textlt::utils::Utf8DisplayWidth("українська") == 10);
+    assert(textlt::utils::Utf8ByteIndexAtDisplayColumn("українська мова", 0, 10) ==
+           std::string("українська").size());
+    const auto wrapped = textlt::utils::BuildUtf8WrapSegments("один два три", 5);
     assert(wrapped.size() == 3);
     assert(textlt::utils::Utf8DisplayWidth(
-               u8"один два три", wrapped[0].start, wrapped[0].end) == 5);
+               "один два три", wrapped[0].start, wrapped[0].end) == 5);
 
     assert(textlt::utils::FindWordDeleteStart(line, line.size()) ==
            line.size() - three.size());
@@ -78,12 +78,12 @@ int main() {
     DocumentSession vertical;
     EditorCursorState vertical_cursor;
     vertical.SetActiveCursorState(&vertical_cursor);
-    vertical.lines = {u8"абвгд", u8"ёжзий", u8"abcde"};
+    vertical.lines = {"абвгд", "ёжзий", "abcde"};
     vertical.CursorRow() = 0;
-    vertical.CursorCol() = std::string(u8"абв").size();
+    vertical.CursorCol() = std::string("абв").size();
     vertical.MoveCursorDown();
     assert(vertical.CursorRow() == 1);
-    assert(vertical.CursorCol() == std::string(u8"ёжз").size());
+    assert(vertical.CursorCol() == std::string("ёжз").size());
     vertical.MoveCursorDown();
     assert(vertical.CursorRow() == 2);
     assert(vertical.CursorCol() == 3);

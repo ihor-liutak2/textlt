@@ -21,13 +21,14 @@ Usage: $0 [release-tag]
 
 Examples:
   $0                 Build the latest GitHub release
-  $0 v1.2.0           Build a specific release
+  $0 v1.3.0           Build a specific release
 
 The script installs missing apt build dependencies (using sudo if needed),
 then saves the source, build, and private install under
 \$HOME/textlt-source-builds. It does not replace an existing TextLT install.
-The build uses CMake $CMAKE_VERSION or newer. On x86_64 and arm64, the
-installer downloads a verified Kitware archive if the system version is older.
+Requires glibc 2.39 or newer. The build uses GCC 15, C++20, and CMake $CMAKE_VERSION or newer.
+On x86_64 and arm64, the installer downloads a verified Kitware archive
+if the system version is older.
 
 Environment:
   TEXTLT_REPO          GitHub owner/repository (default: $DEFAULT_REPO)
@@ -39,6 +40,13 @@ EOF
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   usage
   exit 0
+fi
+
+if ! getconf GNU_LIBC_VERSION 2>/dev/null | awk '
+  $1 == "glibc" { split($2, v, "."); ok = v[1] > 2 || (v[1] == 2 && v[2] >= 39) }
+  END { exit !ok }'; then
+  echo "TextLT requires Ubuntu 24.04 LTS or a compatible Linux system with glibc 2.39 or newer." >&2
+  exit 1
 fi
 
 if [[ ! -r /etc/os-release ]]; then
@@ -152,6 +160,8 @@ EOF
 
 required_packages=(
   build-essential
+  gcc-15
+  g++-15
   bzip2
   ca-certificates
   cmake
@@ -175,12 +185,13 @@ done
 if ((${#missing_packages[@]})); then
   echo "Installing missing build dependencies: ${missing_packages[*]}"
   run_as_root apt-get update
+  if ! apt-cache show g++-15 >/dev/null 2>&1; then
+    die "GCC 15 is required. On Ubuntu 24.04, enable ppa:ubuntu-toolchain-r/test with sudo add-apt-repository, then rerun this installer."
+  fi
   run_as_root apt-get install -y --no-install-recommends \
     "${missing_packages[@]}"
 fi
 
-command -v c++ >/dev/null 2>&1 ||
-  die "A C++ compiler is missing. Install a compiler with C++17 support (for example, g++)."
 command -v cmake >/dev/null 2>&1 ||
   die "CMake is missing and could not be installed."
 
@@ -257,35 +268,6 @@ if ! version_at_least "$system_cmake_version" "$CMAKE_VERSION"; then
   cmake_bin="$work_dir/tools/cmake-$CMAKE_VERSION-linux-$cmake_arch/bin/cmake"
 fi
 
-cat > "$work_dir/cxx17-check.cpp" <<'EOF'
-#include <filesystem>
-#include <optional>
-int main() {
-  std::optional<std::filesystem::path> path{"."};
-  return path.has_value() ? 0 : 1;
-}
-EOF
-compiler="c++"
-if ! "$compiler" -std=c++17 "$work_dir/cxx17-check.cpp" \
-    -o "$work_dir/cxx17-check"; then
-  compiler=""
-  for major in 15 14 13 12 11 10 9; do
-    candidate="g++-$major"
-    if ! apt-cache show "$candidate" >/dev/null 2>&1; then
-      continue
-    fi
-    echo "The default compiler lacks required C++17 support; trying $candidate..."
-    run_as_root apt-get install -y --no-install-recommends "$candidate"
-    if "$candidate" -std=c++17 "$work_dir/cxx17-check.cpp" \
-        -o "$work_dir/cxx17-check"; then
-      compiler="$candidate"
-      break
-    fi
-  done
-  [[ -n "$compiler" ]] ||
-    die "No available compiler can compile the required C++17 features. Install a newer g++ from your distribution or backports."
-fi
-
 openssl_version="$(pkg-config --modversion openssl 2>/dev/null || true)"
 openssl_args=()
 if ! version_at_least "${openssl_version:-0}" "3.0"; then
@@ -329,7 +311,8 @@ echo "Configuring TextLT $release..."
 "$cmake_bin" -S "$source_dir" -B "$build_dir" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$install_dir" \
-  -DCMAKE_CXX_COMPILER="$compiler" \
+  -DCMAKE_C_COMPILER=gcc-15 \
+  -DCMAKE_CXX_COMPILER=g++-15 \
   "${openssl_args[@]}"
 
 echo "Building TextLT with $build_jobs job(s)..."

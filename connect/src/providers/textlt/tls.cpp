@@ -214,7 +214,8 @@ std::optional<std::string> TextLTIdentityFingerprint(const std::string& certific
 
 std::optional<std::string> EnsureTextLTIdentity(const std::filesystem::path& pem) {
     if (!detail::EnsureIdentityFile(pem, "TextLT")) return {};
-    const auto path = pem.u8string();
+    const auto utf8 = pem.u8string();
+    const std::string path(utf8.begin(), utf8.end());
     return TextLTIdentityFingerprint(path, path);
 }
 

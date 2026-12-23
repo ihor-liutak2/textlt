@@ -70,7 +70,8 @@ std::optional<std::string> NormalizeFingerprint(std::string_view fingerprint) {
 std::string LoadIdentity(ssl::context& context, const std::filesystem::path& path) {
     if (!detail::EnsureIdentityFile(path, "TextLT LocalSend")) IdentityError();
     // PEM files contain both the certificate and the corresponding key.
-    const auto filename = path.u8string();
+    const auto utf8 = path.u8string();
+    const std::string filename(utf8.begin(), utf8.end());
     context.use_certificate_chain_file(filename);
     context.use_private_key_file(filename, ssl::context::pem);
     auto* native = context.native_handle();

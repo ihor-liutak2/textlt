@@ -124,7 +124,7 @@ int main() {
     RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "openssh-clients", ok);
     RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "curl ssh sftp", ok);
     RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "libxml2", ok);
-    RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "ubuntu:22.04", ok);
+    RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "glibc 2.39", ok);
     RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "ubuntu:24.04", ok);
     RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "ubuntu:26.04", ok);
     RequireContains(root, "scripts/textlt-install-runtime-deps.sh", "libxml2-16", ok);

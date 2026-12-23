@@ -93,24 +93,24 @@ void Select(DocumentSession& document, size_t start_row, size_t start_col,
 
 void TestEditing() {
     DocumentSession document;
-    document.LoadContent(u8"prefix aBéΣß! suffix\n  MiXeD\nkeep", "context.txt");
+    document.LoadContent("prefix aBéΣß! suffix\n  MiXeD\nkeep", "context.txt");
     const std::string original = document.ToContent();
-    const std::string mixed = u8"aBéΣß!";
+    const std::string mixed = "aBéΣß!";
     Select(document, 0, 7, 0, 7 + mixed.size());
     Check(document.ChangeCase(transform::CaseMode::Toggle), "Toggle Case was a no-op");
-    Check(document.GetSelectedText() == u8"AbÉσSS!", "Toggle must change each cased character");
-    Check(document.lines.front() == u8"prefix AbÉσSS! suffix", "Toggle changed unselected text");
+    Check(document.GetSelectedText() == "AbÉσSS!", "Toggle must change each cased character");
+    Check(document.lines.front() == "prefix AbÉσSS! suffix", "Toggle changed unselected text");
     Check(document.Undo() && document.ToContent() == original && document.GetSelectedText() == mixed,
           "One Undo should restore content and the original selection");
-    Check(document.Redo() && document.GetSelectedText() == u8"AbÉσSS!",
+    Check(document.Redo() && document.GetSelectedText() == "AbÉσSS!",
           "One Redo should restore the toggle");
 
     Select(document, 1, 7, 0, 7);
     Check(document.ChangeCase(transform::CaseMode::Upper), "Uppercase was a no-op");
-    Check(document.lines[0] == u8"prefix ABÉΣSS! SUFFIX" && document.lines[1] == "  MIXED",
+    Check(document.lines[0] == "prefix ABÉΣSS! SUFFIX" && document.lines[1] == "  MIXED",
           "Uppercase must support reversed multiline selections");
     Check(document.ChangeCase(transform::CaseMode::Lower), "Lowercase was a no-op");
-    Check(document.GetSelectedText() == u8"abéσss! suffix\n  mixed",
+    Check(document.GetSelectedText() == "abéσss! suffix\n  mixed",
           "Lowercase must retain the exact selection");
     document.ClearSelection();
     Check(!document.ChangeCase(transform::CaseMode::Upper), "Uppercase requires a selection");

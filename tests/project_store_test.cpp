@@ -28,8 +28,10 @@ int main() {
     std::filesystem::remove_all(base, cleanup_error);
     std::filesystem::create_directories(base / "one");
     std::filesystem::create_directories(base / "two");
-    const std::filesystem::path unicode_directory =
-        base / PathFromUtf8("\xD0\xBF\xD1\x80\xD0\xBE\xD1\x94\xD0\xBA\xD1\x82-\xF0\x9F\x8C\xBB");
+    const std::string unicode_name = "\xD0\xBF\xD1\x80\xD0\xBE\xD1\x94\xD0\xBA\xD1\x82-\xF0\x9F\x8C\xBB";
+    const std::filesystem::path unicode_directory = base / PathFromUtf8(unicode_name);
+    Expect(Utf8FromPath(unicode_directory.filename()) == unicode_name,
+           "UTF-8 filenames must round-trip without changing their bytes.");
     std::filesystem::create_directories(unicode_directory);
     const std::filesystem::path registry = base / "projects.json";
 

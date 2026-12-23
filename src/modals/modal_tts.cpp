@@ -1,4 +1,5 @@
 #include "editor/clipboard_controller.hpp"
+#include "path_utils.hpp"
 
 #include "modal_tts.hpp"
 
@@ -80,7 +81,7 @@ std::string FormatRatio(double ratio) {
 
 std::string PathToUtf8(const std::filesystem::path& path) {
 #ifdef _WIN32
-    return path.u8string();
+    return Utf8FromPath(path);
 #else
     return path.string();
 #endif

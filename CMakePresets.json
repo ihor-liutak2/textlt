@@ -11,16 +11,6 @@
         "CMAKE_C_COMPILER": "gcc-15",
         "CMAKE_CXX_COMPILER": "g++-15"
       }
-    },
-    {
-      "name": "linux-gcc11",
-      "inherits": "linux-gcc15",
-      "displayName": "Legacy Linux Release (GCC 11)",
-      "binaryDir": "${sourceDir}/build-linux",
-      "cacheVariables": {
-        "CMAKE_C_COMPILER": "gcc-11",
-        "CMAKE_CXX_COMPILER": "g++-11"
-      }
     }
   ]
 }

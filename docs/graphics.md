@@ -2,7 +2,7 @@
 
 ## Public interfaces
 
-The C++17 target `textlt_graphics` has only standard library dependencies.
+The C++20 target `textlt_graphics` has only standard library dependencies.
 Its public headers live in `src/graphics` under `textlt::graphics`.
 Link `textlt_graphics_ftxui` to use the FTXUI renderer as well.
 

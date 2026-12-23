@@ -1,4 +1,5 @@
 #include "connect_workspace.hpp"
+#include "path_utils.hpp"
 
 #include <algorithm>
 
@@ -175,7 +176,7 @@ void ConnectWorkspace::LoadSettings() {
     if (settings_.certificate.empty() && settings_.private_key.empty()) {
         const auto pem = localsend_identity_.parent_path() / "textlt-identity.pem";
         fingerprint = connect::EnsureTextLTIdentity(pem);
-        if (fingerprint) settings_.certificate = settings_.private_key = pem.u8string();
+        if (fingerprint) settings_.certificate = settings_.private_key = Utf8FromPath(pem);
     } else if (!settings_.certificate.empty()) {
         fingerprint = connect::TextLTCertificateFingerprint(settings_.certificate);
     }

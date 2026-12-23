@@ -1,6 +1,13 @@
 #!/usr/bin/env sh
 set -eu
 
+if [ "$(uname -s)" = Linux ] && ! getconf GNU_LIBC_VERSION 2>/dev/null | awk '
+  $1 == "glibc" { split($2, v, "."); ok = v[1] > 2 || (v[1] == 2 && v[2] >= 39) }
+  END { exit !ok }'; then
+  echo "TextLT requires Ubuntu 24.04 LTS or a compatible Linux system with glibc 2.39 or newer." >&2
+  exit 1
+fi
+
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BINARY="${TEXTLT_BINARY:-$SELF_DIR/textlt-bin}"
 
@@ -61,10 +68,6 @@ if command -v apt-get >/dev/null 2>&1; then
   distro_id="$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"' | head -n 1)"
   distro_version="$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | tr -d '"' | head -n 1)"
   case "$distro_id:$distro_version" in
-    ubuntu:22.04)
-      archive_package="libarchive13"
-      xml_package="libxml2"
-      ;;
     ubuntu:24.04)
       archive_package="libarchive13t64"
       xml_package="libxml2"
@@ -126,8 +129,6 @@ elif command -v pacman >/dev/null 2>&1; then
     ssl_package=openssl-3
   fi
   install_with pacman pacman -Sy --needed --noconfirm curl openssh libarchive libxml2 "$ssl_package"
-elif command -v apk >/dev/null 2>&1; then
-  install_with apk apk add --no-cache curl openssh-client libarchive libxml2 libssl3 libcrypto3
 elif command -v brew >/dev/null 2>&1; then
   install_with brew brew install curl openssh libarchive libxml2 openssl@3
 else
@@ -143,15 +144,12 @@ Install these runtime tools manually:
 
 Debian/Ubuntu/MX:
   sudo apt install curl openssh-client libarchive13t64 libxml2 libssl3t64
-  (use libarchive13 and libssl3 on older releases)
 Ubuntu 26.04:
   sudo apt install curl openssh-client libarchive13t64 libxml2-16 libssl3t64
 Fedora:
   sudo dnf install curl openssh-clients libarchive libxml2 'libssl.so.3()(64bit)'
 Arch:
   sudo pacman -S curl openssh libarchive libxml2 openssl-3
-Alpine:
-  sudo apk add curl openssh-client libarchive libxml2 libssl3 libcrypto3
 MSG
   exit 1
 fi

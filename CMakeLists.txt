@@ -6,7 +6,7 @@ if(POLICY CMP0091)
   cmake_policy(SET CMP0091 NEW)
 endif()
 
-project(textlt VERSION 1.2.0 LANGUAGES C CXX)
+project(textlt VERSION 1.3.0 LANGUAGES C CXX)
 
 if(CMAKE_VERSION VERSION_LESS 4.2.3)
   message(FATAL_ERROR "Building TextLT with Formulon requires CMake 4.2.3 or newer.")
@@ -28,8 +28,12 @@ if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# Use the C++17 language standard.
-set(CMAKE_CXX_STANDARD 17)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+   AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15)
+  message(FATAL_ERROR "Building TextLT on Linux with GCC requires GCC 15 or newer.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Fetch lightweight TUI dependencies.

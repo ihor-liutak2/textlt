@@ -1,4 +1,5 @@
 #include "connect_workspace.hpp"
+#include "path_utils.hpp"
 
 #include "download_destination.hpp"
 
@@ -880,7 +881,7 @@ bool ConnectWorkspace::SendFile(const std::filesystem::path& path, std::string& 
         error = "Could not open the file";
         return false;
     }
-    return QueueFile(path.filename().u8string(), size, std::move(input), error);
+    return QueueFile(Utf8FromPath(path.filename()), size, std::move(input), error);
 }
 
 bool ConnectWorkspace::OffersTextFile() {

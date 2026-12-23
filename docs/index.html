@@ -34,9 +34,9 @@
             <div class="d-flex flex-wrap gap-3">
               <a class="btn btn-accent btn-lg" href="#install">Install TextLT</a>
               <a class="btn btn-outline-accent btn-lg" href="#showcase">See TextLT in action</a>
-              <a class="btn btn-link link-soft" href="whats-new-1.2.0.html">What's new in v1.2.0</a>
+              <a class="btn btn-link link-soft" href="whats-new-1.3.0.html">What's new in v1.3.0</a>
             </div>
-            <p class="small text-secondary mt-4 mb-0">Built from scratch in <strong class="text-body">C++17</strong> for everyday work in the terminal. Uses <strong class="text-body">about 25 MB of RAM</strong> in a small Linux workspace while switching between Text, Notes, Actions, and Connect.</p>
+            <p class="small text-secondary mt-4 mb-0">Built from scratch in <strong class="text-body">C++20</strong> for everyday work in the terminal. Uses <strong class="text-body">about 25 MB of RAM</strong> in a small Linux workspace while switching between Text, Notes, Actions, and Connect.</p>
           </div>
           <div class="col-lg-7">
             <figure class="hero-card mb-0">
@@ -189,7 +189,7 @@
           <div class="col-lg-8">
             <span id="installReleaseBadge" class="badge rounded-pill badge-soft mb-3">Install</span>
             <h2 id="installHeading" class="display-6 fw-bold">Install TextLT</h2>
-            <p class="text-secondary fs-5">Choose Linux x64, Windows x64, or macOS on Apple Silicon. For older Debian-based Linux systems where the release binary is incompatible, see the source-build option below Docker.</p>
+            <p class="text-secondary fs-5">Choose Linux x64, Windows x64, or macOS on Apple Silicon. Linux x64 packages require Ubuntu 24.04 LTS (glibc 2.39) or a compatible newer system with the standard libstdc++ runtime. No compiler is required.</p>
           </div>
         </div>
 
@@ -290,7 +290,7 @@
         <div class="install-card p-3 p-lg-4">
           <span class="badge rounded-pill badge-soft mb-3">Experimental · third Linux install option</span>
           <h2 id="sourceBuildHeading" class="h3 mb-2">Build TextLT from source</h2>
-          <p class="text-secondary mb-3">Experimental source build for Ubuntu 20.04 LTS or newer, Debian 11 or newer, and apt-based derivatives such as Linux Mint, Pop!_OS, elementary OS, Zorin OS, and MX Linux. The distribution’s apt repositories must provide a C++17-capable compiler. The script checks and installs missing build tools, downloads the source ZIP, checks its integrity, and builds into a separate directory without replacing another TextLT installation. On systems with OpenSSL older than 3.0, it builds a private static OpenSSL copy. It sets UTF-8 and truecolor terminal defaults, installs clipboard helpers for detected Wayland/X11 sessions, and adds DejaVu Sans Mono if no fallback monospace font is available. If the configured repositories cannot provide a suitable C++17 compiler, the script stops with guidance.</p>
+          <p class="text-secondary mb-3">Experimental source build for Debian-based Linux with glibc 2.39 or newer and GCC 15. On Ubuntu 24.04 LTS, enable the Ubuntu Toolchain PPA with <code>sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test</code> before building. The script checks and installs missing build tools, downloads the source ZIP, checks its integrity, and builds into a separate directory without replacing another TextLT installation. On systems with OpenSSL older than 3.0, it builds a private static OpenSSL copy. It sets UTF-8 and truecolor terminal defaults, installs clipboard helpers for detected Wayland/X11 sessions, and adds DejaVu Sans Mono if no fallback monospace font is available. If the configured repositories cannot provide GCC 15, the script stops with guidance.</p>
           <div class="script-box">
             <pre tabindex="0" aria-label="Linux source build commands"><code>INSTALLER="/tmp/install-textlt-linux-source.sh"
 curl -fsSL "https://ihor-liutak2.github.io/textlt/install-textlt-linux-source.sh" -o "$INSTALLER"
@@ -336,7 +336,7 @@ bash "$INSTALLER"</code></pre>
   </footer>
 
   <script>
-    const release = "v1.2.0";
+    const release = "v1.3.0";
     const releaseUrl = `https://github.com/ihor-liutak2/textlt/releases/tag/${release}`;
     const siteBase = "https://ihor-liutak2.github.io/textlt";
 

@@ -42,6 +42,11 @@ try {
     }
 
     $ExeDir = Split-Path $Exe.FullName
+    $ExpectedVersion = $Version -replace '^v', ''
+    $ArchiveVersion = & $Exe.FullName --version
+    if ($LASTEXITCODE -ne 0 -or $ArchiveVersion -ne "textlt $ExpectedVersion") {
+        throw "Downloaded executable does not match TextLT $Version."
+    }
 
     Write-Host "Updating the application while keeping your TextLT configuration..."
 
@@ -63,13 +68,20 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Installed textlt.exe failed its version check with exit code $LASTEXITCODE."
     }
-    $ExpectedVersion = $Version -replace '^v', ''
     if ($VersionOutput -ne "textlt $ExpectedVersion") {
         throw "Installed executable version mismatch: $VersionOutput"
     }
     & $InstalledExe --startup-check
     if ($LASTEXITCODE -ne 0) {
         throw "Installed textlt.exe failed its application startup check (exit $LASTEXITCODE)"
+    }
+
+    # Preserve a separately installed server and all user-managed Piper files.
+    $BundledServer = Join-Path $ExeDir "piper\bin\textlt-piper-server.exe"
+    $PiperBin = Join-Path $env:LOCALAPPDATA "textlt\piper\bin"
+    if ((Test-Path $BundledServer) -and -not (Test-Path "$PiperBin\textlt-piper-server.exe")) {
+        New-Item -ItemType Directory -Force $PiperBin | Out-Null
+        Copy-Item $BundledServer $PiperBin
     }
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")

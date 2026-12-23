@@ -134,7 +134,7 @@ void TestFormattingAndTheme() {
     f.theme.modal_selected_item_bg = Color::Magenta;
     f.theme.modal_selected_item_fg = Color::Yellow;
     f.theme.foreground = Color::Green;
-    f.Add(u8"e\u0301漢字漢字漢字漢字漢字漢字.txt");
+    f.Add("e\u0301漢字漢字漢字漢字漢字漢字.txt");
     f.Add("left/report.txt");
     f.Add("east/report.txt");
     f.Add("line\nbreak.txt");
@@ -142,7 +142,7 @@ void TestFormattingAndTheme() {
     f.workspace.SetActiveSessionIndex(0);
 
     auto screen = f.Draw(43);
-    Check(Row(screen, 1).find(u8"* e\u0301漢字") == 0 && Row(screen, 1).find("…") != std::string::npos &&
+    Check(Row(screen, 1).find("* e\u0301漢字") == 0 && Row(screen, 1).find("…") != std::string::npos &&
         Row(screen, 1).find(".txt ┊×") != std::string::npos &&
         screen.PixelAt(19, 1).character == "×", "Unicode truncation must preserve width and extension");
     Check(Row(screen, 1).find("left/report.txt") != std::string::npos &&

@@ -1,11 +1,31 @@
 # Changelog
 
-## Unreleased
+## [1.3.0]
 
-- Added a resizable Text sidebar with a saved width of 28–53 columns and a vertical scrollbar. Click a
-  folder to expand it in place and use Backspace to select its parent.
-- Upgraded Formulon to 0.21.0. Grouped spreadsheet edits into calculation
-  passes, preserved manual save behavior and adopted profile-aware row heights.
+- Moved TextLT and Connect to C++20. Linux GCC builds require GCC 15 or
+  newer. Preserved UTF-8 paths, including Windows Unicode filenames, and
+  kept Formulon 0.21.0 on its upstream C++17 configuration.
+- Set Ubuntu 24.04 LTS (glibc 2.39) as the minimum Linux release platform.
+  Removed the legacy GCC 11 preset. Installers check compatibility before
+  replacing an existing installation.
+- Added recursive ELF architecture, symbol version, and dependency checks
+  for the Linux archive and AppImage. CI now tests both packages and the
+  Piper server on a clean Ubuntu 24.04 runtime before upload.
+- Included the Piper server in native packages and fixed AppImage startup
+  when invoking the launcher through AppRun.
+- See the [v1.3.0 release notes](docs/releases/v1.3.0.md).
+
+### Changes also shipped in 1.2.0 rebuilds
+
+- Added nearby TextLT pairing over IPv4 and IPv6, network diagnostics,
+  conversation history controls, and Windows Telegram connection fixes.
+- Added a resizable, scrollable project tree, filename and path clipboard
+  actions, folder tabs, two-panel file transfers, and remote progress feedback.
+- Updated Formulon to 0.21.0. Added chart editing and drawing previews,
+  sparklines, conditional formatting, Excel tables, filters, and calculated
+  columns. Grouped calculation passes and preserved manual recalculation on save.
+- Expanded spreadsheet, Connect, and remote transfer regression coverage
+  and improved Linux and macOS terminal test reliability.
 
 ## [1.2.0] - 2026-12-11
 

@@ -11,6 +11,6 @@ inline std::string Utf8FromPath(const std::filesystem::path& path) {
 }
 
 inline std::filesystem::path PathFromUtf8(const std::string& value) {
-    return std::filesystem::u8path(value);
+    return std::filesystem::path(std::u8string(value.begin(), value.end()));
 }
 } // namespace textlt

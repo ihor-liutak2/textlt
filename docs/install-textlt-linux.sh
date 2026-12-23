@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if ! getconf GNU_LIBC_VERSION 2>/dev/null | awk '
+  $1 == "glibc" { split($2, v, "."); ok = v[1] > 2 || (v[1] == 2 && v[2] >= 39) }
+  END { exit !ok }'; then
+  echo "TextLT requires Ubuntu 24.04 LTS or a compatible Linux system with glibc 2.39 or newer." >&2
+  exit 1
+fi
+
 VERSION="${1:-${TEXTLT_VERSION:-}}"
 if [[ -z "$VERSION" ]]; then
   if command -v curl >/dev/null 2>&1; then
@@ -105,6 +112,16 @@ fi
 
 EXE_DIR="$(dirname "$EXE")"
 
+# Check the actual archive before replacing an existing installation.
+if [[ -x "$EXE_DIR/textlt-bin" ]]; then
+  libraries="$(LC_ALL=C ldd "$EXE_DIR/textlt-bin" 2>&1 || true)"
+  if grep -Eq 'GLIBC(XX)?_[0-9.]+.*not found|libstdc\+\+\.so\.6 => not found' <<<"$libraries"; then
+    echo "Incompatible glibc or libstdc++ runtime. Use Ubuntu 24.04 or newer with libstdc++6." >&2
+    grep 'not found' <<<"$libraries" >&2
+    exit 1
+  fi
+fi
+
 echo "Updating the application while keeping your TextLT configuration..."
 
 # Older releases could leave bundled resources and managed local-AI files beside
@@ -122,8 +139,7 @@ cp -a "$EXE_DIR"/. "$APP_DIR"/
 chmod +x "$APP_DIR/textlt"
 
 # Linux distributions ship libarchive, libxml2, and ICU as a compatible set.
-# Older archives bundled only part of that set from Ubuntu 22.04, which caused
-# missing libicuuc.so.70 errors on Ubuntu 24.04. Always use native libraries.
+# Remove old bundled copies so the launcher uses the native libraries.
 rm -rf "$APP_DIR/lib"
 
 cat > "$BIN_DIR/textlt" <<TEXTLT_WRAPPER

@@ -1,4 +1,5 @@
 #include "download_destination.hpp"
+#include "path_utils.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -57,15 +58,15 @@ public:
     connect::ProviderResult Commit() override {
         output_.close();
         if (!output_) return {false, "could not close the Downloads staging file"};
-        const auto base = fs::u8path(basename_);
-        const auto extension = FitName(base.extension().u8string(), 64);
+        const auto base = PathFromUtf8(basename_);
+        const auto extension = FitName(Utf8FromPath(base.extension()), 64);
         for (unsigned number = 0; number < 10000; ++number) {
             const auto suffix = number ? " (" + std::to_string(number) + ")" : "";
             const auto name = !number ? FitName(basename_, 255)
-                : FitName(base.stem().u8string(), 255 - suffix.size() - extension.size()) +
+                : FitName(Utf8FromPath(base.stem()), 255 - suffix.size() - extension.size()) +
                     suffix + extension;
             std::error_code error;
-            fs::create_hard_link(staging_ / "data", downloads_ / fs::u8path(name), error);
+            fs::create_hard_link(staging_ / "data", downloads_ / PathFromUtf8(name), error);
             if (!error) return {true, "Saved to Downloads as " + name};
             if (error != std::errc::file_exists) {
                 return {false, "could not publish the file in Downloads: " + error.message()};

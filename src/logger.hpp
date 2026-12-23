@@ -43,7 +43,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         std::stringstream ss;
         ss << "[" << context << "] ";
-        // Use C++17 fold expression to concatenate all arguments
+        // Use a fold expression to concatenate all arguments
         (ss << ... << std::forward<Args>(args));
         file_ << ss.str() << std::endl;
         file_.flush(); // Ensure immediate write to disk

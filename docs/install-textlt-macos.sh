@@ -19,7 +19,7 @@ esac
 
 VERSION="${1:-${TEXTLT_VERSION:-}}"
 if [[ -z "$VERSION" ]]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed -E 's/.*"tag_name":\s*"([^"]+)".*/\1/')"
+  VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')"
   if [[ -z "$VERSION" ]]; then
     echo "Could not detect latest version. Pass it as argument: $0 vX.Y.Z" >&2
     exit 1

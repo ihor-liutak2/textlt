@@ -104,7 +104,7 @@ add_library(textlt_connect STATIC
 )
 add_library(textlt::connect ALIAS textlt_connect)
 
-target_compile_features(textlt_connect PUBLIC cxx_std_17)
+target_compile_features(textlt_connect PUBLIC cxx_std_20)
 target_include_directories(textlt_connect PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
 )

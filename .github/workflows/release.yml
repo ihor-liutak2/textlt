@@ -44,10 +44,19 @@ jobs:
             exit 1
           fi
 
+          test -f docs/registries/piper_voices_index.json
           test -f docs/install-textlt-linux.sh
           test -f docs/install-textlt-windows.ps1
           test -f docs/install-textlt-macos.sh
           test -f "docs/releases/$GITHUB_REF_NAME.md"
+          test -f "docs/whats-new-$tag_version.html"
+          grep -Fxq "# TextLT $tag_version" "docs/releases/$GITHUB_REF_NAME.md"
+          grep -Fq "## [$tag_version]" CHANGELOG.md
+          test "$(./scripts/textlt-docker-version.sh)" = "$GITHUB_REF_NAME"
+          bash -n scripts/verify-linux-release.sh
+          bash -n docs/install-textlt-linux.sh
+          bash -n docs/install-textlt-linux-source.sh
+          bash -n docs/install-textlt-macos.sh
 
           grep -Fq 'textlt-linux-x64.tar.gz' docs/install-textlt-linux.sh
           grep -Fq 'textlt-windows-x64.zip' docs/install-textlt-windows.ps1
@@ -59,7 +68,7 @@ jobs:
 
   build-linux:
     name: Build Linux x64
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: validate-release
 
     steps:
@@ -67,15 +76,16 @@ jobs:
 
       - name: Install build dependencies
         run: |
+          sudo add-apt-repository -y --no-update ppa:ubuntu-toolchain-r/test
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
-            gcc-11 \
-            g++-11 \
+            gcc-15 \
+            g++-15 \
             git \
             wget \
             file \
-            libfuse2 \
+            libfuse2t64 \
             curl \
             openssh-client \
             pulseaudio-utils \
@@ -97,7 +107,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake --preset linux-gcc11 -B build
+          cmake --preset linux-gcc15 -B build
 
       - name: Build
         run: |
@@ -123,8 +133,9 @@ jobs:
         run: |
           mkdir -p package/textlt
           cp build/textlt package/textlt/textlt-bin
+          install -Dm755 build/textlt-piper-server package/textlt/piper/bin/textlt-piper-server
           # Use each target distribution's native libraries. Bundling only the
-          # direct Ubuntu 22 libraries can leave versioned transitive
+          # direct Ubuntu libraries can leave versioned transitive
           # dependencies such as libicuuc.so.70 unresolved on newer systems.
           cp scripts/textlt-launcher.sh package/textlt/textlt
           cp scripts/textlt-install-runtime-deps.sh package/textlt/textlt-install-runtime-deps.sh
@@ -152,11 +163,18 @@ jobs:
           mkdir -p AppDir/usr/share/textlt
 
           cp build/textlt AppDir/usr/bin/textlt-bin
+          install -Dm755 build/textlt-piper-server AppDir/usr/share/textlt/piper/bin/textlt-piper-server
           cp scripts/textlt-launcher.sh AppDir/usr/bin/textlt
           cp scripts/textlt-install-runtime-deps.sh AppDir/usr/bin/textlt-install-runtime-deps.sh
           chmod +x AppDir/usr/bin/textlt AppDir/usr/bin/textlt-bin AppDir/usr/bin/textlt-install-runtime-deps.sh
           file AppDir/usr/bin/textlt-bin | grep -q 'ELF'
           TEXTLT_CHECK_RUNTIME_ONLY=1 AppDir/usr/bin/textlt
+          # The launcher locates textlt-bin relative to $0, so invoke it by its real path.
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          exec "$(dirname "$0")/usr/bin/textlt" "$@"
+          EOF
+          chmod +x AppDir/AppRun
           cp -R themes AppDir/usr/share/textlt/themes
           cp -R text_processors AppDir/usr/share/textlt/text_processors
           test -f AppDir/usr/share/textlt/text_processors/default_text_parsers.json
@@ -202,6 +220,34 @@ jobs:
           if [ "$appimage" != "./TextLT-x86_64.AppImage" ]; then
             mv "$appimage" TextLT-x86_64.AppImage
           fi
+
+      - name: Check both packages on stock Ubuntu 24.04
+        run: |
+          set -o pipefail
+          mkdir -p runtime-check/inspection
+          # Keep readelf's private libraries off the runtime loader's search path.
+          cp -L /usr/bin/readelf /usr/lib/x86_64-linux-gnu/{libctf-nobfd.so.0,libsframe.so.1} runtime-check/inspection/
+          cp textlt-linux-x64.tar.gz TextLT-x86_64.AppImage scripts/verify-linux-release.sh docs/install-textlt-linux.sh runtime-check/
+          docker run --rm -v "$PWD/runtime-check:/artifacts:ro" ubuntu:24.04 \
+            bash -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                curl openssh-client libarchive13t64 libxml2 libssl3t64 libstdc++6
+              bash /artifacts/verify-linux-release.sh /artifacts "$1"
+              export HOME="$(mktemp -d)"
+              export TEXTLT_DOWNLOAD_URL=file:///artifacts/textlt-linux-x64.tar.gz
+              bash /artifacts/install-textlt-linux.sh "v$1"
+              test -x "$HOME/.local/share/textlt/app/piper/bin/textlt-piper-server"
+              "$HOME/.local/bin/textlt" --startup-check
+            ' bash "${GITHUB_REF_NAME#v}" 2>&1 | tee linux-compatibility.log
+
+      - name: Save Linux compatibility report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-compatibility-report
+          path: linux-compatibility.log
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v6
         with:
@@ -284,6 +330,8 @@ jobs:
 
           $textltExe = Join-Path $PWD "build/Release/textlt.exe"
           Copy-Item $textltExe package/textlt/
+          New-Item -ItemType Directory -Force package/textlt/piper/bin | Out-Null
+          Copy-Item build/Release/textlt-piper-server.exe package/textlt/piper/bin/
           Copy-Item scripts/textlt-install-runtime-deps.ps1 package/textlt/
           Copy-Item themes package/textlt/themes -Recurse
           Copy-Item text_processors package/textlt/text_processors -Recurse
@@ -297,7 +345,13 @@ jobs:
             Copy-Item docs/registries package/textlt/resources/registries -Recurse
           }
 
-          $packagedExe = (Resolve-Path package/textlt/textlt.exe).Path
+          Compress-Archive -Path package/textlt -DestinationPath textlt-windows-x64.zip -Force
+          $checkDir = Join-Path $env:RUNNER_TEMP "textlt-archive-check"
+          Expand-Archive -Path textlt-windows-x64.zip -DestinationPath $checkDir -Force
+          foreach ($file in @("piper/bin/textlt-piper-server.exe", "themes", "text_processors/default_text_parsers.json", "resources/registries/piper_voices_index.json")) {
+            if (-not (Test-Path "$checkDir/textlt/$file")) { throw "Missing archive entry: $file" }
+          }
+          $packagedExe = (Resolve-Path "$checkDir/textlt/textlt.exe").Path
           Push-Location $env:RUNNER_TEMP
           try {
             & $packagedExe --startup-check
@@ -305,8 +359,6 @@ jobs:
           } finally {
             Pop-Location
           }
-
-          Compress-Archive -Path package/textlt -DestinationPath textlt-windows-x64.zip -Force
 
       - uses: actions/upload-artifact@v6
         with:
@@ -362,6 +414,8 @@ jobs:
         run: |
           mkdir -p package/textlt
           cp build/textlt package/textlt/textlt-bin
+          mkdir -p package/textlt/piper/bin
+          cp build/textlt-piper-server package/textlt/piper/bin/
           cp scripts/textlt-launcher.sh package/textlt/textlt
           cp scripts/textlt-install-runtime-deps.sh package/textlt/textlt-install-runtime-deps.sh
           chmod +x package/textlt/textlt package/textlt/textlt-bin package/textlt/textlt-install-runtime-deps.sh
@@ -375,6 +429,14 @@ jobs:
           fi
 
           tar -czf textlt-macos-arm64.tar.gz -C package textlt
+          export HOME="$RUNNER_TEMP/textlt-install-check"
+          mkdir -p "$HOME"
+          export TEXTLT_DOWNLOAD_URL="file://$PWD/textlt-macos-arm64.tar.gz"
+          bash docs/install-textlt-macos.sh "$GITHUB_REF_NAME"
+          test -x "$HOME/.local/share/textlt/app/piper/bin/textlt-piper-server"
+          test -f "$HOME/.local/share/textlt/app/resources/registries/piper_voices_index.json"
+          cd "$HOME"
+          .local/bin/textlt --startup-check
 
       - uses: actions/upload-artifact@v6
         with:
@@ -417,7 +479,7 @@ jobs:
             release-assets/TextLT-x86_64.AppImage
             release-assets/textlt-windows-x64.zip
             release-assets/textlt-macos-arm64.tar.gz
-            
+
   publish-docker:
     name: Build and publish Docker image
     needs: release

@@ -1,4 +1,5 @@
 #include "connect_workspace.hpp"
+#include "path_utils.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -143,7 +144,7 @@ connect::ProviderResult ConnectWorkspace::RegenerateNativeIdentity(std::string_v
     if (!ValidDeviceName(name)) return {false, "Enter a device name up to 96 bytes."};
     const auto pem = connect::CreateTextLTIdentity(localsend_identity_.parent_path());
     if (!pem) return {false, "Could not create a new TextLT identity."};
-    const auto path = pem->u8string();
+    const auto path = Utf8FromPath(*pem);
     auto fingerprint = connect::TextLTCertificateFingerprint(path);
     const auto previous = settings_;
     if (fingerprint) {

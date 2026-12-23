@@ -5,6 +5,15 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 INSTALLER="$SELF_DIR/textlt-install-runtime-deps.sh"
 BINARY="$SELF_DIR/textlt-bin"
 
+# The archive and AppImage keep the optional server beside their data files.
+if [ -z "${TEXTLT_DATA_DIR:-}" ]; then
+  if [ -x "$SELF_DIR/piper/bin/textlt-piper-server" ]; then
+    export TEXTLT_DATA_DIR="$SELF_DIR"
+  elif [ -x "$SELF_DIR/../share/textlt/piper/bin/textlt-piper-server" ]; then
+    export TEXTLT_DATA_DIR="$SELF_DIR/../share/textlt"
+  fi
+fi
+
 shared_library_is_missing() {
   library_pattern="$1"
   [ -x "$BINARY" ] || return 1

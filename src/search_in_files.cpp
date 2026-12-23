@@ -1,4 +1,5 @@
 #include "search_in_files.hpp"
+#include "path_utils.hpp"
 
 #include <algorithm>
 #include <array>
@@ -488,8 +489,7 @@ void FileSearchEngine::SearchFile(
     const std::string needle = options.match_case ? options.query : LowerCopy(options.query);
     if (options.target == FileSearchTarget::Filename) {
         ++summary->files_scanned;
-        const auto filename_utf8 = file_path.filename().u8string();
-        const std::string filename(filename_utf8.begin(), filename_utf8.end());
+        const std::string filename = Utf8FromPath(file_path.filename());
         const std::string haystack = options.match_case ? filename : LowerCopy(filename);
         if (haystack.find(needle) != std::string::npos) {
             FileSearchMatch match;

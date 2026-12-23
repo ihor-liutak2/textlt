@@ -1,4 +1,5 @@
 #include "remote/remote_ftps_provider.hpp"
+#include "path_utils.hpp"
 #include "remote/remote_http_client.hpp"
 
 #include <algorithm>
@@ -338,7 +339,7 @@ bool RemoteFtpsProvider::RunCurl(
         return false;
     }
     const RemoteCommandResult result = runner_.RunStreaming(
-        {"curl", "--disable", "--config", config_path.u8string()}, {}, nullptr, {});
+        {"curl", "--disable", "--config", Utf8FromPath(config_path)}, {}, nullptr, {});
     std::error_code remove_error;
     std::filesystem::remove(config_path, remove_error);
     output = result.output;

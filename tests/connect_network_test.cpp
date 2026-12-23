@@ -1,4 +1,5 @@
 #include "providers/textlt/discovery.hpp"
+#include "../src/path_utils.hpp"
 #include "textlt/connect/network.hpp"
 
 #include <atomic>
@@ -64,7 +65,7 @@ void DirectoryTests() {
 
 struct Identity {
     std::filesystem::path path = CreateTextLTIdentity(std::filesystem::temp_directory_path()).value();
-    std::string file = path.u8string();
+    std::string file = textlt::Utf8FromPath(path);
     std::string fingerprint = TextLTCertificateFingerprint(file).value();
     ~Identity() { std::error_code ec; std::filesystem::remove(path, ec); }
 };

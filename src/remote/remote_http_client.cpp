@@ -1,4 +1,5 @@
 #include "remote/remote_http_client.hpp"
+#include "path_utils.hpp"
 
 #include <cctype>
 #include <filesystem>
@@ -151,13 +152,13 @@ std::string BuildCurlConfig(
     }
 
     if (body_file_path) {
-        config << "data-binary = " << CurlConfigQuote("@" + body_file_path->u8string()) << "\n";
+        config << "data-binary = " << CurlConfigQuote("@" + Utf8FromPath(*body_file_path)) << "\n";
     } else if (upload_file_path) {
-        config << "data-binary = " << CurlConfigQuote("@" + upload_file_path->u8string()) << "\n";
+        config << "data-binary = " << CurlConfigQuote("@" + Utf8FromPath(*upload_file_path)) << "\n";
     }
 
     if (output_path) {
-        config << "output = " << CurlConfigQuote(output_path->u8string()) << "\n";
+        config << "output = " << CurlConfigQuote(Utf8FromPath(*output_path)) << "\n";
     }
 
     config << "write-out = " << CurlConfigQuote(std::string("\\n") + kHttpStatusMarker + "%{http_code}\\n") << "\n";
@@ -289,7 +290,7 @@ RemoteHttpResponse RemoteHttpClient::RunCurl(
         }
     }
     if (upload_file_path && !std::filesystem::exists(*upload_file_path, fs_error)) {
-        response.error = "Cannot read upload file: " + upload_file_path->u8string();
+        response.error = "Cannot read upload file: " + Utf8FromPath(*upload_file_path);
         return response;
     }
 

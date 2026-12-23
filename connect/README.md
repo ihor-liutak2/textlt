@@ -9,7 +9,7 @@ provider capabilities, and implementation sequence.
 
 | Path within `connect/` | Responsibility |
 | --- | --- |
-| `CMakeLists.txt` | Build the standalone C++17 static library. |
+| `CMakeLists.txt` | Build the standalone C++20 static library. |
 | `include/textlt/connect/types.hpp` | Peer identity, capabilities, transfer metadata, payloads, offers, and events. |
 | `include/textlt/connect/service.hpp` | `ConnectService` registration and lookup for providers and structured handlers. |
 | `include/textlt/connect/provider.hpp` | `IConnectProvider` operations and the event callback contract. |
@@ -38,7 +38,7 @@ cmake --build build/connect
 
 Consumers can add this directory with `add_subdirectory(connect)` and link
 `textlt::connect` (the alias for `textlt_connect`). The target supplies the
-public include path and C++17 requirement. Connect builds independently of
+public include path and C++20 requirement. Connect builds independently of
 TextLT's sources and FTXUI.
 
 ## Connect in the editor

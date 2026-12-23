@@ -86,6 +86,8 @@ jobs:
         env:
           LOCAL_IMAGE: textlt:${{ steps.version.outputs.image_tag }}
         run: |
+          version="${LOCAL_IMAGE##*:v}"
+          test "$(docker run --rm "$LOCAL_IMAGE" --version)" = "textlt $version"
           docker run --rm "$LOCAL_IMAGE" --startup-check
 
           docker run --rm --entrypoint sh "$LOCAL_IMAGE" -ec '

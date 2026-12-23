@@ -1,4 +1,5 @@
 #include "file_manager.hpp"
+#include "path_utils.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -26,15 +27,14 @@ namespace {
 
 std::string PathToUtf8Text(const std::filesystem::path& path) {
     try {
-        const auto value = path.u8string();
-        return std::string(value.begin(), value.end());
+        return Utf8FromPath(path);
     } catch (...) {
         return "<path conversion failed>";
     }
 }
 
 std::filesystem::path PathFromUtf8Text(const std::string& text) {
-    return std::filesystem::u8path(text);
+    return PathFromUtf8(text);
 }
 
 #ifdef _WIN32

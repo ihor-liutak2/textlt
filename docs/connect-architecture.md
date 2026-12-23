@@ -8,7 +8,7 @@ Baseline: TextLT `main` at
 ## Component boundary
 
 Connect lives in [`connect/`](../connect/README.md) at the repository root.
-Its C++17 core builds as a separate CMake library. The editor-only FTXUI
+Its C++20 core builds as a separate CMake library. The editor-only FTXUI
 workspace in `connect/ui/` consumes the public core interface. The root
 editor target compiles the UI and links `textlt::connect`. The standalone
 target links OpenSSL and uses the Boost.Beast and Asio headers. It builds

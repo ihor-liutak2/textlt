@@ -6,7 +6,7 @@
 
 <p>Open a file and start writing—no command modes to learn. TextLT combines
 mouse-first editing, syntax highlighting, reusable Actions, and project tools
-in a native C++17 app for Linux, Windows, and macOS.</p>
+in a native C++20 app for Linux, Windows, and macOS.</p>
 
 <p>
   <a href="https://ihor-liutak2.github.io/textlt/"><img alt="Website and installation options" src="https://img.shields.io/badge/Website-Install%20%26%20Docs-138A83?style=for-the-badge"></a>
@@ -22,6 +22,19 @@ in a native C++17 app for Linux, Windows, and macOS.</p>
 </div>
 
 ---
+
+## What’s new in 1.3.0
+
+TextLT now builds with C++20. Linux x64 releases target Ubuntu 24.04 LTS
+and include automated checks for every packaged executable and shared
+library. GCC 15 is required for the Linux release build. You can run the
+packages with the standard Ubuntu runtime libraries.
+
+If you installed the original 1.2.0 release, you also get nearby device
+pairing, a resizable project tree, two-panel file management, and spreadsheet
+charts, tables, filters, sparklines, and conditional formatting. These features
+first appeared in updated 1.2.0 downloads. See the
+[release notes](docs/releases/v1.3.0.md) for upgrade and build details.
 
 ## Key Features
 
@@ -123,7 +136,7 @@ represented by placeholders in the [terminal preview](docs/graphics.md).
 
 ## Tech Stack
 
-- **Core Engine:** Modern C++17 (Object-Oriented, clean module subsystem split)
+- **Core Engine:** Modern C++20 (Object-Oriented, clean module subsystem split)
 - **UI Architecture:** [FTXUI](https://github.com/ArthurSonzogni/FTXUI) (Functional Terminal User Interface framework)
 - **Build Core:** CMake & Bash Deployment Automations
 
@@ -609,9 +622,34 @@ Installing or upgrading replaces the bundled application and resources. Your
 configuration, Connect identities and pairings, and installed Piper/TTS voices
 are preserved.
 
-See the [v1.2.0 release notes](docs/releases/v1.2.0.md) for application changes.
+Use the [v1.3.0 release](https://github.com/ihor-liutak2/textlt/releases/tag/v1.3.0)
+for the following packages.
+
+| Platform | Package |
+| --- | --- |
+| Linux x64 | `textlt-linux-x64.tar.gz` or `TextLT-x86_64.AppImage` |
+| Windows x64 | `textlt-windows-x64.zip` |
+| macOS Apple Silicon | `textlt-macos-arm64.tar.gz` |
+| Docker (linux/amd64) | `ghcr.io/ihor-liutak2/textlt:v1.3.0` |
+
+Native packages include themes, text processors, registries, and the
+TextLT Piper server. Speech synthesis also needs a compatible Piper
+runtime and voice model. The Docker image includes the runtime.
 
 #### Linux (Debian, Ubuntu, Fedora, Arch, and others)
+
+The minimum Linux x64 release platform is **Ubuntu 24.04 LTS (glibc 2.39)**.
+Both the tar.gz and AppImage use the system glibc and libstdc++. Use
+Ubuntu 24.04's standard `libstdc++6` or a compatible newer runtime.
+Before upload, [release verification](scripts/verify-linux-release.sh)
+checks every ELF file in both packages, including the AppImage runtime,
+Piper server, and bundled libraries. It rejects non-x86-64 binaries, missing
+dependencies, and requirements above `GLIBC_2.39` or `GLIBCXX_3.4.33`.
+The workflow runs startup diagnostics and Piper health and shutdown checks
+on stock Ubuntu 24.04 and saves the per-file results in
+`linux-compatibility-report` in GitHub Actions.
+No compiler or toolchain PPA is required to run TextLT. Other distributions
+need compatible libraries. Older Linux baselines are unsupported.
 
 One-liner install (downloads the latest release automatically):
 
@@ -622,15 +660,15 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash
 Or install a specific version:
 
 ```bash
-curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.2.0
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux.sh | bash -s -- v1.3.0
 ```
 
 #### Third Linux option: build from source on Debian-based systems
 
-Use this if the release binary does not match your system. The experimental
-script targets Ubuntu 20.04+ and Debian 11+, and apt-based derivatives such as
-Linux Mint, Pop!_OS, elementary OS, Zorin OS, and MX Linux when their
-repositories provide a C++17-capable compiler. It checks for build tools,
+The experimental source installer requires glibc 2.39 or newer and apt
+repositories providing GCC 15. On Ubuntu 24.04, follow the
+[toolchain setup](#build-and-install-from-source-on-linux) first.
+It checks for build tools,
 installs missing packages with `apt` (using `sudo` only when needed), downloads
 the tagged source ZIP, and builds into a separate directory.
 It uses CMake 4.2.3 or newer and downloads a verified CMake 4.2.3 archive on
@@ -647,7 +685,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-linux-source.sh 
 bash "$INSTALLER"
 ```
 
-Pass a release tag such as `v1.2.0` to build a specific version. The resulting
+Pass a release tag such as `v1.3.0` to build a specific version. The resulting
 app is kept under `~/textlt-source-builds`; run the printed `install/bin/textlt`
 path to start it.
 
@@ -690,7 +728,7 @@ irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
 Or install a specific version:
 
 ```powershell
-$env:TEXTLT_VERSION = "v1.2.0"; irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
+$env:TEXTLT_VERSION = "v1.3.0"; irm https://ihor-liutak2.github.io/textlt/install-textlt-windows.ps1 | iex
 ```
 
 Open a new PowerShell window after installing so Windows reloads `PATH`, then start the editor with:
@@ -723,7 +761,7 @@ curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash
 Or install a specific version:
 
 ```bash
-curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash -s -- v1.2.0
+curl -fsSL https://ihor-liutak2.github.io/textlt/install-textlt-macos.sh | bash -s -- v1.3.0
 ```
 
 After installing, start the editor from any terminal with:
@@ -741,11 +779,22 @@ rm -rf "$HOME/.local/share/textlt" "$HOME/.local/bin/textlt"
 
 ### Build and Install from Source on Linux
 
-Install build dependencies on Debian, Ubuntu, or MX Linux:
+For **source builds only** on Ubuntu 24.04, enable the Ubuntu Toolchain
+PPA to obtain GCC 15. The Linux release workflow uses this toolchain on
+Ubuntu 24.04 and tests both packages in a separate stock Ubuntu 24.04
+environment without the PPA.
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake git libarchive-dev libboost-dev libssl-dev
+sudo apt install -y software-properties-common
+sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+```
+
+Install build dependencies on supported Debian-based systems:
+
+```bash
+sudo apt update
+sudo apt install -y build-essential gcc-15 g++-15 cmake git libarchive-dev libboost-dev libssl-dev
 cmake --version
 ```
 
@@ -759,9 +808,10 @@ configure. Subsequent builds reuse that copy. For an offline build, install
 `libboost-dev` or point `FETCHCONTENT_SOURCE_DIR_TEXTLT_BOOST` at an extracted
 Boost release. Use `-DTEXTLT_FETCH_BOOST=OFF` to require an installed copy.
 
-For the standard Linux build, install `gcc-15` and `g++-15`. On older
-distributions such as Ubuntu 22.04, install `gcc-11` and `g++-11` and use
-the legacy commands below. Both configurations use C++17.
+TextLT requires C++20. Linux GCC builds require GCC 15 or newer. The
+release preset selects `gcc-15` and `g++-15`. For Windows and macOS, use
+Visual Studio 2022 (MSVC 19.30+) or Xcode 15+ (Apple Clang 15+) with a
+C++20 standard library.
 
 Clone and build with GCC 15:
 
@@ -770,14 +820,6 @@ git clone https://github.com/ihor-liutak2/textlt.git
 cd textlt
 cmake --preset linux-gcc15
 cmake --build build -j"$(nproc)"
-```
-
-For the legacy Linux release, use a separate build directory:
-
-```bash
-cmake --preset linux-gcc11
-cmake --build build-linux -j"$(nproc)"
-./build-linux/textlt path/to/file.cpp
 ```
 
 Run the GCC 15 build:

@@ -175,7 +175,7 @@ void TextltApp::OpenAboutDialog() {
         "Contact: ihorlt@gmail.com",
         "Origin: Ukraine 🇺🇦",
         "",
-        "Built with: C++17 & FTXUI Framework",
+        "Built with: C++20 & FTXUI Framework",
         "License: MIT License (c) 2026",
     }, true);
     active_action_ = "Opened About";
