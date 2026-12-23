@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <map>
 #include <string>
 #include <system_error>
@@ -18,6 +19,10 @@
 
 namespace textlt {
 namespace {
+
+int ScrollbarValue(size_t value) {
+    return static_cast<int>(std::min<size_t>(value, INT_MAX));
+}
 
 std::string DisplayName(const std::filesystem::path& path) {
     return Utf8FromPath(path.filename().empty() ? path : path.filename());
@@ -104,7 +109,8 @@ public:
         const auto& track_box = sidebar_.vertical_scrollbar_box_;
         if (!track_box.IsEmpty()) {
             const ScrollbarMetrics vertical(track_box.y_max - track_box.y_min + 1,
-                                            sidebar_.entry_labels_.size(), sidebar_.list_scroll_offset_);
+                                            ScrollbarValue(sidebar_.entry_labels_.size()),
+                                            ScrollbarValue(sidebar_.list_scroll_offset_));
             if (vertical.max_offset > 0) {
                 Elements cells;
                 for (int i = 0; i < vertical.length; ++i) {
@@ -908,7 +914,8 @@ bool SidebarPanel::HandleScrollbarMouse(const ftxui::Event& event, const ftxui::
     const bool vertical = scrollbar_drag_ ? dragging_vertical_ : vertical_scrollbar_box_.Contain(mouse.x, mouse.y);
     const auto& track = vertical ? vertical_scrollbar_box_ : scrollbar_box_;
     const auto scrollbar = vertical
-        ? ScrollbarMetrics(track.y_max - track.y_min + 1, entry_labels_.size(), list_scroll_offset_)
+        ? ScrollbarMetrics(track.y_max - track.y_min + 1, ScrollbarValue(entry_labels_.size()),
+                           ScrollbarValue(list_scroll_offset_))
         : horizontal;
     if (scrollbar.max_offset == 0 || scrollbar.Travel() <= 0) {
         return false;
@@ -935,7 +942,7 @@ bool SidebarPanel::HandleScrollbarMouse(const ftxui::Event& event, const ftxui::
     const int thumb_start = std::clamp(position - scrollbar_grab_offset_, 0, travel);
     if (thumb_start != scrollbar.thumb_start) {
         const int offset = scrollbar.OffsetForThumb(thumb_start);
-        if (vertical) ScrollEntries(offset - static_cast<int>(list_scroll_offset_));
+        if (vertical) ScrollEntries(offset - ScrollbarValue(list_scroll_offset_));
         else label_scroll_offset_ = offset;
     }
     return true;

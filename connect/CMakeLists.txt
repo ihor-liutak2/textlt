@@ -120,7 +120,8 @@ if(MSVC)
   target_compile_options(textlt_connect PRIVATE /bigobj)
 endif()
 if(WIN32)
-  target_compile_definitions(textlt_connect PRIVATE _WIN32_WINNT=0x0601)
+  # Boost.Asio socket and acceptor release() require Windows 8.1 or later.
+  target_compile_definitions(textlt_connect PRIVATE _WIN32_WINNT=0x0603)
   target_link_libraries(textlt_connect PRIVATE ws2_32 iphlpapi)
 endif()
 
@@ -148,7 +149,7 @@ if(CMAKE_PROJECT_NAME STREQUAL "textlt")
   target_link_libraries(textlt_irc_provider_test PRIVATE
     textlt::connect Threads::Threads ${TEXTLT_CONNECT_BOOST_TARGETS} OpenSSL::SSL OpenSSL::Crypto)
   if(WIN32)
-    target_compile_definitions(textlt_irc_provider_test PRIVATE _WIN32_WINNT=0x0601)
+    target_compile_definitions(textlt_irc_provider_test PRIVATE _WIN32_WINNT=0x0603)
   endif()
   add_test(NAME textlt_irc_provider_test COMMAND textlt_irc_provider_test)
   set_tests_properties(textlt_irc_provider_test PROPERTIES TIMEOUT 35)

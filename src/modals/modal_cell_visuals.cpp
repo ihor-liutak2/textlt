@@ -160,7 +160,7 @@ private:
             const auto& v = preview_[{i,0}];
             auto item = text(" " + v.icon + sample[i] + " ");
             if (v.fill) item |= bgcolor(VisualColor(*v.fill));
-            if (v.bar) item = vbox({item, gauge(std::abs(v.bar)) | color(VisualColor(v.bar_color))});
+            if (v.bar) item = vbox({item, gauge(static_cast<float>(std::abs(v.bar))) | color(VisualColor(v.bar_color))});
             cells.push_back(item | size(WIDTH, EQUAL, 7));
         }
         return hbox(std::move(cells));

@@ -73,6 +73,19 @@ FetchContent_MakeAvailable(pugixml)
 find_package(LibArchive QUIET)
 
 if(LibArchive_FOUND)
+  # FindLibArchive caches one path even for multi-config vcpkg builds.
+  # Keep vcpkg's transitive dependencies and match /MTd only in Debug.
+  if(MSVC AND VCPKG_TARGET_TRIPLET AND TARGET LibArchive::LibArchive)
+    set(_archive_root "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    if(LibArchive_LIBRARY STREQUAL "${_archive_root}/debug/lib/archive.lib" OR
+       LibArchive_LIBRARY STREQUAL "${_archive_root}/lib/archive.lib")
+      set_target_properties(LibArchive::LibArchive PROPERTIES
+        IMPORTED_LOCATION "${_archive_root}/lib/archive.lib"
+        IMPORTED_LOCATION_DEBUG "${_archive_root}/debug/lib/archive.lib"
+      )
+    endif()
+    unset(_archive_root)
+  endif()
   message(STATUS "TextLT: libarchive found")
   message(STATUS "TextLT: libarchive version: ${LibArchive_VERSION}")
 else()

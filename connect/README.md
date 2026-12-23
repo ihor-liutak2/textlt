@@ -23,6 +23,9 @@ provider capabilities, and implementation sequence.
 
 ## Build
 
+On Windows, TextLT discovery and incoming connections require the Windows
+8.1 or later socket APIs used by Boost.Asio.
+
 Install the OpenSSL 3 development libraries and Boost 1.74 or newer headers
 with Beast and Asio. CMake locates them through `find_package(OpenSSL)` and
 `find_package(Boost)`. Boost is used header-only. For a separate OpenSSL installation, pass
